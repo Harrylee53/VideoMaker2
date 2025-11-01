@@ -304,6 +304,31 @@ checks = {
         "example": "tiktok",
         "explanation": "The voice platform used for TTS generation.",
     },
+    "settings.tts.silence_duration": {
+        "optional": True,
+        "type": "float",
+        "default": 0.5,
+        "nmin": 0,
+        "nmax": 5,
+        "example": 0.5,
+        "explanation": "Duration of silence between audio clips in seconds",
+    },
+    "settings.tts.random_voice": {
+        "optional": True,
+        "type": "bool",
+        "default": False,
+        "options": [True, False],
+        "example": False,
+        "explanation": "Use random voice for TTS (if supported by the TTS engine)",
+    },
+    "settings.tts.no_emojis": {
+        "optional": True,
+        "type": "bool",
+        "default": False,
+        "options": [True, False],
+        "example": False,
+        "explanation": "Remove emojis from text before TTS",
+    },
 }
 
 

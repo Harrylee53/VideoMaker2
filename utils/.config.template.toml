@@ -26,6 +26,9 @@ piper_model = "models/en_US-lessac-medium.onnx"  # Default Piper model path - mo
 #   models/en_US-libritts-high.onnx # Mixed voices, very natural
 #   models/en_GB-alan-medium.onnx   # British accent
 piper_executable = "piper"  # Piper executable name or path
+silence_duration = 0.5  # Duration of silence between audio clips in seconds
+random_voice = false  # Use random voice for TTS
+no_emojis = false  # Remove emojis from text before TTS
 
 [settings.gpu]
 # GPU encoding settings
