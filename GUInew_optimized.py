@@ -3694,80 +3694,63 @@ class OptimizedRedditVideoMakerGUI:
         self.caption_var.set(caption[:2200])
 
     def _update_session_status(self):
-        """Update the TikTok session status indicator with quick file check first."""
-        # Run session validation in a background thread with timeout
+        """Update the TikTok session status indicator using enhanced session validator."""
+        try:
+            from utils.uploaders.session_validator import SessionValidator
+        except ImportError:
+            self.add_log("Session validator not available", level="error")
+            self.tiktok_session_status.config(text="Session: Error", foreground="#666")
+            if hasattr(self, 'upload_btn'):
+                self.upload_btn.config(state="disabled")
+            return
+        
+        # Run session validation in a background thread
         def update_status():
             try:
-                # Phase 1: Quick file-based check (should complete in <1 second)
-                self.root.after(0, lambda: self.tiktok_session_status.config(text="Session: Checking files...", foreground="#666"))
+                # Update UI to show we're checking
+                self.root.after(0, lambda: self.tiktok_session_status.config(text="Session: Checking...", foreground="#666"))
 
-                quick_check = self._quick_session_check()
-                is_valid = False
+                # Get profile directory
+                prof = Path(self.config.get("uploads", {}).get("tiktok", {}).get("profile_dir", str(BASE_DIR / "profiles" / "tiktok"))).resolve()
+                
+                # Initialize session validator with logging callback
+                def log_callback(level: str, message: str):
+                    self.root.after(0, lambda: self.add_log(f"[Session Validator] {message}", level))
+                
+                validator = SessionValidator(str(prof), log_callback)
+                
+                # Perform validation
+                status, errors = validator.validate_session(force_full=False, timeout=30)
 
-                if quick_check == "valid":
-                    # Files look good, do full validation
-                    self.root.after(0, lambda: self.tiktok_session_status.config(text="Session: Verifying...", foreground="#666"))
-                    try:
-                        # Add timeout to full validation
-                        import threading
-                        validation_result = [None]
-                        validation_thread = threading.Thread(target=lambda: validation_result.__setitem__(0, self._validate_tiktok_session()))
-                        validation_thread.start()
-                        validation_thread.join(timeout=30)  # 30 second timeout
-
-                        if validation_thread.is_alive():
-                            # Validation timed out
-                            validation_result[0] = False
-                            self.add_log("Session validation timed out", level="warning")
-
-                        is_valid = validation_result[0]
-                    except Exception as e:
-                        self.add_log(f"Session validation error: {e}", level="error")
-                        is_valid = False
-
-                elif quick_check == "expired":
-                    # Files are too old, definitely invalid
-                    self.add_log("Session files are too old", level="info")
-                    is_valid = False
-                elif quick_check == "none":
-                    # No session files found
-                    self.add_log("No TikTok session files found", level="info")
-                    is_valid = False
-                else:
-                    # Quick check inconclusive, do full validation
-                    self.root.after(0, lambda: self.tiktok_session_status.config(text="Session: Checking...", foreground="#666"))
-                    try:
-                        # Add timeout to full validation
-                        validation_result = [None]
-                        validation_thread = threading.Thread(target=lambda: validation_result.__setitem__(0, self._validate_tiktok_session()))
-                        validation_thread.start()
-                        validation_thread.join(timeout=30)  # 30 second timeout
-
-                        if validation_thread.is_alive():
-                            # Validation timed out
-                            validation_result[0] = False
-                            self.add_log("Session validation timed out (inconclusive quick check)", level="warning")
-
-                        is_valid = validation_result[0]
-                    except Exception as e:
-                        self.add_log(f"Session validation error (inconclusive quick check): {e}", level="error")
-                        is_valid = False
-
-                # Update final status based on validation results
-                if is_valid:
+                # Update UI based on validation results
+                if status.value == "valid":
                     status_text = "Session: Valid"
                     status_color = "#2e7d32"  # Green
                     button_state = "normal"
-                    self.add_log("TikTok session validated successfully", level="success")
+                    self.root.after(0, lambda: self.add_log("TikTok session validated successfully", level="success"))
+                elif status.value == "none":
+                    status_text = "Session: No data found"
+                    status_color = "#666"  # Gray
+                    button_state = "disabled"
+                    self.root.after(0, lambda: self.add_log("No TikTok session data found - try logging in first", level="info"))
+                elif status.value == "expired":
+                    status_text = "Session: Expired"
+                    status_color = "#f57c00"  # Orange
+                    button_state = "disabled"
+                    self.root.after(0, lambda: self.add_log("TikTok session has expired - please login again", level="warning"))
                 else:
                     status_text = "Session: Invalid"
                     status_color = "#c62828"  # Red
                     button_state = "disabled"
-                    if quick_check == "none":
-                        status_text = "Session: No data found"
-                        self.add_log("No TikTok session data found - try logging in first", level="info")
+                    if errors:
+                        error_summary = errors[0] if errors else "Unknown validation error"
+                        self.root.after(0, lambda: self.add_log(f"TikTok session validation failed: {error_summary}", level="warning"))
                     else:
-                        self.add_log("TikTok session appears invalid or expired", level="warning")
+                        self.root.after(0, lambda: self.add_log("TikTok session appears invalid or expired", level="warning"))
+                
+                # Log detailed errors if any
+                for error in errors[:3]:  # Limit to first 3 errors
+                    self.root.after(0, lambda e=error: self.add_log(f"Session validation detail: {e}", level="info"))
 
                 # Update GUI on main thread
                 self.root.after(0, lambda: self.tiktok_session_status.config(text=status_text, foreground=status_color))
@@ -4231,79 +4214,175 @@ The bot will automatically clear stored session data on the next attempt."""
         threading.Thread(target=run_login, daemon=True).start()
 
     def _start_uploads(self):
-        """Start uploading videos to TikTok."""
+        """Start uploading videos to TikTok using hardened uploader."""
         try:
             from playwright.sync_api import sync_playwright
-        except Exception as e:
-            messagebox.showerror("Playwright Missing", f"Install Playwright: pip install playwright\nThen run: python -m playwright install\n\n{e}")
+            from utils.uploaders.tiktok_uploader import TikTokUploader, UploadJob, UploadResult, TikTokUploadError
+            from utils.uploaders.session_validator import SessionValidator
+        except ImportError as e:
+            messagebox.showerror("Missing Dependencies", f"Required modules not found: {e}\n\nPlease ensure all dependencies are installed.")
             return
+        
         self._stop_flag = False
+        
         def worker():
-            prof = Path(self.config.get("uploads", {}).get("tiktok", {}).get("profile_dir", str(BASE_DIR / "profiles" / "tiktok"))).resolve()
-            uploaded_dir = Path(self.config.get("paths", {}).get("uploaded_dir", str(BASE_DIR / "uploaded"))).resolve()
-            uploaded_dir.mkdir(parents=True, exist_ok=True)
-            with sync_playwright() as p:
-                browser = p.chromium.launch_persistent_context(user_data_dir=str(prof), headless=False)
-                page = browser.new_page()
-                for item in self.upload_queue.get_children():
-                    if self._stop_flag:
-                        break
-                    file_path = self.upload_queue.item(item, 'values')[0]
-                    self.upload_queue.set(item, "status", "Uploading")
+            try:
+                # Get configuration
+                prof = Path(self.config.get("uploads", {}).get("tiktok", {}).get("profile_dir", str(BASE_DIR / "profiles" / "tiktok"))).resolve()
+                uploaded_dir = Path(self.config.get("paths", {}).get("uploaded_dir", str(BASE_DIR / "uploaded"))).resolve()
+                uploaded_dir.mkdir(parents=True, exist_ok=True)
+                
+                # Initialize uploader with logging callback
+                def log_callback(level: str, message: str):
+                    self.root.after(0, lambda: self.add_log(f"[TikTok Uploader] {message}", level))
+                
+                uploader = TikTokUploader(str(prof), log_callback)
+                
+                # Validate session first
+                self.root.after(0, lambda: self.add_log("Validating TikTok session before upload...", "info"))
+                session_valid = uploader.validate_session(quick_check=True)
+                
+                if not session_valid:
+                    self.root.after(0, lambda: self.add_log("TikTok session validation failed. Please login first.", "error"))
+                    self.root.after(0, lambda: messagebox.showerror(
+                        "Session Invalid", 
+                        "TikTok session is invalid or expired.\n\nPlease login to TikTok first using the Login button."
+                    ))
+                    return
+                
+                # Launch browser context
+                with sync_playwright() as p:
+                    browser = p.chromium.launch_persistent_context(
+                        user_data_dir=str(prof), 
+                        headless=False,
+                        args=[
+                            '--disable-blink-features=AutomationControlled',
+                            '--disable-web-security',
+                            '--disable-background-timer-throttling'
+                        ]
+                    )
+                    page = browser.new_page()
+                    
                     try:
-                        page.goto("https://www.tiktok.com/upload", timeout=120000)
-                        # Upload file input
-                        page.set_input_files('input[type="file"]', file_path)
-                        # Wait for upload to process
-                        page.wait_for_selector('textarea[placeholder*="Describe your post"]', timeout=180000)
-                        # Caption + hashtags - ensure we have some content for TikTok
-                        caption = (self.caption_var.get() or "").strip()
-                        tags = (self.hashtags_var.get() or "").strip()
-                        full_caption = (caption + " " + tags).strip()
-
-                        # TikTok requires some content in the caption to post
-                        if not full_caption:
-                            full_caption = " "  # Provide minimal content if nothing is specified
-
-                        page.fill('textarea[placeholder*="Describe your post"]', full_caption[:2200])
-                        # Schedule
-                        if self.schedule_var.get():
+                        # Process upload queue
+                        queue_items = self.upload_queue.get_children()
+                        total_items = len(queue_items)
+                        
+                        for i, item in enumerate(queue_items):
+                            if self._stop_flag:
+                                self.root.after(0, lambda: self.add_log("Upload process stopped by user", "warning"))
+                                break
+                            
+                            file_path = self.upload_queue.item(item, 'values')[0]
+                            item_name = Path(file_path).name
+                            
+                            self.root.after(0, lambda: self.add_log(f"Processing upload {i+1}/{total_items}: {item_name}", "info"))
+                            self.upload_queue.set(item, "status", "Uploading...")
+                            
                             try:
-                                page.click('label:has-text("Schedule")')
-                                if self.schedule_date.get().strip():
-                                    page.fill('input[type="date"]', self.schedule_date.get().strip())
-                                if self.schedule_time.get().strip():
-                                    page.fill('input[type="time"]', self.schedule_time.get().strip())
-                            except Exception:
-                                pass
-                        # Visibility
-                        vis = (self.config.get("uploads", {}).get("tiktok", {}).get("visibility", "public")).lower()
-                        try:
-                            page.click('div[role="button"]:has-text("Who can view this video")')
-                            page.click(f'text={"Public" if vis=="public" else ("Friends" if vis=="friends" else "Private")}')
-                        except Exception:
-                            pass
-                        # Post/Schedule button
-                        try:
-                            if self.schedule_var.get():
-                                page.click('button:has-text("Schedule")', timeout=120000)
-                            else:
-                                page.click('button:has-text("Post")', timeout=120000)
-                        except Exception:
-                            page.click('button:has-text("Post")', timeout=120000)
-                        # Success wait
-                        page.wait_for_timeout(5000)
-                        # Move file to uploaded
-                        dst = uploaded_dir / Path(file_path).name
-                        try:
-                            import shutil
-                            shutil.move(file_path, dst)
-                        except Exception:
-                            pass
-                        self.upload_queue.set(item, "status", "Scheduled" if self.schedule_var.get() else "Posted")
-                    except Exception as e:
-                        self.upload_queue.set(item, "status", f"Failed: {e}")
-                browser.close()
+                                # Create upload job
+                                caption = (self.caption_var.get() or "").strip()
+                                hashtags = (self.hashtags_var.get() or "").strip()
+                                visibility = (self.config.get("uploads", {}).get("tiktok", {}).get("visibility", "public")).lower()
+                                
+                                job = UploadJob(
+                                    file_path=file_path,
+                                    caption=caption,
+                                    hashtags=hashtags,
+                                    visibility=visibility,
+                                    schedule_upload=self.schedule_var.get(),
+                                    schedule_date=self.schedule_date.get().strip() if self.schedule_var.get() else None,
+                                    schedule_time=self.schedule_time.get().strip() if self.schedule_var.get() else None
+                                )
+                                
+                                # Validate job
+                                validation_errors = job.validate()
+                                if validation_errors:
+                                    error_msg = f"Invalid upload job: {'; '.join(validation_errors)}"
+                                    self.root.after(0, lambda: self.add_log(error_msg, "error"))
+                                    self.upload_queue.set(item, "status", f"Failed: {validation_errors[0]}")
+                                    continue
+                                
+                                # Perform upload
+                                result = uploader.upload_video(job, page)
+                                
+                                # Handle result
+                                if result == UploadResult.SUCCESS:
+                                    self.root.after(0, lambda: self.add_log(f"Successfully uploaded: {item_name}", "success"))
+                                    self.upload_queue.set(item, "status", "Posted")
+                                    
+                                    # Move file to uploaded directory
+                                    try:
+                                        import shutil
+                                        dst = uploaded_dir / Path(file_path).name
+                                        shutil.move(file_path, dst)
+                                        self.root.after(0, lambda: self.add_log(f"Moved file to uploaded directory: {dst.name}", "info"))
+                                    except Exception as move_error:
+                                        self.root.after(0, lambda: self.add_log(f"Warning: Could not move uploaded file: {move_error}", "warning"))
+                                
+                                elif result == UploadResult.SCHEDULED:
+                                    self.root.after(0, lambda: self.add_log(f"Successfully scheduled: {item_name}", "success"))
+                                    self.upload_queue.set(item, "status", "Scheduled")
+                                    
+                                    # Move file to uploaded directory (scheduled videos are also "uploaded")
+                                    try:
+                                        import shutil
+                                        dst = uploaded_dir / Path(file_path).name
+                                        shutil.move(file_path, dst)
+                                        self.root.after(0, lambda: self.add_log(f"Moved scheduled file to uploaded directory: {dst.name}", "info"))
+                                    except Exception as move_error:
+                                        self.root.after(0, lambda: self.add_log(f"Warning: Could not move scheduled file: {move_error}", "warning"))
+                                
+                                elif result == UploadResult.SESSION_INVALID:
+                                    error_msg = "Session became invalid during upload"
+                                    self.root.after(0, lambda: self.add_log(error_msg, "error"))
+                                    self.upload_queue.set(item, "status", "Failed: Session invalid")
+                                    break  # Stop processing if session becomes invalid
+                                
+                                else:
+                                    error_msg = f"Upload failed with result: {result.value}"
+                                    self.root.after(0, lambda: self.add_log(error_msg, "error"))
+                                    self.upload_queue.set(item, "status", f"Failed: {result.value}")
+                            
+                            except TikTokUploadError as upload_error:
+                                # Handle specific upload errors with context
+                                error_msg = f"Upload failed: {upload_error}"
+                                self.root.after(0, lambda: self.add_log(error_msg, "error"))
+                                
+                                # Provide detailed error information
+                                if upload_error.context:
+                                    context_info = ", ".join(f"{k}={v}" for k, v in upload_error.context.items())
+                                    self.root.after(0, lambda: self.add_log(f"Error context: {context_info}", "info"))
+                                
+                                if upload_error.selector:
+                                    self.root.after(0, lambda: self.add_log(f"Failed selector: {upload_error.selector}", "info"))
+                                
+                                status_msg = f"Failed: {upload_error.error_type.value}"
+                                self.upload_queue.set(item, "status", status_msg)
+                            
+                            except Exception as e:
+                                # Handle unexpected errors
+                                error_msg = f"Unexpected error during upload: {str(e)}"
+                                self.root.after(0, lambda: self.add_log(error_msg, "error"))
+                                self.upload_queue.set(item, "status", f"Failed: {type(e).__name__}")
+                            
+                            # Small delay between uploads to avoid rate limiting
+                            page.wait_for_timeout(2000)
+                    
+                    finally:
+                        browser.close()
+                
+                # Final status update
+                if not self._stop_flag:
+                    self.root.after(0, lambda: self.add_log("Upload process completed", "success"))
+                    self.root.after(0, lambda: messagebox.showinfo("Upload Complete", "All uploads have been processed."))
+            
+            except Exception as e:
+                error_msg = f"Upload process failed: {str(e)}"
+                self.root.after(0, lambda: self.add_log(error_msg, "error"))
+                self.root.after(0, lambda: messagebox.showerror("Upload Failed", error_msg))
+        
+        # Start upload worker thread
         threading.Thread(target=worker, daemon=True).start()
 
     def _stop_uploads(self):
