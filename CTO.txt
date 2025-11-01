@@ -1,0 +1,904 @@
+================================================================================
+                    REDDIT VIDEO MAKER BOT - CTO BREAKDOWN
+                          Technical Architecture Overview
+================================================================================
+
+VERSION: 3.3.0
+PROJECT TYPE: Python-based Video Automation Tool
+PURPOSE: Automate creation of vertical videos from Reddit posts for social media
+TARGET PLATFORMS: TikTok, YouTube Shorts, Instagram Reels
+
+================================================================================
+                            EXECUTIVE SUMMARY
+================================================================================
+
+The Reddit Video Maker Bot is a sophisticated automation tool that transforms
+Reddit threads into engaging vertical videos. It integrates multiple APIs
+(Reddit, TTS providers), browser automation (Playwright), and video processing
+(FFmpeg/MoviePy) into a seamless pipeline controlled via CLI or GUI.
+
+KEY CAPABILITIES:
+- Multi-source TTS (7+ engines including offline options)
+- AI-powered thread selection using transformer embeddings
+- GPU-accelerated video encoding
+- Batch processing with session tracking
+- Video validation and corruption repair
+- Comprehensive GUI with real-time monitoring
+- Compilation generator for multi-video projects
+- Translation support for 80+ languages
+
+================================================================================
+                          ARCHITECTURE OVERVIEW
+================================================================================
+
+┌─────────────────────────────────────────────────────────────────────┐
+│                          MAIN ENTRY POINT                            │
+│                            (main.py)                                 │
+│  • CLI argument parsing                                              │
+│  • Config validation (TOML)                                          │
+│  • Pipeline orchestration                                            │
+│  • Batch processing control                                          │
+└────────────────┬────────────────────────────────────────────────────┘
+                 │
+        ┌────────┴────────┐
+        │   PIPELINE FLOW  │
+        └────────┬────────┘
+                 │
+    ┌────────────┼────────────┐
+    │            │            │
+    ▼            ▼            ▼
+┌───────┐  ┌──────────┐  ┌──────────┐
+│REDDIT │  │   TTS    │  │  VIDEO   │
+│ API   │→ │GENERATION│→ │CREATION  │
+└───────┘  └──────────┘  └──────────┘
+
+================================================================================
+                           MODULE BREAKDOWN
+================================================================================
+
+1. REDDIT INTEGRATION MODULE (/reddit/)
+----------------------------------------
+FILE: reddit/subreddit.py (165 lines)
+
+FUNCTIONALITY:
+- Authenticates with Reddit API via PRAW
+- Fetches posts from specified subreddits
+- Filters by comment count, length, NSFW status
+- AI similarity scoring (optional, uses transformers)
+- Session tracking to avoid duplicate processing
+- Supports 2FA authentication
+
+KEY FUNCTIONS:
+- get_subreddit_threads(POST_ID) → dict
+  Returns: {thread_url, thread_title, thread_id, is_nsfw, comments[], thread_post}
+
+DEPENDENCIES:
+- praw (Reddit API wrapper)
+- prawcore (exception handling)
+- utils.ai_methods (similarity scoring)
+- utils.subreddit (session tracking)
+
+CONFIGURATION:
+- reddit.creds.* → API credentials
+- reddit.thread.* → Post selection criteria
+- ai.ai_similarity_* → AI filtering settings
+
+
+2. TEXT-TO-SPEECH MODULE (/TTS/)
+----------------------------------
+ARCHITECTURE: Pluggable TTS engine system
+
+FILES:
+- engine_wrapper.py (337 lines) → Core TTS orchestration
+- TikTok.py (166 lines) → TikTok Voice API integration
+- GTTS.py → Google Translate TTS
+- aws_polly.py → AWS Polly integration
+- elevenlabs.py → ElevenLabs API
+- streamlabs_polly.py → StreamLabs Polly
+- pyttsx.py → Offline pyttsx3 engine
+- piper.py → Offline Piper TTS engine
+
+TTS ENGINE WRAPPER (engine_wrapper.py):
+CLASS: TTSEngine
+- Manages TTS execution for title, comments, or story parts
+- Handles audio concatenation with silence padding
+- Supports translation via Google Translate
+- Implements safe Unicode printing for cross-platform compatibility
+- FFmpeg-based audio processing with retry logic
+
+PROCESS FLOW:
+1. Initialize TTS module based on config voice_choice
+2. Process Reddit object (title + comments/story)
+3. Generate MP3 files for each text segment
+4. Create silence.mp3 for spacing
+5. Concatenate audio with silence using FFmpeg
+6. Return total duration and clip count
+
+SUPPORTED VOICES:
+- TikTok: 40+ voices (Disney, English, non-English, vocals)
+- AWS Polly: Neural and standard voices
+- ElevenLabs: Custom voice cloning
+- Google Translate: All language voices
+- Piper: Offline ONNX models
+- PyTTSX: System TTS voices
+
+KEY FEATURES:
+- Random voice selection per run
+- DTS error handling with retry logic
+- Audio validation before return
+- Maximum length limiting (50 seconds default)
+- Multi-language translation support
+
+
+3. VIDEO CREATION MODULE (/video_creation/)
+--------------------------------------------
+FILES:
+- voices.py (65 lines) → TTS router
+- screenshot_downloader.py (321 lines) → Playwright-based screenshot capture
+- background.py (262 lines) → Background video/audio management
+- final_video.py (638 lines) → Final video composition
+
+3.1 SCREENSHOT DOWNLOADER (screenshot_downloader.py)
+TECHNOLOGY: Playwright (Chromium automation)
+
+PROCESS:
+1. Launch headless Chromium browser
+2. Login to Reddit with credentials
+3. Navigate to thread URL
+4. Apply theme (dark/light/transparent)
+5. Handle NSFW gates and popups
+6. Translate content if configured
+7. Zoom if needed
+8. Capture screenshots of post/comments
+9. Save to assets/temp/{reddit_id}/png/
+
+SPECIAL HANDLING:
+- Story Mode Method 0: Single post screenshot
+- Story Mode Method 1: Image generation (imagenarator.py)
+- Comment Mode: Individual comment screenshots
+- Device scale factor calculation for high-res
+- Cookie management for Reddit preferences
+- Translation via translators library
+
+OUTPUT:
+- title.png
+- comment_0.png, comment_1.png, ... (comment mode)
+- story_content.png (story mode 0)
+- img0.png, img1.png, ... (story mode 1)
+
+3.2 BACKGROUND MANAGEMENT (background.py)
+FUNCTIONALITY:
+- Downloads background videos/audio from YouTube (yt-dlp)
+- Validates video integrity before use
+- Repairs corrupted videos if needed
+- Extracts random segments matching video duration
+- Caches downloads to assets/backgrounds/
+
+BACKGROUND OPTIONS (JSON-configured):
+Videos: minecraft, gta, rocket-league, csgo-surf, fall-guys, etc.
+Audio: lofi, lofi-2, chill-summer
+
+VIDEO VALIDATION:
+- FFprobe metadata extraction
+- DTS error detection
+- Corruption repair with FFmpeg
+- Multiple repair strategies (copy codec, re-encode)
+
+SEGMENT EXTRACTION:
+- Random time selection within video
+- FFmpeg extraction (preferred)
+- MoviePy fallback
+- Retry logic for DTS issues
+
+3.3 FINAL VIDEO ASSEMBLY (final_video.py)
+COMPLEXITY: 638 lines - Core video generation
+
+PROCESS:
+1. Prepare background (crop to aspect ratio, remove audio)
+2. Collect audio clips (title + comments/story)
+3. Concatenate audio with FFmpeg
+4. Merge background audio at configured volume
+5. Create fancy thumbnail with title
+6. Overlay screenshots on background with timing
+7. Encode final video with selected encoder
+8. Generate additional thumbnail if configured
+9. Save to results/{subreddit}/
+
+VIDEO ENCODING OPTIONS:
+- CPU: libx264
+- NVIDIA: h264_nvenc
+- AMD: h264_amf
+- Configurable via settings.gpu.encoder
+
+OVERLAY TIMING:
+- Each screenshot displayed during corresponding audio
+- Positioned center screen
+- Opacity control for comments
+- Story mode: sequential image display
+
+OUTPUT FILES:
+- results/{subreddit}/{video_title}.mp4
+- results/{subreddit}/thumbnails/{video_title}.png (optional)
+- results/{subreddit}/OnlyTTS/{video_title}.mp3 (optional)
+
+FEATURES:
+- Multi-threaded FFmpeg progress tracking
+- Filename sanitization and translation
+- DTS error handling with retries
+- Video validation post-generation
+
+
+4. UTILITIES MODULE (/utils/)
+------------------------------
+CRITICAL FILES:
+
+4.1 settings.py (478 lines)
+- TOML configuration loading and validation
+- Interactive config prompts for missing values
+- Type checking and bounds validation
+- Default value handling
+- Case normalization for voice_choice and post_lang
+
+4.2 video_validator.py (370 lines)
+- FFmpeg-based video integrity checking
+- Corruption detection (DTS errors, truncation)
+- Automated repair with multiple strategies
+- Metadata extraction (duration, codec, resolution)
+- GUI logger integration
+
+4.3 ai_methods.py
+- Transformer-based similarity scoring
+- Uses sentence-transformers or spaCy
+- Sorts Reddit threads by keyword similarity
+- Enables content-focused video creation
+
+4.4 imagenarator.py (79 lines)
+- PIL-based text image generation for story mode
+- Multi-line text rendering with wrapping
+- Shadow effects for transparent backgrounds
+- Creates "End of Post" frame
+- Returns accurate image count for pipeline
+
+4.5 cleanup.py
+- Temporary file deletion after video creation
+- Removes assets/temp/{reddit_id}/ directories
+
+4.6 videos.py
+- Video metadata tracking (videos.json)
+- Duplicate post detection
+- Upload status tracking
+
+4.7 voice.py
+- Text sanitization for TTS
+- Removes URLs, special characters
+- Handles emoji stripping
+
+4.8 console.py
+- Rich-based CLI output
+- Progress bars and styled messages
+- Safe Unicode handling
+
+4.9 diagnostic.py
+- System diagnostics for troubleshooting
+- FFmpeg/FFprobe detection
+- Dependency checking
+
+
+5. GUI MODULE
+--------------
+TWO INTERFACES:
+
+5.1 TKINTER GUI (GUInew_optimized.py - 4942 lines)
+FEATURES:
+- Full config editor with validation
+- Real-time video generation monitoring
+- Progress bars and log display
+- Background video management
+- Video history browser with playback
+- Asset cleanup tools
+- Batch processing controls
+- TikTok upload integration
+
+TABS:
+- Video Generation → Run main.py with config
+- Configuration → Edit all TOML settings
+- Backgrounds → Download/manage background videos
+- History → Browse and play generated videos
+- Assets → Manage temp files and backgrounds
+- About → Version info and links
+
+TECHNOLOGY:
+- tkinter for UI
+- Threading for non-blocking operations
+- Queue for process communication
+- tomlkit for config preservation
+
+5.2 HTML GUI (/GUI/)
+FILES:
+- index.html → Main navigation
+- settings.html → Config editor
+- backgrounds.html → Background manager
+- layout.html → Layout templates
+- voices/ → Voice selection pages
+
+PURPOSE: Web-based alternative interface (requires web server)
+
+
+6. COMPILATION GENERATOR (compilations_generator.py - 1077 lines)
+------------------------------------------------------------------
+FUNCTIONALITY:
+- Combines multiple generated videos into compilations
+- Video generation then compilation (automated)
+- Manual or automatic video selection
+- Resolution standardization (1080x1920)
+- Letterboxing for aspect ratio mismatches
+- Optional intro video
+- Pause frames between clips
+- GPU encoding support
+
+FEATURES:
+- CRF or bitrate-based encoding
+- Hardware decoding (NVDEC, etc.)
+- NVENC advanced settings (B-frames, lookahead)
+- Chronological ordering
+- Max clip limiting
+
+USAGE:
+python compilations_generator.py --config config.toml --generate 5 --compile
+
+
+7. OFFLINE TTS (piper_tts.py - 304 lines)
+------------------------------------------
+PURPOSE: Alternative offline TTS engine
+
+TECHNOLOGY:
+- Piper (ONNX neural TTS)
+- Uses .onnx model files
+- Subprocess-based execution
+- Thread-safe implementation
+
+MODELS:
+- Default: en_US-amy-medium.onnx
+- Supports multiple languages and voices
+- Models stored in piper/models/
+
+ADVANTAGES:
+- No API costs
+- No rate limits
+- Privacy (no external calls)
+- Consistent quality
+
+
+8. CONFIGURATION SYSTEM
+------------------------
+FILE: config.toml (user-created from template)
+TEMPLATE: utils/.config.template.toml
+
+SECTIONS:
+
+[reddit]
+├── creds → client_id, client_secret, username, password, 2fa
+└── thread → subreddit, post_id, post_lang, max/min_comment_length, min_comments
+
+[settings]
+├── times_to_run, allow_nsfw, theme, opacity, storymode, storymodemethod
+├── resolution_w, resolution_h, zoom, channel_name
+├── background → video, audio, volume, thumbnail settings
+├── tts → voice_choice, provider configs (TikTok, ElevenLabs, AWS, Piper)
+└── gpu → encoder
+
+[ai]
+└── ai_similarity_enabled, ai_similarity_keywords
+
+[compilations]
+└── source_dir, output_dir, video_extensions, encoder settings
+
+[uploads]
+└── tiktok → profile_dir, visibility, hashtags
+
+VALIDATION:
+- 50+ validation rules in settings.py
+- Type checking (int, float, bool, str)
+- Regex patterns for credentials
+- Min/max bounds enforcement
+- Options enumeration
+- Interactive prompts for invalid values
+
+
+================================================================================
+                          DATA FLOW DIAGRAM
+================================================================================
+
+INPUT: Reddit Post/Subreddit
+    ↓
+[1. AUTHENTICATION & FETCH]
+    - PRAW authentication
+    - Subreddit hot posts (limit 50)
+    - Optional AI similarity filtering
+    - Select best post (or use specific post_id)
+    ↓
+[2. CONTENT PROCESSING]
+    - Extract title, comments/story
+    - Text sanitization
+    - Translation (if configured)
+    - Generate unique reddit_id
+    ↓
+[3. TTS GENERATION]
+    - For each text segment:
+        * Call TTS engine
+        * Save to assets/temp/{reddit_id}/mp3/
+        * Track duration
+    - Create silence.mp3
+    - Concatenate with FFmpeg
+    - Output: individual MP3s + audio.mp3
+    ↓
+[4. VISUAL CAPTURE]
+    - Launch Playwright browser
+    - Login to Reddit
+    - Screenshot post title
+    - Screenshot comments OR generate story images
+    - Output: PNG files in assets/temp/{reddit_id}/png/
+    ↓
+[5. BACKGROUND PREPARATION]
+    - Download background video/audio (if needed)
+    - Validate integrity
+    - Extract random segment matching video duration
+    - Crop to target aspect ratio
+    - Output: background.mp4, background.mp3
+    ↓
+[6. VIDEO COMPOSITION]
+    - Load background video
+    - Overlay title image during title audio
+    - Overlay comment/story images during respective audio
+    - Merge background audio at configured volume
+    - Encode with selected encoder (CPU/GPU)
+    - Output: results/{subreddit}/{title}.mp4
+    ↓
+[7. POST-PROCESSING]
+    - Generate thumbnail (optional)
+    - Create OnlyTTS version (optional)
+    - Update videos.json metadata
+    - Cleanup temp files
+    ↓
+OUTPUT: Vertical video ready for social media upload
+
+
+================================================================================
+                        TECHNICAL SPECIFICATIONS
+================================================================================
+
+LANGUAGES:
+- Python 3.10/3.11 (strict version requirement)
+- HTML/CSS/JavaScript (GUI only)
+
+CORE DEPENDENCIES:
+- praw 7.7.1 → Reddit API
+- playwright 1.44.0 → Browser automation
+- moviepy 1.0.3 → Video editing
+- ffmpeg-python 0.2.0 → FFmpeg wrapper
+- Pillow 10.3.0 → Image processing
+- rich 13.7.1 → CLI formatting
+- toml 0.10.2, tomlkit 0.12.5 → Configuration
+- translators 5.9.2 → Translation
+- yt-dlp 2024.5.27 → YouTube download
+- numpy 1.26.4 → Numerical operations
+
+TTS DEPENDENCIES:
+- gTTS 2.5.1 → Google TTS
+- boto3 1.34.127 → AWS SDK
+- requests 2.32.3 → HTTP client
+- elevenlabs 1.3.0 → ElevenLabs API
+- pyttsx3 2.90 → Offline TTS
+
+AI DEPENDENCIES:
+- torch 2.3.1 → Deep learning
+- transformers 4.41.2 → Transformer models
+- spacy 3.7.5 → NLP
+
+UTILITY DEPENDENCIES:
+- clean-text 0.6.0 → Text cleaning
+- unidecode 1.3.8 → Unicode normalization
+- Flask 3.0.3 → Web server (for HTML GUI)
+
+SYSTEM REQUIREMENTS:
+- FFmpeg (required, auto-installed if missing)
+- 4GB+ RAM (8GB recommended)
+- GPU optional (NVIDIA/AMD for acceleration)
+- Disk space for background videos (500MB+)
+
+VIDEO SPECIFICATIONS:
+- Default resolution: 1080x1920 (vertical)
+- Frame rate: Matches background video
+- Codec: H.264 (libx264, h264_nvenc, h264_amf)
+- Audio: AAC 192kbps
+- Bitrate: 20Mbps video / 192kbps audio
+
+SUPPORTED PLATFORMS:
+- Windows (WSL recommended for better FFmpeg support)
+- macOS
+- Linux (preferred)
+
+
+================================================================================
+                          DEPLOYMENT & USAGE
+================================================================================
+
+INSTALLATION:
+1. Clone repository
+2. Install dependencies: pip install -r requirements.txt
+3. Install Playwright browsers: playwright install chromium
+4. Create config.toml from template
+5. Configure Reddit API credentials
+6. Configure TTS provider (at minimum)
+
+RUNNING:
+CLI:
+    python main.py
+    python main.py --times-to-run 5
+    python main.py --config custom_config.toml
+
+GUI:
+    python GUInew_optimized.py
+
+COMPILATION:
+    python compilations_generator.py --generate 3 --compile
+
+CONFIGURATION:
+- First run prompts for missing config values
+- Edit config.toml manually or via GUI
+- Validation on every run
+
+
+================================================================================
+                        ADVANCED FEATURES
+================================================================================
+
+1. AI-POWERED POST SELECTION
+   - Uses transformer embeddings (all-MiniLM-L6-v2)
+   - Compares post titles to keyword list
+   - Sorts by cosine similarity
+   - Ensures content relevance
+
+2. GPU ACCELERATION
+   - NVIDIA NVENC: h264_nvenc with advanced settings
+   - AMD AMF: h264_amf
+   - Hardware decode: NVDEC, VAAPI
+   - CRF or bitrate control
+
+3. VIDEO VALIDATION & REPAIR
+   - FFprobe-based corruption detection
+   - DTS error identification
+   - Automated repair strategies:
+     * Copy codec with flags
+     * Re-encode with different params
+     * Frame-by-frame decode
+   - Backup creation before repair
+
+4. TRANSLATION SUPPORT
+   - 80+ languages via Google Translate
+   - Translates title, comments, filename
+   - Language code normalization
+   - Fallback to English on error
+
+5. STORY MODE
+   - Method 0: Single screenshot of post body
+   - Method 1: Image per paragraph + "End of Post" frame
+   - Max length limiting (1000 chars default)
+   - Transparent background support
+
+6. SESSION TRACKING
+   - Prevents duplicate post processing
+   - Thread-local storage for batch runs
+   - Persistent tracking in videos.json
+
+7. BATCH PROCESSING
+   - Multiple post IDs: "id1+id2+id3"
+   - Times to run: Generate N videos
+   - Progress tracking with percentages
+   - Automatic cleanup between runs
+
+8. TIKTOK UPLOAD INTEGRATION (GUI)
+   - Browser automation for uploads
+   - Profile management
+   - Auto-hashtag generation
+   - Visibility control
+
+
+================================================================================
+                        FILE STRUCTURE SUMMARY
+================================================================================
+
+reddit-video-maker-bot/
+├── main.py                    → CLI entry point
+├── GUInew_optimized.py        → Tkinter GUI (4942 lines)
+├── compilations_generator.py  → Compilation tool (1077 lines)
+├── piper_tts.py               → Offline Piper TTS (304 lines)
+├── requirements.txt           → Python dependencies
+├── config.toml                → User configuration (created from template)
+│
+├── reddit/
+│   └── subreddit.py           → Reddit API integration
+│
+├── TTS/
+│   ├── engine_wrapper.py      → TTS orchestration
+│   ├── TikTok.py              → TikTok Voice
+│   ├── GTTS.py                → Google TTS
+│   ├── aws_polly.py           → AWS Polly
+│   ├── elevenlabs.py          → ElevenLabs
+│   ├── streamlabs_polly.py    → StreamLabs Polly
+│   ├── pyttsx.py              → PyTTSX offline
+│   └── piper.py               → Piper offline
+│
+├── video_creation/
+│   ├── voices.py              → TTS router
+│   ├── screenshot_downloader.py → Playwright screenshots
+│   ├── background.py          → Background management
+│   └── final_video.py         → Video composition
+│
+├── utils/
+│   ├── settings.py            → Config validation
+│   ├── video_validator.py     → Video integrity checks
+│   ├── ai_methods.py          → Similarity scoring
+│   ├── imagenarator.py        → Story mode images
+│   ├── cleanup.py             → Temp file removal
+│   ├── videos.py              → Metadata tracking
+│   ├── voice.py               → Text sanitization
+│   ├── console.py             → CLI output
+│   ├── diagnostic.py          → System diagnostics
+│   └── .config.template.toml  → Config template
+│
+├── GUI/
+│   ├── index.html             → Web GUI main
+│   ├── settings.html          → Config editor
+│   ├── backgrounds.html       → Background manager
+│   └── voices/                → Voice selection
+│
+├── assets/
+│   ├── temp/                  → Temporary files per video
+│   ├── backgrounds/           → Cached background videos/audio
+│   ├── title_template.png     → Title thumbnail template
+│   └── intro/                 → Compilation intro videos
+│
+├── results/
+│   └── {subreddit}/           → Generated videos
+│       ├── thumbnails/        → Video thumbnails
+│       └── OnlyTTS/           → Audio-only versions
+│
+├── compilations/              → Compilation outputs
+├── fonts/                     → TrueType fonts (Roboto)
+├── piper/models/              → Piper ONNX models
+└── video_creation/data/
+    └── videos.json            → Video metadata tracking
+
+
+================================================================================
+                          ERROR HANDLING
+================================================================================
+
+COMMON ISSUES & SOLUTIONS:
+
+1. DTS ERRORS (FFmpeg)
+   - Cause: Video timestamps out of order
+   - Solution: Multiple retry strategies in background.py and engine_wrapper.py
+   - Flags: -fflags +discardcorrupt -avoid_negative_ts make_zero
+
+2. UNICODE ERRORS (Windows)
+   - Cause: Console encoding doesn't support emojis
+   - Solution: safe_print functions throughout codebase
+   - Fallback: Strip emojis and special chars
+
+3. PLAYWRIGHT TIMEOUTS
+   - Cause: Reddit slow to load or changes to DOM
+   - Solution: Increased timeouts, element visibility checks
+   - Fallback: User prompted to skip post
+
+4. CORRUPTED BACKGROUND VIDEOS
+   - Cause: Incomplete download or encoding issues
+   - Solution: Video validation before use, automated repair
+   - Fallback: Re-download or user notification
+
+5. TTS FAILURES
+   - Cause: API rate limits, invalid credentials
+   - Solution: Retry logic, empty text checks
+   - Fallback: Skip segment, continue processing
+
+6. MISSING CONFIG VALUES
+   - Cause: Invalid or incomplete config.toml
+   - Solution: Interactive prompts with defaults
+   - Validation: Pre-run check against template
+
+
+================================================================================
+                        PERFORMANCE CONSIDERATIONS
+================================================================================
+
+BOTTLENECKS:
+1. Playwright screenshot capture (30-60 seconds)
+2. Background video download (first time only)
+3. FFmpeg encoding (2-5 minutes depending on length/encoder)
+4. TTS API calls (variable, 5-30 seconds)
+
+OPTIMIZATIONS:
+1. Background caching (download once, reuse)
+2. GPU encoding (3-5x faster than CPU)
+3. FFmpeg copy codec where possible
+4. Parallel processing in compilations
+5. Session tracking to avoid duplicate work
+
+SCALABILITY:
+- Designed for single-machine operation
+- Batch processing for efficiency
+- No database (JSON-based metadata)
+- Compilation generator for multi-video projects
+
+
+================================================================================
+                        SECURITY & PRIVACY
+================================================================================
+
+CREDENTIALS:
+- Reddit API: client_id, client_secret, username, password
+- TikTok: sessionid cookie
+- AWS: Access keys (boto3 config)
+- ElevenLabs: API key
+- Storage: config.toml (plaintext, gitignored)
+- Recommendation: Use environment variables for production
+
+DATA HANDLING:
+- Temporary files cleaned after video generation
+- No user data collection
+- All processing local
+- TTS providers may log requests (read their policies)
+
+RATE LIMITING:
+- Reddit: 60 requests/minute (PRAW default)
+- TikTok: Unknown, no official API
+- ElevenLabs: Per-plan limits
+- AWS Polly: Per-plan limits
+
+
+================================================================================
+                        FUTURE ENHANCEMENTS
+================================================================================
+
+POTENTIAL IMPROVEMENTS:
+1. Database backend (SQLite/PostgreSQL) for metadata
+2. Distributed processing (Celery/Ray)
+3. Web-based GUI with Flask/FastAPI
+4. Docker containerization
+5. Cloud storage integration (S3, GCS)
+6. More TTS providers (Azure, OpenAI)
+7. Advanced video effects (zoom, pan, transitions)
+8. Automatic upload to YouTube/Instagram
+9. Subtitle/caption generation
+10. Multi-thread video processing
+
+CURRENT LIMITATIONS:
+1. Single video at a time (no parallelization)
+2. Limited to Reddit content
+3. Manual upload required (except TikTok via GUI)
+4. No subtitle generation
+5. Fixed video format (vertical only)
+
+
+================================================================================
+                        TROUBLESHOOTING GUIDE
+================================================================================
+
+ISSUE: "Invalid credentials"
+FIX: Check reddit.creds.* in config.toml, ensure Reddit app is SCRIPT type
+
+ISSUE: "TikTok sessionid required"
+FIX: Extract sessionid cookie from TikTok.com while logged in
+
+ISSUE: "FFmpeg not found"
+FIX: Run ffmpeg_install() or install manually
+
+ISSUE: "Playwright browser not installed"
+FIX: Run `playwright install chromium`
+
+ISSUE: "Video is corrupted"
+FIX: Delete background video, will re-download on next run
+
+ISSUE: "Empty audio generated"
+FIX: Check TTS provider config, ensure text isn't empty
+
+ISSUE: "ModuleNotFoundError"
+FIX: pip install -r requirements.txt
+
+ISSUE: "Python version error"
+FIX: Must use Python 3.10 or 3.11
+
+
+================================================================================
+                        CONTRIBUTION GUIDELINES
+================================================================================
+
+CODE STYLE:
+- PEP 8 compliance (enforced by .pylintrc)
+- Type hints where appropriate
+- Docstrings for functions/classes
+- Comments for complex logic
+
+TESTING:
+- Manual testing required (no automated tests)
+- Test with different subreddits
+- Test both story and comment modes
+- Validate on Windows, macOS, Linux
+
+PULL REQUESTS:
+- Describe changes clearly
+- Test thoroughly
+- Update documentation if needed
+- Follow existing code patterns
+
+
+================================================================================
+                        USEFUL RESOURCES
+================================================================================
+
+DOCUMENTATION:
+- Project docs: https://reddit-video-maker-bot.netlify.app/
+- PRAW: https://praw.readthedocs.io/
+- Playwright: https://playwright.dev/python/
+- MoviePy: https://zulko.github.io/moviepy/
+- FFmpeg: https://ffmpeg.org/documentation.html
+
+COMMUNITY:
+- GitHub Issues: For bug reports
+- Discord: For discussions (link in code)
+
+TTS PROVIDER DOCS:
+- TikTok TTS: https://github.com/oscie57/tiktok-voice/wiki
+- AWS Polly: https://docs.aws.amazon.com/polly/
+- ElevenLabs: https://docs.elevenlabs.io/
+- Piper: https://github.com/rhasspy/piper
+
+
+================================================================================
+                            VERSION HISTORY
+================================================================================
+
+v3.3.0 (Current)
+- Enhanced error handling for FFmpeg DTS issues
+- Improved video validation and repair
+- Story mode image count fix
+- Unicode printing improvements
+- GUI optimizations
+
+Notable Previous Features:
+- v3.x: GUI implementation, compilation generator
+- v2.x: Multiple TTS engines, GPU encoding
+- v1.x: Basic Reddit to video pipeline
+
+
+================================================================================
+                        CONCLUSION
+================================================================================
+
+The Reddit Video Maker Bot is a mature, feature-rich automation tool with
+a well-structured codebase. It demonstrates:
+
+✓ Modular architecture (easy to add TTS engines, etc.)
+✓ Robust error handling (DTS errors, Unicode, API failures)
+✓ Flexible configuration (TOML with validation)
+✓ Multiple interfaces (CLI, Tkinter GUI, HTML GUI)
+✓ Production-ready features (GPU encoding, video validation, batch processing)
+✓ Comprehensive documentation (inline comments, docstrings)
+
+The project is suitable for both personal use and as a foundation for
+commercial video automation services. The code quality is high, with
+attention to edge cases and platform compatibility.
+
+RECOMMENDED NEXT STEPS FOR NEW DEVELOPERS:
+1. Read this document thoroughly
+2. Set up development environment (Python 3.10/3.11)
+3. Run diagnostic.py to verify dependencies
+4. Test with a single video (python main.py)
+5. Explore GUI for easier configuration
+6. Experiment with different TTS engines and subreddits
+7. Review logs in assets/temp/ to understand pipeline
+
+================================================================================
+                    END OF CTO TECHNICAL BREAKDOWN
+================================================================================
