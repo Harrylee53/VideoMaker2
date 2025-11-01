@@ -13,7 +13,11 @@ background_config = ""
 
 [settings.tts]
 # Text-to-speech settings
-voice_choice = "pipertts"  # Options: googletranslate, tiktok, elevenlabs, awspolly, streamlabspolly, pyttsx, pipertts (Piper offline TTS)
+# IMPORTANT: To use Piper TTS, you must:
+#   1. Set voice_choice = "pipertts"
+#   2. Download a voice model: python piper_voice_manager.py download en_US-lessac-medium
+#   3. Install Piper executable (see PIPER_VOICES.md for instructions)
+voice_choice = "googletranslate"  # Options: googletranslate, tiktok, elevenlabs, awspolly, streamlabspolly, pyttsx, pipertts (Piper offline TTS)
 tiktok_sessionid = ""
 tiktok_voice = "en_us_001"
 elevenlabs_api_key = ""

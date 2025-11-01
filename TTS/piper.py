@@ -78,28 +78,40 @@ class Piper:
         Returns:
             bool: True if successful, False otherwise
         """
+        # Initialize PiperTTS if it hasn't been already (lazy initialization)
+        if self.piper_tts is None:
+            self._init_piper_tts()
+        
+        if self.piper_tts is None:
+            error_msg = "Piper TTS could not be initialized."
+            logger.error(error_msg)
+            raise RuntimeError(error_msg)
+        
+        if not self.piper_tts.is_available:
+            error_msg = (
+                "Piper TTS is not available. "
+                "Please ensure:\n"
+                "  1. Piper executable is installed (pip install piper-tts or download from GitHub)\n"
+                "  2. Voice model is downloaded: python piper_voice_manager.py download en_US-lessac-medium\n"
+                "  3. Model path is correct in config: piper_model = 'models/en_US-lessac-medium.onnx'\n"
+                f"Current model path: {self.piper_tts.model_path}"
+            )
+            logger.error(error_msg)
+            raise RuntimeError(error_msg)
+        
+        # Generate the audio using the pre-initialized instance
+        # Instead of creating new instance each time, we use self.piper_tts that was created in __init__
         try:
-            # Initialize PiperTTS if it hasn't been already (lazy initialization)
-            if self.piper_tts is None:
-                self._init_piper_tts()
-            
-            if self.piper_tts is None:
-                logger.error("Piper TTS could not be initialized.")
-                return False
-            
-            if not self.piper_tts.is_available:
-                logger.warning("Piper TTS is not available. Please install Piper and check the model path.")
-                return False
-            
-            # Generate the audio using the pre-initialized instance
-            # Instead of creating new instance each time, we use self.piper_tts that was created in __init__
             success = self.piper_tts.generate_audio(text, filepath)
+            
+            if not success:
+                raise RuntimeError(f"Piper TTS failed to generate audio for: {text[:50]}...")
             
             return success
             
         except Exception as e:
             logger.error("Error in Piper TTS: %s", str(e))
-            return False
+            raise
 
 
 # For backward compatibility, also export the class as PiperTTS

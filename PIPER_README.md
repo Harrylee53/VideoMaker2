@@ -89,11 +89,16 @@ python piper_voice_manager.py installed
 - Updated `video_creation/voices.py` to accept both `"pipertts"` and `"piper"` (for backward compatibility)
 - Normalized all voice_choice comparisons to be case-insensitive
 - Added `"pipertts"` to validation options in `utils/settings.py`
+- Piper TTS now raises informative errors when not set up correctly (executable/model missing)
 
 ### New Tools
 - `piper_voice_manager.py`: Download and manage all available Piper voices
 - `PIPER_VOICES.md`: Comprehensive documentation
 - `PIPER_QUICKSTART.md`: Quick reference guide
+
+### Default Configuration Update
+- Default `voice_choice` reverted to `"googletranslate"` to avoid failures when Piper isn't installed.
+- Piper usage now opt-in with clear setup instructions.
 
 ## Support
 
@@ -102,4 +107,5 @@ If you encounter issues:
 1. Check that `voice_choice = "pipertts"` (NOT "piper")
 2. Ensure voice model is downloaded: `python piper_voice_manager.py installed`
 3. Verify model path matches downloaded file location
-4. See troubleshooting section in `PIPER_VOICES.md`
+4. Make sure the Piper executable is available on your system
+5. See troubleshooting section in `PIPER_VOICES.md`
