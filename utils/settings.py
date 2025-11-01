@@ -300,7 +300,7 @@ checks = {
     "settings.tts.voice_choice": {
         "optional": False,
         "default": "tiktok",
-        "options": ["elevenlabs", "streamlabspolly", "tiktok", "googletranslate", "awspolly", "pyttsx"],
+        "options": ["elevenlabs", "streamlabspolly", "tiktok", "googletranslate", "awspolly", "pyttsx", "pipertts"],
         "example": "tiktok",
         "explanation": "The voice platform used for TTS generation.",
     },

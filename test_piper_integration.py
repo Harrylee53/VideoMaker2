@@ -11,8 +11,12 @@ def test_piper_integration():
     
     # Test 1: Check if piper_tts module can be imported
     try:
-        from piper_tts import PiperTTS
+        from piper_tts import PiperTTS, get_voices
         print("[OK] Successfully imported piper_tts module")
+        
+        # Test voice listing
+        voices = get_voices()
+        print(f"[INFO] Available voices: {voices}")
     except ImportError as e:
         print(f"[ERROR] Failed to import piper_tts: {e}")
         return False

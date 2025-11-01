@@ -14,8 +14,8 @@ from typing import Optional, Callable
 # Configure logging
 logger = logging.getLogger(__name__)
 
-# Default configuration
-DEFAULT_MODEL_PATH = "models/en_US-amy-medium.onnx"
+# Default configuration - using most human-like voice
+DEFAULT_MODEL_PATH = "models/en_US-lessac-medium.onnx"
 DEFAULT_EXECUTABLE = "piper"
 
 
@@ -240,15 +240,28 @@ class PiperTTS:
 
 def get_voices():
     """
-    Get available Piper voices/models.
-    This function could be extended to scan for available models in the models directory.
+    Get available Piper voices/models by scanning the models directory.
     
     Returns:
         list: List of available Piper voices/models
     """
-    # This is a simplified version - in the future, this could scan available models
-    # For now, return a default Piper voice
-    return ["Piper (Offline)"]
+    models_dir = Path(__file__).parent / "models"
+    
+    # Scan for installed .onnx model files
+    available_voices = []
+    
+    if models_dir.exists():
+        for onnx_file in models_dir.rglob("*.onnx"):
+            # Get relative path from models directory
+            rel_path = onnx_file.relative_to(models_dir)
+            voice_name = str(rel_path)
+            available_voices.append(voice_name)
+    
+    # If no models found, return a default message
+    if not available_voices:
+        return ["No Piper models installed - Use piper_voice_manager.py to download"]
+    
+    return sorted(available_voices)
 
 
 def test_piper_tts():

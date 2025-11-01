@@ -15,44 +15,51 @@ def save_text_to_mp3(reddit_obj):
     Returns:
         Tuple[int, int]: The length of the saved audio and the number of comments.
     """
-    voice_choice = settings.config["settings"]["tts"]["voice_choice"]
+    voice_choice = settings.config["settings"]["tts"].get("voice_choice")
+    if not isinstance(voice_choice, str):
+        raise ValueError(f"Invalid voice choice: {voice_choice}")
+
+    voice_choice = voice_choice.strip()
     print(f"Debug: Loaded voice_choice: {voice_choice}")  # Debug
+
+    voice_choice_key = voice_choice.lower()
 
     tts_classes = {
         "googletranslate": GoogleTranslate,
-        "StreamlabsPolly": StreamlabsPolly,
-        "AWSPolly": AWSPolly,
-        "TikTok": TikTok,
-        "ElevenLabs": ElevenLabs,
-        "PyTTSX": PyTTSX,
-        "PiperTTS": PiperTTS,
+        "streamlabspolly": StreamlabsPolly,
+        "awspolly": AWSPolly,
+        "tiktok": TikTok,
+        "elevenlabs": ElevenLabs,
+        "pyttsx": PyTTSX,
+        "pipertts": PiperTTS,
+        "piper": PiperTTS,
     }
-    tts_class = tts_classes.get(voice_choice.lower()) # Convert voice_choice to lowercase for case-insensitive matching
+    tts_class = tts_classes.get(voice_choice_key)
     if not tts_class:
         raise ValueError(f"Invalid voice choice: {voice_choice}")
 
     # Initialize TTS module based on voice choice
-    if voice_choice.lower() == "streamlabspolly": # Use lowercase for comparison
+    if voice_choice_key == "streamlabspolly":
         tts_module = tts_class()  # StreamlabsPolly doesn't expect reddit_obj
-        tts_module.voice = settings.config["settings"]["tts"]["streamlabs_polly_voice"]
-    elif voice_choice == "AWSPolly":
+        tts_module.voice = settings.config["settings"]["tts"].get("streamlabs_polly_voice")
+    elif voice_choice_key == "awspolly":
         tts_module = tts_class()  # AWSPolly typically doesn't expect reddit_obj
-        tts_module.voice = settings.config["settings"]["tts"]["aws_polly_voice"]
-    elif voice_choice == "TikTok":
+        tts_module.voice = settings.config["settings"]["tts"].get("aws_polly_voice")
+    elif voice_choice_key == "tiktok":
         tts_module = tts_class(
-            settings.config["settings"]["tts"]["tiktok_sessionid"],
-            settings.config["settings"]["tts"]["tiktok_voice"],
+            settings.config["settings"]["tts"].get("tiktok_sessionid"),
+            settings.config["settings"]["tts"].get("tiktok_voice"),
         )
-    elif voice_choice == "ElevenLabs":
+    elif voice_choice_key == "elevenlabs":
         tts_module = tts_class(
-            settings.config["settings"]["tts"]["elevenlabs_api_key"],
-            settings.config["settings"]["tts"]["elevenlabs_voice_name"],
+            settings.config["settings"]["tts"].get("elevenlabs_api_key"),
+            settings.config["settings"]["tts"].get("elevenlabs_voice_name"),
         )
-    elif voice_choice == "PyTTSX":
+    elif voice_choice_key == "pyttsx":
         tts_module = tts_class()
-    elif voice_choice.lower() == "PiperTTS".lower():
+    elif voice_choice_key in {"pipertts", "piper"}:
         tts_module = tts_class()  # PiperTTS doesn't expect reddit_obj
-    else:  # GoogleTranslate
+    else:  # GoogleTranslate or any reddit_obj dependent engine
         tts_module = tts_class(reddit_obj)  # GoogleTranslate expects reddit_obj
 
     print(f"Initialized tts_module: {type(tts_module)}")  # Debug

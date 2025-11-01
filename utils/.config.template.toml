@@ -13,10 +13,18 @@ background_config = ""
 
 [settings.tts]
 # Text-to-speech settings
-voice_choice = "googletranslate"  # Options: googletranslate, tiktok, elevenlabs, awspolly, streamlabspolly, pyttsx, piper
+voice_choice = "pipertts"  # Options: googletranslate, tiktok, elevenlabs, awspolly, streamlabspolly, pyttsx, pipertts (Piper offline TTS)
 tiktok_sessionid = ""
+tiktok_voice = "en_us_001"
 elevenlabs_api_key = ""
-piper_model = "models/en_US-amy-medium.onnx"  # Default Piper model path
+elevenlabs_voice_name = ""
+aws_polly_voice = "Matthew"
+streamlabs_polly_voice = "Matthew"
+piper_model = "models/en_US-lessac-medium.onnx"  # Default Piper model path - most human-like voice
+# Other popular Piper voices (download first using piper_voice_manager.py):
+#   models/en_US-ryan-high.onnx     # Male, high quality
+#   models/en_US-libritts-high.onnx # Mixed voices, very natural
+#   models/en_GB-alan-medium.onnx   # British accent
 piper_executable = "piper"  # Piper executable name or path
 
 [settings.gpu]

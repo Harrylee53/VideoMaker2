@@ -46,7 +46,7 @@ class Piper:
             
             # Prepare Piper-specific configuration
             piper_config = {
-                "piper_model": tts_config.get("piper_model", "models/en_US-amy-medium.onnx"),
+                "piper_model": tts_config.get("piper_model", "models/en_US-lessac-medium.onnx"),
                 "piper_executable": tts_config.get("piper_executable", "piper")
             }
             
@@ -57,7 +57,7 @@ class Piper:
             # Handle case where settings.config doesn't exist properly
             logger.warning("Settings config not available, using default configuration")
             piper_config = {
-                "piper_model": "models/en_US-amy-medium.onnx",
+                "piper_model": "models/en_US-lessac-medium.onnx",
                 "piper_executable": "piper"
             }
             self.piper_tts = ExternalPiperTTS(piper_config)
