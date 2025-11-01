@@ -25,6 +25,11 @@ random_voice = false  # Use random voice for TTS
 no_emojis = false  # Remove emojis from text before TTS
 silence_duration = 0.5  # Duration of silence between audio clips in seconds
 
+[settings.playwright]
+# Playwright browser settings
+reuse_browser = false  # Reuse Playwright browser across multiple runs for better performance
+launch_timeout = 30000  # Browser launch timeout in milliseconds
+
 [settings.gpu]
 # GPU encoding settings
 encoder = "cpu"  # Options: cpu, nvidia, amd, intel
