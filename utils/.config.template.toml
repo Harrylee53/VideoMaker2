@@ -18,6 +18,12 @@ tiktok_sessionid = ""
 elevenlabs_api_key = ""
 piper_model = "models/en_US-amy-medium.onnx"  # Default Piper model path
 piper_executable = "piper"  # Piper executable name or path
+parallel_synthesis = false  # Enable parallel TTS synthesis (only works with compatible engines like googletranslate)
+max_workers = 4  # Maximum number of concurrent TTS threads (only used when parallel_synthesis is true)
+retry_attempts = 3  # Number of retry attempts for failed TTS jobs
+random_voice = false  # Use random voice for TTS
+no_emojis = false  # Remove emojis from text before TTS
+silence_duration = 0.5  # Duration of silence between audio clips in seconds
 
 [settings.gpu]
 # GPU encoding settings
