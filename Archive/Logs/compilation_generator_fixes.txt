@@ -1,0 +1,24 @@
+=== FILE: GUInew.py ===
+[Change 1]
+Lines 1221–1274: Rewrote _generate_compilation() method to run subprocess in background thread and update UI elements safely using root.after().
+Reason: Prevents GUI freezing during compilation and ensures progress indicators update properly on main thread.
+
+[Change 2]
+Lines 1183–1194: Modified _sync_compilation_config_changes() method to handle potential missing comp_video_count_var.
+Reason: Added safety check to prevent errors when the variable doesn't exist.
+
+[Change 3]
+Lines 1202–1206: Improved update_video_count_label() method with exception handling.
+Reason: Added error handling to prevent crashes if config access fails.
+
+[Change 4]
+Lines 1198–1200: Updated _load_compilation_generation_options() method with safety check.
+Reason: Added check to ensure comp_video_count_var exists before trying to set it.
+
+[Change 5]
+Lines 1223–1284: Added _run_compilation_process() method to handle compilation in background thread.
+Reason: Separated the background logic into a dedicated method for better organization and error handling.
+
+[Change 6]
+Lines 1285–1293: Added helper methods _reset_compilation_progress() and _update_progress_value().
+Reason: Created helper methods to handle UI updates on main thread, avoiding lambda assignment issues.
