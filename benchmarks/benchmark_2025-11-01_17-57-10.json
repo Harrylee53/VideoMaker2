@@ -1,0 +1,44 @@
+{
+  "metadata": {
+    "timestamp": "2025-11-01T17:57:10.670558",
+    "python_version": "3.10.19 (main, Oct 14 2025, 21:25:25) [Clang 20.1.4 ]",
+    "platform": "Linux-5.10.223-x86_64-with-glibc2.39",
+    "processor": "x86_64",
+    "architecture": [
+      "64bit",
+      ""
+    ],
+    "cpu_count": 2,
+    "memory_total_gb": 3.85,
+    "memory_available_gb": 2.8
+  },
+  "timing": {},
+  "config": {
+    "times_to_run": 1,
+    "background": {
+      "background_video": "",
+      "background_audio": ""
+    },
+    "tts": {
+      "voice_choice": "googletranslate",
+      "tiktok_sessionid": "",
+      "elevenlabs_api_key": "",
+      "piper_model": "models/en_US-amy-medium.onnx",
+      "piper_executable": "piper",
+      "parallel_synthesis": false,
+      "max_workers": 4,
+      "retry_attempts": 3,
+      "random_voice": false,
+      "no_emojis": false,
+      "silence_duration": 0.5
+    },
+    "gpu": {
+      "encoder": "cpu"
+    },
+    "video": {
+      "resolution": "1080"
+    }
+  },
+  "success": false,
+  "error": "'creds'"
+}

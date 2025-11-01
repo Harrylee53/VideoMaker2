@@ -194,6 +194,7 @@ class OptimizedRedditVideoMakerGUI:
         tab_methods = [
             ("Configuration", self._setup_config_tab),
             ("Video Generator", self._setup_video_generator_tab),
+            ("Benchmark", self._setup_benchmark_tab),
             ("Logs", self._setup_logs_tab),
             ("Completed Videos", self._setup_completed_videos_tab),
             ("Backgrounds", self._setup_backgrounds_tab),
@@ -4912,6 +4913,692 @@ The bot will automatically clear stored session data on the next attempt."""
             self.add_log("Session validation timed out - no response from TikTok", level="warning")
             self.root.after(0, lambda: self.tiktok_session_status.config(text="Session: Timeout", foreground="#c62828"))
             self.root.after(0, lambda: self.upload_btn.config(state="disabled"))
+
+    # ==================== BENCHMARK TAB ====================
+
+    def _setup_benchmark_tab(self):
+        """Setup the benchmark tab with configuration management and results display."""
+        benchmark_frame = ttk.Frame(self.notebook)
+        self.notebook.add(benchmark_frame, text="Benchmark")
+        
+        # Create main container with paned window
+        main_paned = ttk.PanedWindow(benchmark_frame, orient=tk.HORIZONTAL)
+        main_paned.pack(fill=tk.BOTH, expand=True, padx=5, pady=5)
+        
+        # Left panel - Configuration and controls
+        left_frame = ttk.Frame(main_paned)
+        main_paned.add(left_frame, weight=1)
+        
+        # Right panel - Results and comparison
+        right_frame = ttk.Frame(main_paned)
+        main_paned.add(right_frame, weight=2)
+        
+        # === LEFT PANEL SETUP ===
+        
+        # Benchmark Configurations
+        config_label = ttk.Label(left_frame, text="Benchmark Configurations", font=("Arial", 12, "bold"))
+        config_label.pack(pady=(10, 5))
+        
+        # Config list frame
+        config_list_frame = ttk.LabelFrame(left_frame, text="Saved Configurations")
+        config_list_frame.pack(fill=tk.BOTH, expand=True, padx=10, pady=5)
+        
+        # Config listbox with scrollbar
+        config_scroll = ttk.Scrollbar(config_list_frame)
+        config_scroll.pack(side=tk.RIGHT, fill=tk.Y)
+        
+        self.benchmark_config_listbox = tk.Listbox(config_list_frame, yscrollcommand=config_scroll.set, height=8)
+        self.benchmark_config_listbox.pack(fill=tk.BOTH, expand=True, padx=5, pady=5)
+        config_scroll.config(command=self.benchmark_config_listbox.yview)
+        
+        # Config buttons
+        config_btn_frame = ttk.Frame(left_frame)
+        config_btn_frame.pack(fill=tk.X, padx=10, pady=5)
+        
+        ttk.Button(config_btn_frame, text="New Config", command=self._new_benchmark_config).pack(side=tk.LEFT, padx=2)
+        ttk.Button(config_btn_frame, text="Edit Config", command=self._edit_benchmark_config).pack(side=tk.LEFT, padx=2)
+        ttk.Button(config_btn_frame, text="Delete Config", command=self._delete_benchmark_config).pack(side=tk.LEFT, padx=2)
+        ttk.Button(config_btn_frame, text="Save Config", command=self._save_benchmark_config).pack(side=tk.LEFT, padx=2)
+        
+        # Benchmark execution
+        exec_label = ttk.Label(left_frame, text="Benchmark Execution", font=("Arial", 12, "bold"))
+        exec_label.pack(pady=(20, 5))
+        
+        # Execution controls
+        exec_frame = ttk.LabelFrame(left_frame, text="Run Benchmark")
+        exec_frame.pack(fill=tk.X, padx=10, pady=5)
+        
+        # Progress display
+        self.benchmark_progress_var = tk.StringVar(value="Ready to run benchmark")
+        self.benchmark_progress_label = ttk.Label(exec_frame, textvariable=self.benchmark_progress_var)
+        self.benchmark_progress_label.pack(pady=5)
+        
+        # Progress bar
+        self.benchmark_progress_bar = ttk.Progressbar(exec_frame, mode='indeterminate')
+        self.benchmark_progress_bar.pack(fill=tk.X, padx=5, pady=5)
+        
+        # Run button
+        self.run_benchmark_btn = ttk.Button(exec_frame, text="Run Benchmark", command=self._run_benchmark)
+        self.run_benchmark_btn.pack(pady=10)
+        
+        # === RIGHT PANEL SETUP ===
+        
+        # Results display
+        results_label = ttk.Label(right_frame, text="Benchmark Results", font=("Arial", 12, "bold"))
+        results_label.pack(pady=(10, 5))
+        
+        # Create notebook for results views
+        results_notebook = ttk.Notebook(right_frame)
+        results_notebook.pack(fill=tk.BOTH, expand=True, padx=10, pady=5)
+        
+        # Latest results tab
+        latest_frame = ttk.Frame(results_notebook)
+        results_notebook.add(latest_frame, text="Latest Results")
+        
+        # Latest results text with scrollbar
+        latest_scroll = ttk.Scrollbar(latest_frame)
+        latest_scroll.pack(side=tk.RIGHT, fill=tk.Y)
+        
+        self.benchmark_results_text = scrolledtext.ScrolledText(latest_frame, height=15, wrap=tk.WORD)
+        self.benchmark_results_text.pack(fill=tk.BOTH, expand=True, padx=5, pady=5)
+        
+        # Comparison tab
+        comparison_frame = ttk.Frame(results_notebook)
+        results_notebook.add(comparison_frame, text="Comparison")
+        
+        # Comparison controls
+        comp_control_frame = ttk.Frame(comparison_frame)
+        comp_control_frame.pack(fill=tk.X, padx=5, pady=5)
+        
+        ttk.Button(comp_control_frame, text="Refresh List", command=self._refresh_benchmark_list).pack(side=tk.LEFT, padx=2)
+        ttk.Button(comp_control_frame, text="Compare Selected", command=self._compare_selected_benchmarks).pack(side=tk.LEFT, padx=2)
+        ttk.Button(comp_control_frame, text="Export CSV", command=self._export_benchmark_csv).pack(side=tk.LEFT, padx=2)
+        
+        # Comparison results
+        comp_scroll = ttk.Scrollbar(comparison_frame)
+        comp_scroll.pack(side=tk.RIGHT, fill=tk.Y)
+        
+        self.benchmark_comparison_text = scrolledtext.ScrolledText(comparison_frame, height=12, wrap=tk.WORD)
+        self.benchmark_comparison_text.pack(fill=tk.BOTH, expand=True, padx=5, pady=5)
+        
+        # Initialize benchmark data
+        self.benchmark_configs = {}
+        self.benchmark_results_files = []
+        self._load_benchmark_configs()
+        self._refresh_benchmark_list()
+
+    def _load_benchmark_configs(self):
+        """Load saved benchmark configurations."""
+        config_file = Path(__file__).resolve().parent / "benchmarks" / "benchmark_configs.json"
+        
+        if config_file.exists():
+            try:
+                with open(config_file, 'r') as f:
+                    self.benchmark_configs = json.load(f)
+            except Exception as e:
+                self.add_log(f"Failed to load benchmark configs: {e}", level="error")
+                self.benchmark_configs = {}
+        else:
+            self.benchmark_configs = {}
+        
+        # Update listbox
+        self.benchmark_config_listbox.delete(0, tk.END)
+        for name in self.benchmark_configs.keys():
+            self.benchmark_config_listbox.insert(tk.END, name)
+
+    def _save_benchmark_configs(self):
+        """Save benchmark configurations to file."""
+        config_file = Path(__file__).resolve().parent / "benchmarks" / "benchmark_configs.json"
+        
+        try:
+            os.makedirs(os.path.dirname(config_file), exist_ok=True)
+            with open(config_file, 'w') as f:
+                json.dump(self.benchmark_configs, f, indent=2)
+        except Exception as e:
+            self.add_log(f"Failed to save benchmark configs: {e}", level="error")
+
+    def _new_benchmark_config(self):
+        """Create a new benchmark configuration."""
+        dialog = BenchmarkConfigDialog(self.root, "New Benchmark Configuration")
+        self.root.wait_window(dialog.dialog)
+        
+        if dialog.result:
+            name = dialog.result.get("name", f"Config_{len(self.benchmark_configs)+1}")
+            if name in self.benchmark_configs:
+                messagebox.showerror("Error", f"Configuration '{name}' already exists!")
+                return
+            
+            self.benchmark_configs[name] = dialog.result
+            self._save_benchmark_configs()
+            self._load_benchmark_configs()
+            self.add_log(f"Created benchmark config: {name}", level="success")
+
+    def _edit_benchmark_config(self):
+        """Edit selected benchmark configuration."""
+        selection = self.benchmark_config_listbox.curselection()
+        if not selection:
+            messagebox.showwarning("No Selection", "Please select a configuration to edit.")
+            return
+        
+        name = self.benchmark_config_listbox.get(selection[0])
+        config = self.benchmark_configs[name].copy()
+        
+        dialog = BenchmarkConfigDialog(self.root, f"Edit {name}", config)
+        self.root.wait_window(dialog.dialog)
+        
+        if dialog.result:
+            self.benchmark_configs[name] = dialog.result
+            self._save_benchmark_configs()
+            self.add_log(f"Updated benchmark config: {name}", level="success")
+
+    def _delete_benchmark_config(self):
+        """Delete selected benchmark configuration."""
+        selection = self.benchmark_config_listbox.curselection()
+        if not selection:
+            messagebox.showwarning("No Selection", "Please select a configuration to delete.")
+            return
+        
+        name = self.benchmark_config_listbox.get(selection[0])
+        
+        if messagebox.askyesno("Confirm Delete", f"Delete configuration '{name}'?"):
+            del self.benchmark_configs[name]
+            self._save_benchmark_configs()
+            self._load_benchmark_configs()
+            self.add_log(f"Deleted benchmark config: {name}", level="info")
+
+    def _save_benchmark_config(self):
+        """Save current main config as benchmark configuration."""
+        name = simpledialog.askstring("Save Config", "Enter configuration name:")
+        if not name:
+            return
+        
+        if name in self.benchmark_configs:
+            if not messagebox.askyesno("Overwrite", f"Configuration '{name}' already exists. Overwrite?"):
+                return
+        
+        # Extract relevant config sections
+        config = {
+            "name": name,
+            "tts_voice": self.config.get("settings", {}).get("tts", {}).get("voice_choice", ""),
+            "resolution": self.config.get("settings", {}).get("video", {}).get("resolution", "1080"),
+            "background_video": self.config.get("settings", {}).get("background", {}).get("video", {}).get("choice", ""),
+            "background_audio": self.config.get("settings", {}).get("background", {}).get("audio", {}).get("choice", ""),
+            "reddit_subreddit": self.config.get("reddit", {}).get("subreddit", ""),
+            "reddit_post_id": self.config.get("reddit", {}).get("thread", {}).get("post_id", ""),
+        }
+        
+        self.benchmark_configs[name] = config
+        self._save_benchmark_configs()
+        self._load_benchmark_configs()
+        self.add_log(f"Saved current config as benchmark: {name}", level="success")
+
+    def _run_benchmark(self):
+        """Run benchmark with selected configuration."""
+        selection = self.benchmark_config_listbox.curselection()
+        if not selection:
+            messagebox.showwarning("No Selection", "Please select a configuration to run.")
+            return
+        
+        name = self.benchmark_config_listbox.get(selection[0])
+        config = self.benchmark_configs[name]
+        
+        # Apply benchmark config to main config temporarily
+        original_config = self.config.copy()
+        
+        try:
+            # Override config with benchmark settings
+            if config.get("tts_voice"):
+                self.config["settings"]["tts"]["voice_choice"] = config["tts_voice"]
+            if config.get("resolution"):
+                self.config["settings"]["video"]["resolution"] = config["resolution"]
+            if config.get("background_video"):
+                self.config["settings"]["background"]["video"]["choice"] = config["background_video"]
+            if config.get("background_audio"):
+                self.config["settings"]["background"]["audio"]["choice"] = config["background_audio"]
+            
+            self.add_log(f"Starting benchmark: {name}", level="info")
+            self.benchmark_progress_var.set("Running benchmark...")
+            self.benchmark_progress_bar.start(10)
+            self.run_benchmark_btn.config(state="disabled")
+            
+            # Run benchmark in separate thread
+            threading.Thread(target=self._execute_benchmark, args=(name,), daemon=True).start()
+            
+        except Exception as e:
+            self.config = original_config
+            self.add_log(f"Failed to start benchmark: {e}", level="error")
+            self.benchmark_progress_var.set("Benchmark failed")
+            self.benchmark_progress_bar.stop()
+            self.run_benchmark_btn.config(state="normal")
+
+    def _execute_benchmark(self, config_name):
+        """Execute benchmark in separate thread."""
+        try:
+            # Run main.py with --benchmark flag
+            cmd = [sys.executable, "main.py", "--config", "config.toml", "--benchmark"]
+            
+            # Create a temporary config file with benchmark settings
+            temp_config_file = f"temp_benchmark_config_{config_name}.toml"
+            self.save_config(temp_config_file)
+            cmd[2] = temp_config_file
+            
+            process = subprocess.Popen(
+                cmd,
+                stdout=subprocess.PIPE,
+                stderr=subprocess.STDOUT,
+                text=True,
+                cwd=Path(__file__).resolve().parent
+            )
+            
+            output_lines = []
+            for line in iter(process.stdout.readline, ''):
+                if line:
+                    output_lines.append(line.strip())
+                    # Update progress based on known patterns
+                    if "STATUS:" in line:
+                        status = line.split("STATUS:", 1)[1].strip()
+                        self.root.after(0, lambda s=status: self.benchmark_progress_var.set(f"Benchmark: {s}"))
+                    elif "STEP_COMPLETE:" in line:
+                        step = line.split("STEP_COMPLETE:", 1)[1].strip()
+                        self.root.after(0, lambda s=step: self.benchmark_progress_var.set(f"Benchmark: {s}"))
+            
+            process.wait()
+            
+            # Clean up temp config
+            try:
+                os.remove(temp_config_file)
+            except:
+                pass
+            
+            if process.returncode == 0:
+                self.root.after(0, lambda: self._on_benchmark_complete(config_name, True, output_lines))
+            else:
+                self.root.after(0, lambda: self._on_benchmark_complete(config_name, False, output_lines))
+                
+        except Exception as e:
+            self.root.after(0, lambda: self._on_benchmark_complete(config_name, False, [f"Error: {e}"]))
+
+    def _on_benchmark_complete(self, config_name, success, output_lines):
+        """Handle benchmark completion."""
+        self.benchmark_progress_bar.stop()
+        self.run_benchmark_btn.config(state="normal")
+        
+        if success:
+            self.benchmark_progress_var.set("Benchmark completed successfully!")
+            self.add_log(f"Benchmark completed: {config_name}", level="success")
+        else:
+            self.benchmark_progress_var.set("Benchmark failed!")
+            self.add_log(f"Benchmark failed: {config_name}", level="error")
+        
+        # Display results
+        self._display_latest_results()
+        self._refresh_benchmark_list()
+
+    def _display_latest_results(self):
+        """Display the latest benchmark results."""
+        try:
+            from benchmark import list_benchmark_files
+            files = list_benchmark_files()
+            if not files:
+                self.benchmark_results_text.delete(1.0, tk.END)
+                self.benchmark_results_text.insert(tk.END, "No benchmark results found.")
+                return
+            
+            # Load latest result
+            latest_file = files[0]
+            with open(latest_file, 'r') as f:
+                data = json.load(f)
+            
+            # Display formatted results
+            self.benchmark_results_text.delete(1.0, tk.END)
+            
+            results_text = f"Benchmark Results: {data.get('metadata', {}).get('timestamp', 'Unknown')}\n"
+            results_text += f"Platform: {data.get('metadata', {}).get('platform', 'Unknown')}\n"
+            results_text += f"Python: {data.get('metadata', {}).get('python_version', 'Unknown')}\n"
+            results_text += f"CPU Cores: {data.get('metadata', {}).get('cpu_count', 'Unknown')}\n"
+            results_text += f"Memory: {data.get('metadata', {}).get('memory_total_gb', 'Unknown')} GB\n\n"
+            
+            results_text += "TIMING RESULTS:\n"
+            results_text += "=" * 40 + "\n"
+            
+            timing = data.get('timing', {})
+            total_time = 0
+            for operation, timing_data in timing.items():
+                duration = timing_data.get('duration_seconds', 0)
+                total_time += duration
+                results_text += f"{operation:20s}: {duration:8.3f}s ({timing_data.get('duration_ms', 0):8.1f}ms)\n"
+            
+            results_text += f"{'Total':20s}: {total_time:8.3f}s\n\n"
+            
+            # Show config
+            config = data.get('config', {})
+            results_text += "CONFIGURATION:\n"
+            results_text += "=" * 40 + "\n"
+            results_text += f"TTS Voice: {config.get('tts', {}).get('voice_choice', 'Unknown')}\n"
+            results_text += f"Resolution: {config.get('video', {}).get('resolution', 'Unknown')}\n"
+            results_text += f"Background Video: {config.get('background', {}).get('video', {}).get('choice', 'Unknown')}\n"
+            results_text += f"Background Audio: {config.get('background', {}).get('audio', {}).get('choice', 'Unknown')}\n"
+            
+            results_text += f"\nSuccess: {'Yes' if data.get('success', True) else 'No'}\n"
+            if not data.get('success', True):
+                results_text += f"Error: {data.get('error', 'Unknown')}\n"
+            
+            self.benchmark_results_text.insert(tk.END, results_text)
+            
+        except Exception as e:
+            self.benchmark_results_text.delete(1.0, tk.END)
+            self.benchmark_results_text.insert(tk.END, f"Error loading results: {e}")
+
+    def _refresh_benchmark_list(self):
+        """Refresh the list of available benchmark results."""
+        try:
+            from benchmark import list_benchmark_files
+            self.benchmark_results_files = list_benchmark_files()
+            
+            # Update comparison display
+            self.benchmark_comparison_text.delete(1.0, tk.END)
+            
+            if not self.benchmark_results_files:
+                self.benchmark_comparison_text.insert(tk.END, "No benchmark results found.\n\nRun a benchmark to see results here.")
+                return
+            
+            text = f"Found {len(self.benchmark_results_files)} benchmark results:\n\n"
+            
+            for i, file_path in enumerate(self.benchmark_results_files[:10]):  # Show latest 10
+                filename = Path(file_path).name
+                timestamp = filename.replace("benchmark_", "").replace(".json", "")
+                text += f"{i+1:2d}. {filename}\n"
+                text += f"    Timestamp: {timestamp}\n"
+            
+            if len(self.benchmark_results_files) > 10:
+                text += f"\n... and {len(self.benchmark_results_files) - 10} more\n"
+            
+            text += "\nSelect benchmarks to compare and click 'Compare Selected'."
+            
+            self.benchmark_comparison_text.insert(tk.END, text)
+            
+        except Exception as e:
+            self.benchmark_comparison_text.delete(1.0, tk.END)
+            self.benchmark_comparison_text.insert(tk.END, f"Error refreshing benchmark list: {e}")
+
+    def _compare_selected_benchmarks(self):
+        """Compare selected benchmark results."""
+        if len(self.benchmark_results_files) < 2:
+            messagebox.showwarning("Not Enough Results", "Need at least 2 benchmark results to compare.")
+            return
+        
+        # For simplicity, compare the latest 2 results
+        # In a more advanced version, we could show a selection dialog
+        files_to_compare = self.benchmark_results_files[:2]
+        
+        try:
+            from benchmark import compare_benchmarks
+            comparison = compare_benchmarks(files_to_compare)
+            
+            self.benchmark_comparison_text.delete(1.0, tk.END)
+            
+            if 'error' in comparison:
+                self.benchmark_comparison_text.insert(tk.END, f"Comparison Error: {comparison['error']}")
+                return
+            
+            text = "BENCHMARK COMPARISON RESULTS\n"
+            text += "=" * 50 + "\n\n"
+            
+            text += f"Comparing {len(comparison['files_compared'])} files:\n"
+            for i, (file_path, timestamp) in enumerate(zip(comparison['files_compared'], comparison['timestamps'])):
+                text += f"  {i+1}. {Path(file_path).name}\n"
+                text += f"     {timestamp}\n"
+            
+            text += "\nOPERATION COMPARISONS:\n"
+            text += "-" * 30 + "\n"
+            
+            comparisons = comparison.get('comparisons', {})
+            for operation, data in comparisons.items():
+                text += f"\n{operation}:\n"
+                values = data.get('values', [])
+                
+                for i, value in enumerate(values):
+                    text += f"  Run {i+1}: {value:.3f}s\n"
+                
+                deltas = data.get('deltas', [])
+                if deltas:
+                    text += f"  Changes:\n"
+                    for i, delta in enumerate(deltas):
+                        vs_baseline = delta.get('vs_baseline', 0)
+                        percent_change = delta.get('percent_change', 0)
+                        arrow = "↑" if percent_change > 0 else "↓" if percent_change < 0 else "→"
+                        text += f"    Run {i+2}: {vs_baseline:+.3f}s ({percent_change:+.1f}% {arrow})\n"
+                
+                improvement = data.get('improvement')
+                if improvement is not None:
+                    if improvement > 0:
+                        text += f"  Overall Improvement: {improvement:.1f}% faster ⚡\n"
+                    elif improvement < 0:
+                        text += f"  Overall Change: {abs(improvement):.1f}% slower 🐌\n"
+                    else:
+                        text += f"  Overall Change: No change\n"
+            
+            self.benchmark_comparison_text.insert(tk.END, text)
+            
+        except Exception as e:
+            self.benchmark_comparison_text.delete(1.0, tk.END)
+            self.benchmark_comparison_text.insert(tk.END, f"Error comparing benchmarks: {e}")
+
+    def _export_benchmark_csv(self):
+        """Export benchmark comparison to CSV."""
+        if len(self.benchmark_results_files) < 2:
+            messagebox.showwarning("Not Enough Results", "Need at least 2 benchmark results to export.")
+            return
+        
+        filename = filedialog.asksaveasfilename(
+            defaultextension=".csv",
+            filetypes=[("CSV files", "*.csv"), ("All files", "*.*")],
+            title="Export Benchmark Comparison"
+        )
+        
+        if not filename:
+            return
+        
+        try:
+            from benchmark import compare_benchmarks
+            comparison = compare_benchmarks(self.benchmark_results_files[:2])
+            
+            import csv
+            with open(filename, 'w', newline='') as csvfile:
+                writer = csv.writer(csvfile)
+                
+                # Write header
+                writer.writerow(['Operation', 'Run 1 (s)', 'Run 2 (s)', 'Delta (s)', 'Percent Change (%)', 'Improvement (%)'])
+                
+                # Write data
+                comparisons = comparison.get('comparisons', {})
+                for operation, data in comparisons.items():
+                    values = data.get('values', [])
+                    deltas = data.get('deltas', [])
+                    improvement = data.get('improvement', 0)
+                    
+                    if len(values) >= 2:
+                        delta = deltas[0].get('vs_baseline', 0) if deltas else 0
+                        percent_change = deltas[0].get('percent_change', 0) if deltas else 0
+                        
+                        writer.writerow([
+                            operation,
+                            f"{values[0]:.3f}",
+                            f"{values[1]:.3f}",
+                            f"{delta:+.3f}",
+                            f"{percent_change:+.1f}",
+                            f"{improvement:+.1f}"
+                        ])
+            
+            messagebox.showinfo("Export Complete", f"Benchmark comparison exported to:\n{filename}")
+            self.add_log(f"Exported benchmark comparison to CSV", level="success")
+            
+        except Exception as e:
+            messagebox.showerror("Export Error", f"Failed to export benchmark comparison:\n{e}")
+            self.add_log(f"Failed to export benchmark comparison: {e}", level="error")
+
+
+class BenchmarkConfigDialog:
+    """Dialog for creating/editing benchmark configurations."""
+    
+    def __init__(self, parent, title, config=None):
+        self.result = None
+        
+        self.dialog = tk.Toplevel(parent)
+        self.dialog.title(title)
+        self.dialog.geometry("500x400")
+        self.dialog.resizable(True, True)
+        self.dialog.transient(parent)
+        self.dialog.grab_set()
+        
+        # Center the dialog
+        self.dialog.update_idletasks()
+        x = (self.dialog.winfo_screenwidth() // 2) - (500 // 2)
+        y = (self.dialog.winfo_screenheight() // 2) - (400 // 2)
+        self.dialog.geometry(f"500x400+{x}+{y}")
+        
+        # Create scrollable frame
+        canvas = tk.Canvas(self.dialog)
+        scrollbar = ttk.Scrollbar(self.dialog, orient="vertical", command=canvas.yview)
+        self.scrollable_frame = ttk.Frame(canvas)
+        
+        self.scrollable_frame.bind(
+            "<Configure>",
+            lambda e: canvas.configure(scrollregion=canvas.bbox("all"))
+        )
+        
+        canvas.create_window((0, 0), window=self.scrollable_frame, anchor="nw")
+        canvas.configure(yscrollcommand=scrollbar.set)
+        
+        canvas.pack(side="left", fill="both", expand=True)
+        scrollbar.pack(side="right", fill="y")
+        
+        # Config fields
+        self._create_fields(config)
+        
+        # Buttons
+        btn_frame = ttk.Frame(self.dialog)
+        btn_frame.pack(fill=tk.X, padx=10, pady=10)
+        
+        ttk.Button(btn_frame, text="OK", command=self._on_ok).pack(side=tk.RIGHT, padx=5)
+        ttk.Button(btn_frame, text="Cancel", command=self._on_cancel).pack(side=tk.RIGHT, padx=5)
+        
+        # Focus on name field
+        if config:
+            self.name_entry.focus_set()
+        else:
+            self.name_entry.focus_set()
+    
+    def _create_fields(self, config):
+        """Create input fields for configuration."""
+        # Name
+        name_frame = ttk.Frame(self.scrollable_frame)
+        name_frame.pack(fill=tk.X, padx=10, pady=5)
+        ttk.Label(name_frame, text="Configuration Name:").pack(side=tk.LEFT)
+        self.name_entry = ttk.Entry(name_frame, width=30)
+        self.name_entry.pack(side=tk.RIGHT, padx=5)
+        if config:
+            self.name_entry.insert(0, config.get("name", ""))
+        
+        # TTS Voice
+        tts_frame = ttk.Frame(self.scrollable_frame)
+        tts_frame.pack(fill=tk.X, padx=10, pady=5)
+        ttk.Label(tts_frame, text="TTS Voice:").pack(side=tk.LEFT)
+        self.tts_voice_var = tk.StringVar()
+        tts_choices = ["GoogleTranslate", "TikTok", "ElevenLabs", "AWSPolly", "StreamlabsPolly", "PyTTSX", "PiperTTS"]
+        self.tts_voice_combo = ttk.Combobox(tts_frame, textvariable=self.tts_voice_var, values=tts_choices, width=25)
+        self.tts_voice_combo.pack(side=tk.RIGHT, padx=5)
+        if config:
+            self.tts_voice_var.set(config.get("tts_voice", "GoogleTranslate"))
+        else:
+            self.tts_voice_var.set("GoogleTranslate")
+        
+        # Resolution
+        res_frame = ttk.Frame(self.scrollable_frame)
+        res_frame.pack(fill=tk.X, padx=10, pady=5)
+        ttk.Label(res_frame, text="Video Resolution:").pack(side=tk.LEFT)
+        self.resolution_var = tk.StringVar()
+        res_choices = ["720", "1080", "1440", "2160"]
+        self.resolution_combo = ttk.Combobox(res_frame, textvariable=self.resolution_var, values=res_choices, width=25)
+        self.resolution_combo.pack(side=tk.RIGHT, padx=5)
+        if config:
+            self.resolution_var.set(config.get("resolution", "1080"))
+        else:
+            self.resolution_var.set("1080")
+        
+        # Background Video
+        bg_video_frame = ttk.Frame(self.scrollable_frame)
+        bg_video_frame.pack(fill=tk.X, padx=10, pady=5)
+        ttk.Label(bg_video_frame, text="Background Video:").pack(side=tk.LEFT)
+        self.bg_video_var = tk.StringVar()
+        self.bg_video_entry = ttk.Entry(bg_video_frame, textvariable=self.bg_video_var, width=25)
+        self.bg_video_entry.pack(side=tk.RIGHT, padx=5)
+        if config:
+            self.bg_video_var.set(config.get("background_video", ""))
+        
+        # Background Audio
+        bg_audio_frame = ttk.Frame(self.scrollable_frame)
+        bg_audio_frame.pack(fill=tk.X, padx=10, pady=5)
+        ttk.Label(bg_audio_frame, text="Background Audio:").pack(side=tk.LEFT)
+        self.bg_audio_var = tk.StringVar()
+        self.bg_audio_entry = ttk.Entry(bg_audio_frame, textvariable=self.bg_audio_var, width=25)
+        self.bg_audio_entry.pack(side=tk.RIGHT, padx=5)
+        if config:
+            self.bg_audio_var.set(config.get("background_audio", ""))
+        
+        # Reddit Subreddit
+        subreddit_frame = ttk.Frame(self.scrollable_frame)
+        subreddit_frame.pack(fill=tk.X, padx=10, pady=5)
+        ttk.Label(subreddit_frame, text="Reddit Subreddit:").pack(side=tk.LEFT)
+        self.subreddit_var = tk.StringVar()
+        self.subreddit_entry = ttk.Entry(subreddit_frame, textvariable=self.subreddit_var, width=25)
+        self.subreddit_entry.pack(side=tk.RIGHT, padx=5)
+        if config:
+            self.subreddit_var.set(config.get("reddit_subreddit", ""))
+        
+        # Reddit Post ID
+        post_id_frame = ttk.Frame(self.scrollable_frame)
+        post_id_frame.pack(fill=tk.X, padx=10, pady=5)
+        ttk.Label(post_id_frame, text="Reddit Post ID (optional):").pack(side=tk.LEFT)
+        self.post_id_var = tk.StringVar()
+        self.post_id_entry = ttk.Entry(post_id_frame, textvariable=self.post_id_var, width=25)
+        self.post_id_entry.pack(side=tk.RIGHT, padx=5)
+        if config:
+            self.post_id_var.set(config.get("reddit_post_id", ""))
+        
+        # Description
+        desc_frame = ttk.Frame(self.scrollable_frame)
+        desc_frame.pack(fill=tk.X, padx=10, pady=5)
+        ttk.Label(desc_frame, text="Description:").pack(anchor=tk.W)
+        self.desc_text = tk.Text(desc_frame, height=4, width=50)
+        self.desc_text.pack(fill=tk.X, padx=5, pady=5)
+        if config and "description" in config:
+            self.desc_text.insert(tk.END, config["description"])
+    
+    def _on_ok(self):
+        """Handle OK button click."""
+        name = self.name_entry.get().strip()
+        if not name:
+            messagebox.showerror("Error", "Configuration name is required.")
+            return
+        
+        self.result = {
+            "name": name,
+            "tts_voice": self.tts_voice_var.get(),
+            "resolution": self.resolution_var.get(),
+            "background_video": self.bg_video_var.get(),
+            "background_audio": self.bg_audio_var.get(),
+            "reddit_subreddit": self.subreddit_var.get(),
+            "reddit_post_id": self.post_id_var.get(),
+            "description": self.desc_text.get(1.0, tk.END).strip()
+        }
+        
+        self.dialog.destroy()
+    
+    def _on_cancel(self):
+        """Handle Cancel button click."""
+        self.dialog.destroy()
+
 
     # ==================== MAIN APPLICATION METHODS ====================
 

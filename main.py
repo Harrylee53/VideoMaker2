@@ -29,60 +29,144 @@ from video_creation.final_video import make_final_video
 from video_creation.screenshot_downloader import get_screenshots_of_reddit_posts
 from video_creation.voices import save_text_to_mp3
 
+# Import benchmark module
+try:
+    from benchmark import initialize_benchmark, get_benchmark_manager
+    BENCHMARK_AVAILABLE = True
+except ImportError:
+    BENCHMARK_AVAILABLE = False
+
 __VERSION__ = "3.3.0"
 
-# Print simple welcome message instead of ASCII art
+# Print simple welcome message without markdown to avoid settings dependency
 print("Reddit Video Maker Bot")
 
 # Safe printing functions to handle encoding errors
 def safe_print_markdown(text):
     try:
-        print_markdown(text)
-    except UnicodeEncodeError:
+        # Check if settings module is loaded and config is available
+        import sys
+        if 'settings' in sys.modules and hasattr(sys.modules['settings'], 'config') and sys.modules['settings'].config:
+            print_markdown(text)
+        else:
+            # Fallback to plain text
+            clean_text = text.replace("#", "").strip()
+            print(clean_text)
+    except (UnicodeEncodeError, AttributeError, KeyError, ImportError):
         print(text.replace("#", "").strip())
 
 def safe_print_substep(text, style=""):
     try:
-        print_substep(text, style=style)
-    except UnicodeEncodeError:
+        # Check if settings module is loaded and config is available
+        import sys
+        if 'settings' in sys.modules and hasattr(sys.modules['settings'], 'config') and sys.modules['settings'].config:
+            print_substep(text, style=style)
+        else:
+            # Fallback to plain text
+            clean_text = re.sub(r':\w+:', '', text)
+            print(clean_text)
+    except (UnicodeEncodeError, AttributeError, KeyError, ImportError):
         clean_text = re.sub(r':\w+:', '', text)
         print(clean_text)
 
-safe_print_markdown(
-    "### Thanks for using this tool! Feel free to contribute to this project on GitHub! If you have any questions, feel free to join my Discord server or submit a GitHub issue. You can find solutions to many common problems in the documentation: https://reddit-video-maker-bot.netlify.app/        "
-)
-checkversion(__VERSION__)
+# Simple welcome message - will print full message after settings are loaded
+print("Thanks for using this tool! Feel free to contribute to this project on GitHub!")
+# checkversion will be called after settings are loaded
 
 def main(POST_ID=None) -> None:
     global redditid, reddit_object
-    print("STATUS: Getting subreddit threads...")
-    reddit_object = get_subreddit_threads(POST_ID)
+    
+    # Get benchmark manager
+    benchmark_manager = get_benchmark_manager()
+    
+    # Benchmark: Getting subreddit threads
+    if benchmark_manager and benchmark_manager.benchmark_mode:
+        cached_post = benchmark_manager.get_cached_post()
+        if cached_post:
+            print("STATUS: Using cached Reddit post for benchmark...")
+            # Create a mock reddit object from cached data
+            class MockRedditObject:
+                def __init__(self, data):
+                    self.thread_id = data.get("thread_id")
+                    self.title = data.get("title", "")
+                    self.post_url = data.get("post_url", "")
+                    self.post_text = data.get("post_text", "")
+                    self.comments = []
+                    for comment_data in data.get("comments", []):
+                        mock_comment = type('MockComment', (), {
+                            'comment_body': comment_data.get("comment_body", ""),
+                            'comment_url': comment_data.get("comment_url", "")
+                        })()
+                        self.comments.append(mock_comment)
+            
+            reddit_object = MockRedditObject(cached_post)
+        else:
+            print("STATUS: Getting subreddit threads (first run - will cache)...")
+            reddit_object = get_subreddit_threads(POST_ID)
+            if benchmark_manager:
+                benchmark_manager.save_cached_post(reddit_object)
+    else:
+        print("STATUS: Getting subreddit threads...")
+        reddit_object = get_subreddit_threads(POST_ID)
+    
     print("STEP_COMPLETE: GET_THREADS 10")
     redditid = id(reddit_object)
-    print("STATUS: Generating TTS...")
-    length, number_of_comments = save_text_to_mp3(reddit_object)
+    
+    # Benchmark: TTS Generation
+    if benchmark_manager and benchmark_manager.benchmark_mode:
+        with benchmark_manager.time_operation("TTS Generation"):
+            print("STATUS: Generating TTS...")
+            length, number_of_comments = save_text_to_mp3(reddit_object)
+    else:
+        print("STATUS: Generating TTS...")
+        length, number_of_comments = save_text_to_mp3(reddit_object)
+    
     length = math.ceil(length)
     print("STEP_COMPLETE: TTS 30")
 
-    # Get the actual number of screenshots/images created
-    # This will be different in story mode due to the "End of Post" frame
-    print("STATUS: Downloading screenshots...")
-    actual_screenshot_count = get_screenshots_of_reddit_posts(reddit_object, number_of_comments)
+    # Benchmark: Screenshot Capture
+    if benchmark_manager and benchmark_manager.benchmark_mode:
+        with benchmark_manager.time_operation("Screenshot Capture"):
+            print("STATUS: Downloading screenshots...")
+            actual_screenshot_count = get_screenshots_of_reddit_posts(reddit_object, number_of_comments)
+    else:
+        print("STATUS: Downloading screenshots...")
+        actual_screenshot_count = get_screenshots_of_reddit_posts(reddit_object, number_of_comments)
+    
     print(f"DEBUG: actual_screenshot_count = {actual_screenshot_count}")
     print("STEP_COMPLETE: SCREENSHOTS 50")
 
-    print("STATUS: Preparing background...")
-    bg_config = {
-        "video": get_background_config("video"),
-        "audio": get_background_config("audio"),
-    }
-    download_background_video(bg_config["video"])
-    download_background_audio(bg_config["audio"])
-    chop_background(bg_config, length, reddit_object)
+    # Benchmark: Background Preparation
+    if benchmark_manager and benchmark_manager.benchmark_mode:
+        with benchmark_manager.time_operation("Background Preparation"):
+            print("STATUS: Preparing background...")
+            bg_config = {
+                "video": get_background_config("video"),
+                "audio": get_background_config("audio"),
+            }
+            download_background_video(bg_config["video"])
+            download_background_audio(bg_config["audio"])
+            chop_background(bg_config, length, reddit_object)
+    else:
+        print("STATUS: Preparing background...")
+        bg_config = {
+            "video": get_background_config("video"),
+            "audio": get_background_config("audio"),
+        }
+        download_background_video(bg_config["video"])
+        download_background_audio(bg_config["audio"])
+        chop_background(bg_config, length, reddit_object)
+    
     print("STEP_COMPLETE: BACKGROUND 70")
 
-    # Use the actual screenshot count for final video creation
-    make_final_video(actual_screenshot_count, length, reddit_object, bg_config)
+    # Benchmark: Video Composition
+    if benchmark_manager and benchmark_manager.benchmark_mode:
+        with benchmark_manager.time_operation("Video Composition"):
+            print("STATUS: Creating final video...")
+            make_final_video(actual_screenshot_count, length, reddit_object, bg_config)
+    else:
+        # Use the actual screenshot count for final video creation
+        make_final_video(actual_screenshot_count, length, reddit_object, bg_config)
 
 def run_many(times) -> None:
     try:
@@ -133,6 +217,7 @@ if __name__ == "__main__":
     parser = argparse.ArgumentParser(description="Reddit Video Maker Bot")
     parser.add_argument("--config", default="config.toml", help="Path to config.toml")
     parser.add_argument("--times-to-run", type=int, help="Number of videos to generate")
+    parser.add_argument("--benchmark", action="store_true", help="Run in benchmark mode with timing measurements")
     args = parser.parse_args()
 
     if sys.version_info.major != 3 or sys.version_info.minor not in [10, 11]:
@@ -155,6 +240,12 @@ if __name__ == "__main__":
     )
     if not config_loaded:
         sys.exit()
+    
+    # Now that settings are loaded, we can safely check version and print full welcome
+    checkversion(__VERSION__)
+    safe_print_markdown(
+        "### Thanks for using this tool! Feel free to contribute to this project on GitHub! If you have any questions, feel free to join my Discord server or submit a GitHub issue. You can find solutions to many common problems in the documentation: https://reddit-video-maker-bot.netlify.app/        "
+    )
 
     if (
         not settings.config["settings"]["tts"]["tiktok_sessionid"]
@@ -167,6 +258,20 @@ if __name__ == "__main__":
         sys.exit()
 
     try:
+        # Initialize benchmark mode if requested
+        if args.benchmark and BENCHMARK_AVAILABLE:
+            benchmark_manager = initialize_benchmark(benchmark_mode=True)
+            print_step("Benchmark mode enabled - timing measurements will be recorded")
+        elif args.benchmark and not BENCHMARK_AVAILABLE:
+            print_step("Benchmark module not available - running normally")
+            benchmark_manager = None
+        else:
+            benchmark_manager = None
+        
+        # Set benchmark config if active
+        if benchmark_manager:
+            benchmark_manager.set_config(settings.config["settings"])
+        
         times_to_run = args.times_to_run if args.times_to_run is not None else settings.config["settings"].get("times_to_run", 0)
 
         if settings.config["reddit"]["thread"]["post_id"]:
@@ -199,12 +304,28 @@ if __name__ == "__main__":
             print("VIDEO_COMPLETE: 1")
     except KeyboardInterrupt:
         print("\nReceived interrupt signal (Ctrl+C).")
+        # Save benchmark results if available
+        benchmark_manager = get_benchmark_manager()
+        if benchmark_manager:
+            benchmark_manager.set_error("Interrupted by user")
+            benchmark_manager.save_results()
         shutdown()
     except ResponseException:
         safe_print_markdown("## Invalid credentials")
         safe_print_markdown("## Please check your credentials in the config.toml file")
+        # Save benchmark results if available
+        benchmark_manager = get_benchmark_manager()
+        if benchmark_manager:
+            benchmark_manager.set_error("Invalid Reddit credentials")
+            benchmark_manager.save_results()
         shutdown()
     except Exception as err:
+        # Save benchmark results if available
+        benchmark_manager = get_benchmark_manager()
+        if benchmark_manager:
+            benchmark_manager.set_error(str(err))
+            benchmark_manager.save_results()
+            
         settings.config["settings"]["tts"]["tiktok_sessionid"] = "REDACTED"
         settings.config["settings"]["tts"]["elevenlabs_api_key"] = "REDACTED"
         try:
@@ -222,3 +343,8 @@ if __name__ == "__main__":
                 f"Config: {settings.config['settings']}"
             )
         raise err
+    finally:
+        # Save benchmark results on successful completion
+        benchmark_manager = get_benchmark_manager()
+        if benchmark_manager and benchmark_manager.current_results and benchmark_manager.current_results.results.get("success", True):
+            benchmark_manager.save_results()

@@ -46,6 +46,7 @@ transformers==4.41.2
 rich==13.7.1
 tqdm==4.67.1
 Flask==3.0.3
+psutil==5.9.8
 
 # Sentence Transformers (for AI similarity)
 # Used in utils/ai_methods.py for AI-based post selection

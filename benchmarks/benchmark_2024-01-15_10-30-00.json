@@ -1,0 +1,44 @@
+{
+  "metadata": {
+    "timestamp": "2024-01-15T10:30:00",
+    "python_version": "3.10.19",
+    "platform": "Linux-5.15.0-generic-x86_64-with-glibc2.35",
+    "processor": "x86_64",
+    "architecture": ["64bit", "ELF"],
+    "cpu_count": 4,
+    "memory_total_gb": 7.5,
+    "memory_available_gb": 6.2
+  },
+  "timing": {
+    "TTS Generation": {
+      "duration_seconds": 12.345,
+      "duration_ms": 12345.0
+    },
+    "Screenshot Capture": {
+      "duration_seconds": 8.765,
+      "duration_ms": 8765.0
+    },
+    "Background Preparation": {
+      "duration_seconds": 5.432,
+      "duration_ms": 5432.0
+    },
+    "Video Composition": {
+      "duration_seconds": 45.678,
+      "duration_ms": 45678.0
+    }
+  },
+  "config": {
+    "tts": {
+      "voice_choice": "googletranslate"
+    },
+    "video": {
+      "resolution": "1080"
+    },
+    "background": {
+      "video": {"choice": "test.mp4"},
+      "audio": {"choice": "test.mp3"}
+    }
+  },
+  "success": true,
+  "error": null
+}
