@@ -7,6 +7,8 @@ from utils import settings
 from utils.console import print_substep
 
 class GoogleTranslate:
+    supports_parallel = True  # Google TTS is thread-safe and supports parallel synthesis
+    
     def __init__(self, reddit_obj: dict):
         self.max_chars = 5000
         self.voices = []

@@ -304,6 +304,60 @@ checks = {
         "example": "tiktok",
         "explanation": "The voice platform used for TTS generation.",
     },
+    "settings.tts.parallel_synthesis": {
+        "optional": True,
+        "type": "bool",
+        "default": False,
+        "example": False,
+        "options": [True, False],
+        "explanation": "Enable parallel TTS synthesis (only works with compatible engines like googletranslate)",
+    },
+    "settings.tts.max_workers": {
+        "optional": True,
+        "type": "int",
+        "default": 4,
+        "example": 4,
+        "nmin": 1,
+        "nmax": 16,
+        "explanation": "Maximum number of concurrent TTS threads (only used when parallel_synthesis is true)",
+        "oob_error": "The max_workers must be between 1 and 16",
+    },
+    "settings.tts.retry_attempts": {
+        "optional": True,
+        "type": "int",
+        "default": 3,
+        "example": 3,
+        "nmin": 1,
+        "nmax": 10,
+        "explanation": "Number of retry attempts for failed TTS jobs",
+        "oob_error": "The retry_attempts must be between 1 and 10",
+    },
+    "settings.tts.random_voice": {
+        "optional": True,
+        "type": "bool",
+        "default": False,
+        "example": False,
+        "options": [True, False],
+        "explanation": "Use random voice for TTS",
+    },
+    "settings.tts.no_emojis": {
+        "optional": True,
+        "type": "bool",
+        "default": False,
+        "example": False,
+        "options": [True, False],
+        "explanation": "Remove emojis from text before TTS",
+    },
+    "settings.tts.silence_duration": {
+        "optional": True,
+        "type": "float",
+        "default": 0.5,
+        "example": 0.5,
+        "nmin": 0.0,
+        "nmax": 10.0,
+        "explanation": "Duration of silence between audio clips in seconds",
+        "oob_error": "The silence_duration must be between 0 and 10 seconds",
+    },
 }
 
 
@@ -407,6 +461,17 @@ def crawl_and_check(toml_dict: dict, path: list, checks: dict):
                 toml_dict[key] = check(toml_dict[key], checks[new_key], new_key)
 
 
+def ensure_tts_defaults(config_dict: Dict) -> None:
+    settings_dict = config_dict.setdefault("settings", {})
+    tts_dict = settings_dict.setdefault("tts", {})
+    tts_dict.setdefault("parallel_synthesis", False)
+    tts_dict.setdefault("max_workers", 4)
+    tts_dict.setdefault("retry_attempts", 3)
+    tts_dict.setdefault("random_voice", False)
+    tts_dict.setdefault("no_emojis", False)
+    tts_dict.setdefault("silence_duration", 0.5)
+
+
 def check_toml(template_file, config_file) -> Dict:
     global config
     config = None
@@ -417,6 +482,9 @@ def check_toml(template_file, config_file) -> Dict:
         return False
     try:
         config = toml.load(config_file)
+        if config is None:
+            config = {}
+        ensure_tts_defaults(config)
         print(f"Debug: Loaded voice_choice: {config.get('settings', {}).get('tts', {}).get('voice_choice', 'Not found')}")
         print(f"Debug: Loaded post_lang: {config.get('reddit', {}).get('thread', {}).get('post_lang', 'Not found')}")
     except toml.TomlDecodeError:
@@ -445,6 +513,7 @@ Creating it now."""
             with open(config_file, "x") as f:
                 f.write("")
             config = {}
+            ensure_tts_defaults(config)
         except:
             console.print(
                 f"[red bold]Failed to write to {config_file}. Giving up.\nSuggestion: check the folder's permissions for the user."
