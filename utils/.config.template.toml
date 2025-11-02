@@ -11,6 +11,12 @@ background_video = ""
 background_audio = ""
 background_config = ""
 
+[settings.background.cache]
+# Background cache settings (disabled by default to preserve current behavior)
+enabled = false
+directory = "assets/background_cache"
+max_entries = 50
+
 [settings.tts]
 # Text-to-speech settings
 voice_choice = "googletranslate"  # Options: googletranslate, tiktok, elevenlabs, awspolly, streamlabspolly, pyttsx, piper

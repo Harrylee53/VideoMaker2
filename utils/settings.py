@@ -497,6 +497,15 @@ def ensure_playwright_defaults(config_dict: Dict) -> None:
     playwright_dict.setdefault("launch_timeout", 30000)
 
 
+def ensure_background_cache_defaults(config_dict: Dict) -> None:
+    settings_dict = config_dict.setdefault("settings", {})
+    background_dict = settings_dict.setdefault("background", {})
+    cache_dict = background_dict.setdefault("cache", {})
+    cache_dict.setdefault("enabled", False)
+    cache_dict.setdefault("directory", "assets/background_cache")
+    cache_dict.setdefault("max_entries", 50)
+
+
 def check_toml(template_file, config_file) -> Dict:
     global config
     config = None
@@ -511,6 +520,7 @@ def check_toml(template_file, config_file) -> Dict:
             config = {}
         ensure_tts_defaults(config)
         ensure_playwright_defaults(config)
+        ensure_background_cache_defaults(config)
         print(f"Debug: Loaded voice_choice: {config.get('settings', {}).get('tts', {}).get('voice_choice', 'Not found')}")
         print(f"Debug: Loaded post_lang: {config.get('reddit', {}).get('thread', {}).get('post_lang', 'Not found')}")
     except toml.TomlDecodeError:
@@ -540,6 +550,8 @@ Creating it now."""
                 f.write("")
             config = {}
             ensure_tts_defaults(config)
+            ensure_playwright_defaults(config)
+            ensure_background_cache_defaults(config)
         except:
             console.print(
                 f"[red bold]Failed to write to {config_file}. Giving up.\nSuggestion: check the folder's permissions for the user."

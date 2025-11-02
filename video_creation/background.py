@@ -12,6 +12,7 @@ from moviepy.video.io.ffmpeg_tools import ffmpeg_extract_subclip
 from utils import settings
 from utils.console import print_step, print_substep
 from utils.video_validator import validate_video_integrity, VideoValidator
+from utils.background_cache import get_cache_manager
 
 
 def load_background_options():
@@ -131,37 +132,47 @@ def chop_background(background_config: Dict[str, Tuple], video_length: int, redd
         video_length (int): Length of the clip where the background footage is to be taken out of
     """
     id = re.sub(r"[^\w\s-]", "", reddit_object["thread_id"])
-
-    if settings.config["settings"]["background"][f"background_audio_volume"] == 0:
-        print_step("Volume was set to 0. Skipping background audio creation . . .")
-    else:
+    cache_manager = get_cache_manager()
+    temp_dir = f"assets/temp/{id}"
+    
+    # Initialize variables for caching
+    audio_source_path = None
+    video_source_path = None
+    start_time_audio = end_time_audio = None
+    start_time_video = end_time_video = None
+    
+    # Process audio if needed
+    if settings.config["settings"]["background"][f"background_audio_volume"] != 0:
         text = "Finding a spot in the backgrounds audio to chop..." + ("" if settings.config["settings"]["tts"]["no_emojis"] else "\u2702\ufe0f")
         print_step(text)
         audio_choice = f"{background_config['audio'][2]}-{background_config['audio'][1]}"
-        background_audio = AudioFileClip(f"assets/backgrounds/audio/{audio_choice}")
+        audio_source_path = f"assets/backgrounds/audio/{audio_choice}"
+        background_audio = AudioFileClip(audio_source_path)
         start_time_audio, end_time_audio = get_start_and_end_times(
             video_length, background_audio.duration
         )
-        background_audio = background_audio.subclip(start_time_audio, end_time_audio)
-        background_audio.write_audiofile(f"assets/temp/{id}/background.mp3")
+        background_audio.close()
+    else:
+        print_step("Volume was set to 0. Skipping background audio creation . . .")
 
+    # Process video
     print_step("Finding a spot in the backgrounds video to chop...\u2702\ufe0f")
     video_choice = f"{background_config['video'][2]}-{background_config['video'][1]}"
-    video_path = f"assets/backgrounds/video/{video_choice}"
+    video_source_path = f"assets/backgrounds/video/{video_choice}"
 
     # Validate background video file before processing
-    if not Path(video_path).exists():
-        raise FileNotFoundError(f"Background video file not found: {video_path}")
+    if not Path(video_source_path).exists():
+        raise FileNotFoundError(f"Background video file not found: {video_source_path}")
 
     # Validate video integrity before attempting to process
     print_substep("Validating background video integrity...")
-    if not validate_video_integrity(video_path):
+    if not validate_video_integrity(video_source_path):
         print_substep(f"Background video {video_choice} appears corrupted.", style="yellow")
 
         # Try to repair the video
         validator = VideoValidator()
         print_substep("Attempting to repair the corrupted video...")
-        repair_result = validator.repair_video_file(video_path, backup=True)
+        repair_result = validator.repair_video_file(video_source_path, backup=True)
 
         if repair_result["success"]:
             print_substep(f"Video repaired successfully using {repair_result['method_used']}!", style="bold green")
@@ -170,12 +181,13 @@ def chop_background(background_config: Dict[str, Tuple], video_length: int, redd
             raise RuntimeError(f"Background video {video_choice} is corrupted and could not be repaired")
 
         # Validate again after repair
-        if not validate_video_integrity(video_path):
+        if not validate_video_integrity(video_source_path):
             raise RuntimeError(f"Background video {video_choice} remains corrupted after repair attempt")
 
+    # Get video timing
     try:
         print_substep(f"Loading background video: {video_choice}")
-        background_video = VideoFileClip(video_path)
+        background_video = VideoFileClip(video_source_path)
 
         # Validate video duration
         if not hasattr(background_video, 'duration') or background_video.duration <= 0:
@@ -184,75 +196,127 @@ def chop_background(background_config: Dict[str, Tuple], video_length: int, redd
         start_time_video, end_time_video = get_start_and_end_times(
             video_length, background_video.duration
         )
+        background_video.close()
+    except Exception as e:
+        print_substep(f"Error getting video timing: {str(e)}", style="red")
+        raise RuntimeError(f"Failed to process background video {video_choice}: {str(e)}") from e
 
-        print_substep(f"Extracting video from {start_time_video:.2f}s to {end_time_video:.2f}s")
+    # Check cache for existing segments
+    cache_hit = False
+    if cache_manager.enabled:
+        # We can only use cache if we have both audio and video segments
+        if (start_time_audio is not None and start_time_video is not None and
+            abs((end_time_audio - start_time_audio) - (end_time_video - start_time_video)) < 0.1):
+            
+            cached_files = cache_manager.get_cached_segment(video_source_path, start_time_video, end_time_video)
+            if cached_files:
+                cached_audio_path, cached_video_path = cached_files
+                try:
+                    # Copy cached files to temp directory
+                    target_audio_path, target_video_path = cache_manager.copy_cached_files(
+                        cached_audio_path, cached_video_path, temp_dir
+                    )
+                    print_substep(f"Used cached background files for {id}", style="bold green")
+                    cache_hit = True
+                except Exception as e:
+                    print_substep(f"Failed to copy cached files: {e}", style="yellow")
+                    cache_hit = False
 
-        # Try FFmpeg extraction first with improved error handling
-        extraction_attempts = 0
-        max_attempts = 3
+    # Generate new files if cache miss or cache disabled
+    if not cache_hit:
+        # Ensure temp directory exists
+        Path(temp_dir).mkdir(parents=True, exist_ok=True)
+        
+        # Generate audio if needed
+        if start_time_audio is not None:
+            print_substep("Processing background audio...")
+            background_audio = AudioFileClip(audio_source_path)
+            audio_segment = background_audio.subclip(start_time_audio, end_time_audio)
+            audio_segment.write_audiofile(f"{temp_dir}/background.mp3")
+            background_audio.close()
+            audio_segment.close()
 
-        while extraction_attempts < max_attempts:
-            try:
-                # Add additional FFmpeg parameters to handle DTS issues
-                ffmpeg_extract_subclip(
-                    video_path,
-                    start_time_video,
-                    end_time_video,
-                    targetname=f"assets/temp/{id}/background.mp4"
-                )
-                print_substep("Background video chopped successfully via FFmpeg!", style="bold green")
-                background_video.close()
-                return background_config["video"][2]
+        # Generate video
+        try:
+            print_substep(f"Extracting video from {start_time_video:.2f}s to {end_time_video:.2f}s")
 
-            except (OSError, IOError, ValueError) as e:
-                extraction_attempts += 1
-                error_msg = str(e).lower()
+            # Try FFmpeg extraction first with improved error handling
+            extraction_attempts = 0
+            max_attempts = 3
+            video_generated = False
 
-                # Check for specific error types
-                if "dts" in error_msg:
-                    print_substep(f"FFmpeg DTS error (attempt {extraction_attempts}/{max_attempts}). "
-                                "This is common with some video formats.")
-                elif "corrupt" in error_msg:
-                    print_substep(f"Corrupt video data detected (attempt {extraction_attempts}/{max_attempts}).")
-                else:
-                    print_substep(f"FFmpeg extraction failed (attempt {extraction_attempts}/{max_attempts}): {str(e)}")
-
-                # Try moviepy fallback on last attempt or if FFmpeg keeps failing
-                if extraction_attempts >= max_attempts:
-                    print_substep("All FFmpeg attempts failed. Falling back to MoviePy...")
+            while extraction_attempts < max_attempts:
+                try:
+                    # Add additional FFmpeg parameters to handle DTS issues
+                    ffmpeg_extract_subclip(
+                        video_source_path,
+                        start_time_video,
+                        end_time_video,
+                        targetname=f"{temp_dir}/background.mp4"
+                    )
+                    print_substep("Background video chopped successfully via FFmpeg!", style="bold green")
+                    video_generated = True
                     break
 
-                # Wait briefly before retry
-                import time
-                time.sleep(1)
+                except (OSError, IOError, ValueError) as e:
+                    extraction_attempts += 1
+                    error_msg = str(e).lower()
 
-        # Fallback to MoviePy with its own error handling
-        try:
-            print_substep("Using MoviePy as fallback...")
-            with VideoFileClip(video_path) as video:
-                new_clip = video.subclip(start_time_video, end_time_video)
+                    # Check for specific error types
+                    if "dts" in error_msg:
+                        print_substep(f"FFmpeg DTS error (attempt {extraction_attempts}/{max_attempts}). "
+                                    "This is common with some video formats.")
+                    elif "corrupt" in error_msg:
+                        print_substep(f"Corrupt video data detected (attempt {extraction_attempts}/{max_attempts}).")
+                    else:
+                        print_substep(f"FFmpeg extraction failed (attempt {extraction_attempts}/{max_attempts}): {str(e)}")
 
-                # Validate the subclip before writing
-                if hasattr(new_clip, 'duration') and new_clip.duration > 0:
-                    new_clip.write_videofile(f"assets/temp/{id}/background.mp4")
-                    print_substep("Background video chopped successfully via MoviePy!", style="bold green")
-                else:
-                    raise ValueError("Generated subclip has invalid duration")
+                    # Try moviepy fallback on last attempt or if FFmpeg keeps failing
+                    if extraction_attempts >= max_attempts:
+                        print_substep("All FFmpeg attempts failed. Falling back to MoviePy...")
+                        break
 
-        except Exception as fallback_error:
-            print_substep(f"MoviePy fallback also failed: {str(fallback_error)}", style="red")
-            raise RuntimeError(f"Failed to extract background video clip after all attempts. "
-                             f"Video: {video_choice}, Error: {str(fallback_error)}") from fallback_error
+                    # Wait briefly before retry
+                    import time
+                    time.sleep(1)
 
-    except Exception as e:
-        print_substep(f"Error processing background video: {str(e)}", style="red")
-        raise RuntimeError(f"Failed to process background video {video_choice}: {str(e)}") from e
-    finally:
-        # Ensure video clip is properly closed
-        try:
-            background_video.close()
-        except:
-            pass
+            # Fallback to MoviePy with its own error handling
+            if not video_generated:
+                try:
+                    print_substep("Using MoviePy as fallback...")
+                    with VideoFileClip(video_source_path) as video:
+                        new_clip = video.subclip(start_time_video, end_time_video)
+
+                        # Validate the subclip before writing
+                        if hasattr(new_clip, 'duration') and new_clip.duration > 0:
+                            new_clip.write_videofile(f"{temp_dir}/background.mp4")
+                            print_substep("Background video chopped successfully via MoviePy!", style="bold green")
+                            video_generated = True
+                        else:
+                            raise ValueError("Generated subclip has invalid duration")
+
+                except Exception as fallback_error:
+                    print_substep(f"MoviePy fallback also failed: {str(fallback_error)}", style="red")
+                    raise RuntimeError(f"Failed to extract background video clip after all attempts. "
+                                     f"Video: {video_choice}, Error: {str(fallback_error)}") from fallback_error
+
+            # Cache the generated files if cache is enabled and both audio/video were generated
+            if cache_manager.enabled and video_generated:
+                try:
+                    audio_path = f"{temp_dir}/background.mp3" if start_time_audio is not None else None
+                    video_path = f"{temp_dir}/background.mp4"
+                    
+                    if audio_path and Path(audio_path).exists() and Path(video_path).exists():
+                        cache_manager.cache_segment(
+                            video_source_path, start_time_video, end_time_video,
+                            audio_path, video_path
+                        )
+                except Exception as e:
+                    print_substep(f"Failed to cache generated files: {e}", style="yellow")
+
+        except Exception as e:
+            print_substep(f"Error processing background video: {str(e)}", style="red")
+            raise RuntimeError(f"Failed to process background video {video_choice}: {str(e)}") from e
 
     return background_config["video"][2]
 
