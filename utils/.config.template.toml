@@ -1,42 +1,87 @@
 # Configuration template for Reddit Video Maker Bot
 # This file shows all available configuration options with their default values
+# This template is used to restore Config.toml if corrupted
+
+[ai]
+# AI similarity settings for thread filtering
+ai_similarity_enabled = false
+ai_similarity_keywords = ""
 
 [settings]
 # General settings
+allow_nsfw = false
+theme = "dark"  # Options: dark, light, transparent
 times_to_run = 1
+opacity = 0.9  # 0.0 to 1.0
+storymode = false
+storymodemethod = 1  # 0 or 1
+storymode_max_length = 1000
+resolution_w = 1080
+resolution_h = 1920
+zoom = 1.0  # 0.1 to 2.0
+channel_name = "Reddit Tales"
 
 [settings.background]
-# Background settings
-background_video = ""
-background_audio = ""
-background_config = ""
+# Background video and audio settings
+background_video = "minecraft"  # Options: minecraft, gta, rocket-league, etc.
+background_audio = "lofi"  # Options: lofi, lofi-2, chill-summer
+background_audio_volume = 0.15  # 0.0 to 1.0
+enable_extra_audio = false
+background_thumbnail = false
+background_thumbnail_font_family = "arial"
+background_thumbnail_font_size = 96
+background_thumbnail_font_color = "255,255,255"
 
 [settings.tts]
 # Text-to-speech settings
 voice_choice = "googletranslate"  # Options: googletranslate, tiktok, elevenlabs, awspolly, streamlabspolly, pyttsx, piper
-tiktok_sessionid = ""
+random_voice = false
+elevenlabs_voice_name = "Adam"
 elevenlabs_api_key = ""
-piper_model = "models/en_US-amy-medium.onnx"  # Default Piper model path
-piper_executable = "piper"  # Piper executable name or path
-parallel_synthesis = false  # Enable parallel TTS synthesis (only works with compatible engines like googletranslate)
-max_workers = 4  # Maximum number of concurrent TTS threads (only used when parallel_synthesis is true)
+aws_polly_voice = "Joey"
+streamlabs_polly_voice = "Matthew"
+tiktok_voice = "en_us_ghostface"
+tiktok_sessionid = ""
+python_voice = 1
+py_voice_num = 2
+piper_model = "en_US-ryan-high.onnx"
+piper_executable = "piper"
+parallel_synthesis = false  # Enable parallel TTS synthesis (compatible engines only)
+max_workers = 4  # Number of concurrent TTS threads (when parallel_synthesis is true)
 retry_attempts = 3  # Number of retry attempts for failed TTS jobs
-random_voice = false  # Use random voice for TTS
 no_emojis = false  # Remove emojis from text before TTS
 silence_duration = 0.5  # Duration of silence between audio clips in seconds
+
+[settings.playwright]
+# Playwright browser settings for screenshot generation
+reuse_browser = false  # Reuse browser across runs for better performance
+launch_timeout = 30000  # Browser launch timeout in milliseconds
 
 [settings.gpu]
 # GPU encoding settings
 encoder = "cpu"  # Options: cpu, nvidia, amd, intel
 
-[reddit]
-[reddit.thread]
-post_id = ""
+[reddit.creds]
+# Reddit API credentials (required)
+client_id = ""
+client_secret = ""
+username = ""
+password = ""
+2fa = false
 
-[paths]
-uploaded_dir = "uploaded"
+[reddit.thread]
+# Thread selection settings
+random = false
+subreddit = "AskReddit"
+post_id = ""
+max_comment_length = 500
+min_comment_length = 1
+post_lang = ""  # Leave empty for English, or use language codes like "es", "fr", etc.
+min_comments = 20
 
 [compilations]
+# Video compilation settings
+enabled = true
 source_dir = "results"
 output_dir = "compilations"
 temp_dir = "compilations/temp"
@@ -68,8 +113,15 @@ generate_videos_before_compilation = false
 video_generation_count = 5
 
 [uploads]
+# Upload platform settings
+
 [uploads.tiktok]
+# TikTok upload settings
 profile_dir = "profiles/tiktok"
 visibility = "public"
 max_hashtags = 8
 default_hashtags = ["reddit", "redditstories", "fyp"]
+
+[paths]
+# Directory paths
+uploaded_dir = "uploaded"
