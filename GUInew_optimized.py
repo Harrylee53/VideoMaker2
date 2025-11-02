@@ -3735,12 +3735,28 @@ class OptimizedRedditVideoMakerGUI:
         ok = False
         try:
             if not hasattr(self, "piper_manager"):
-                # create a temp manager to check availability quickly
                 from shutil import which
                 ok = Path(exe).is_file() and os.access(exe, os.X_OK) or which(exe) is not None
             else:
                 self.piper_manager.piper_executable = exe
                 ok = self.piper_manager.piper_available()
+            # Auto-fallback to python -m piper when available
+            if not ok:
+                try:
+                    import piper as _p  # noqa: F401
+                    alt = f"{sys.executable} -m piper"
+                    self.piper_exec_var.set(alt)
+                    if "settings" not in self.config:
+                        self.config["settings"] = {}
+                    if "tts" not in self.config["settings"]:
+                        self.config["settings"]["tts"] = {}
+                    self.config["settings"]["tts"]["piper_executable"] = alt
+                    self.save_config(show_message=False)
+                    if hasattr(self, "piper_manager"):
+                        self.piper_manager.piper_executable = alt
+                    ok = True
+                except Exception:
+                    pass
         except Exception:
             ok = False
         self.piper_status_lbl.config(text=("Status: Available" if ok else "Status: Missing"), foreground=("#2e7d32" if ok else "#c62828"))

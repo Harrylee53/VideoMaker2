@@ -131,9 +131,14 @@ class PiperVoiceManager:
             # Ignore network errors and fall back
             pass
 
-        # Fallback static list if remote empty
+        # Merge with fallback subset to ensure at least a few known-good voices are present
+        fallback = self._fallback_manifest()
         if not voices:
-            voices = self._fallback_manifest()
+            voices = fallback
+        else:
+            for k, v in fallback.items():
+                if k not in voices:
+                    voices[k] = v
 
         with self._manifest_lock:
             self._manifest = voices
@@ -148,8 +153,8 @@ class PiperVoiceManager:
                 quality="medium",
                 display_name="Amy (US)",
                 size_bytes=48 * 1024 * 1024,
-                onnx_url=base + "en_US/amy/medium/en_US-amy-medium.onnx",
-                json_url=base + "en_US/amy/medium/en_US-amy-medium.onnx.json",
+                onnx_url=base + "en/en_US-amy-medium.onnx",
+                json_url=base + "en/en_US-amy-medium.onnx.json",
                 sample_url=None,
             ),
             VoiceInfo(
@@ -158,8 +163,8 @@ class PiperVoiceManager:
                 quality="medium",
                 display_name="Alba (UK)",
                 size_bytes=45 * 1024 * 1024,
-                onnx_url=base + "en_GB/alba/medium/en_GB-alba-medium.onnx",
-                json_url=base + "en_GB/alba/medium/en_GB-alba-medium.onnx.json",
+                onnx_url=base + "en/en_GB-alba-medium.onnx",
+                json_url=base + "en/en_GB-alba-medium.onnx.json",
                 sample_url=str((Path(__file__).resolve().parent / "piper" / "models" / "en_GB" / "alba" / "medium" / "samples" / "speaker_0.mp3")),
             ),
             VoiceInfo(
@@ -168,8 +173,8 @@ class PiperVoiceManager:
                 quality="medium",
                 display_name="Joe (US)",
                 size_bytes=46 * 1024 * 1024,
-                onnx_url=base + "en_US/joe/medium/en_US-joe-medium.onnx",
-                json_url=base + "en_US/joe/medium/en_US-joe-medium.onnx.json",
+                onnx_url=base + "en/en_US-joe-medium.onnx",
+                json_url=base + "en/en_US-joe-medium.onnx.json",
                 sample_url=None,
             ),
         ]
@@ -317,13 +322,18 @@ class PiperVoiceManager:
 
     # ---------------- Diagnostics ----------------
     def piper_available(self) -> bool:
-        # Try absolute path first, then PATH lookup
-        exe = Path(self.piper_executable)
+        exe_str = str(self.piper_executable)
+        if " -m piper" in exe_str:
+            try:
+                import piper as _p  # noqa: F401
+                return True
+            except Exception:
+                return False
+        exe = Path(exe_str)
         if exe.is_file() and os.access(str(exe), os.X_OK):
             return True
-        # Fallback to PATH
         from shutil import which
-        return which(self.piper_executable) is not None
+        return which(exe_str) is not None
 
     # ---------------- Utilities ----------------
     @staticmethod

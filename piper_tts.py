@@ -5,6 +5,9 @@ Implements Piper TTS as a TTS engine option for offline voice generation.
 
 import subprocess
 import os
+import sys
+import shlex
+import shutil
 from pathlib import Path
 import tempfile
 import logging
@@ -37,33 +40,53 @@ class PiperTTS:
         
         self.model_path = Path(config.get("piper_model", DEFAULT_MODEL_PATH))
         self.executable = config.get("piper_executable", DEFAULT_EXECUTABLE)
+        self._active_threads = []
         self.is_available = self._check_piper_availability()
-        self._active_threads = []  # Track active threads for proper cleanup
         
         if self.is_available:
             logger.info(f"Piper TTS initialized with model: {self.model_path}")
         else:
             logger.warning("Piper TTS is not available. Please install Piper and check model path.")
     
+    def _build_cmd_parts(self, base_executable: Optional[str] = None) -> list:
+        exe = base_executable if base_executable is not None else self.executable
+        if isinstance(exe, list):
+            return exe
+        if isinstance(exe, str):
+            parts = shlex.split(exe)
+            return parts
+        return [str(exe)]
+
     def _check_piper_availability(self) -> bool:
-        """
-        Check if Piper TTS is available by testing the executable and model.
-        
-        Returns:
-            bool: True if both executable and model are available, False otherwise
-        """
         try:
-            # Check if Piper executable is available
-            result = subprocess.run([self.executable, "--help"], 
-                                  capture_output=True, text=True, timeout=10)
-            piper_available = result.returncode == 0
-        except (subprocess.TimeoutExpired, FileNotFoundError):
-            piper_available = False
-        
-        # Check if model file exists
+            candidates = []
+            # Configured value
+            candidates.append(self.executable)
+            # PATH lookup
+            w = shutil.which("piper")
+            if w:
+                candidates.append(w)
+            # python -m piper
+            try:
+                import piper as _p  # noqa: F401
+                candidates.append(f"{sys.executable} -m piper")
+            except Exception:
+                pass
+
+            ok = False
+            for cand in candidates:
+                try:
+                    result = subprocess.run(self._build_cmd_parts(cand) + ["--help"], capture_output=True, text=True, timeout=10)
+                    if result.returncode == 0:
+                        self.executable = cand
+                        ok = True
+                        break
+                except Exception:
+                    continue
+        except Exception:
+            ok = False
         model_available = self.model_path.exists()
-        
-        return piper_available and model_available
+        return ok and model_available
     
     def _convert_text_to_speech(self, text: str, output_path: str) -> bool:
         """
@@ -87,19 +110,17 @@ class PiperTTS:
                 temp_wav_path = str(output_path_obj.with_suffix('.wav'))
             
             # Run Piper TTS command
-            cmd = [
-                self.executable,
+            cmd = self._build_cmd_parts() + [
                 "--model", str(self.model_path),
                 "--output_file", temp_wav_path
             ]
             
-            # Execute the Piper command with the text as input
             result = subprocess.run(
                 cmd,
                 input=text,
                 capture_output=True,
                 text=True,
-                timeout=60  # 60-second timeout for longer texts
+                timeout=60
             )
             
             if result.returncode != 0:
