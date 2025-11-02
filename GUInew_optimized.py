@@ -830,7 +830,13 @@ class OptimizedRedditVideoMakerGUI:
             spacing3_val = int(12 * new_spacing)  # spacing3 is the space below the last line
             
             # Apply to all relevant text widgets
-            text_widgets = [self.output_text, self.basic_log_text, self.advanced_log_text]
+            text_widgets = [self.output_text]
+            # Only add log widgets if they exist
+            if hasattr(self, 'basic_log_text') and self.basic_log_text is not None:
+                text_widgets.append(self.basic_log_text)
+            if hasattr(self, 'advanced_log_text') and self.advanced_log_text is not None:
+                text_widgets.append(self.advanced_log_text)
+            
             for widget in text_widgets:
                 try:
                     widget.configure(spacing1=spacing1_val, spacing3=spacing3_val)
@@ -1290,8 +1296,23 @@ class OptimizedRedditVideoMakerGUI:
         self._update_credential_status()
 
     def save_config(self, show_message=False):
-        """Save configuration to file."""
+        """Save configuration to file with backup and validation."""
+        import shutil
+        from pathlib import Path
+        
         try:
+            # Create backup before saving
+            config_path = Path(CONFIG_FILE)
+            backup_path = config_path.with_suffix('.toml.backup')
+            
+            if config_path.exists():
+                try:
+                    shutil.copy2(config_path, backup_path)
+                    self.add_log("Config backup created", level="info")
+                except Exception as backup_error:
+                    self.add_log(f"Warning: Failed to create backup: {backup_error}", level="warning")
+            
+            # Collect all config values
             for section, entries in self.input_widgets.items():
                 for key, widget in entries.items():
                     if hasattr(widget, 'variable'):
@@ -1321,13 +1342,44 @@ class OptimizedRedditVideoMakerGUI:
                     for part in section_parts:
                         target = target.setdefault(part, {})
                     target[key] = value
-            with open(CONFIG_FILE, "w") as f:
-                toml.dump(self.config, f)
+            
+            # Write config to temporary file first
+            temp_config_path = config_path.with_suffix('.toml.tmp')
+            try:
+                with open(temp_config_path, "w") as f:
+                    toml.dump(self.config, f)
+                
+                # Validate the new config can be parsed
+                try:
+                    toml.load(temp_config_path)
+                    self.add_log("Config validation passed", level="info")
+                except Exception as validation_error:
+                    raise Exception(f"Config validation failed: {validation_error}")
+                
+                # If validation passes, move temp file to actual config
+                shutil.move(temp_config_path, config_path)
+                
+            except Exception as write_error:
+                # If anything failed, restore from backup
+                if backup_path.exists():
+                    try:
+                        shutil.copy2(backup_path, config_path)
+                        self.add_log("Config restored from backup due to save error", level="warning")
+                    except Exception as restore_error:
+                        self.add_log(f"Critical: Failed to restore from backup: {restore_error}", level="error")
+                
+                # Clean up temp file if it exists
+                if temp_config_path.exists():
+                    temp_config_path.unlink()
+                
+                raise write_error
+            
             if show_message:
                 messagebox.showinfo("Saved", f"Config saved to {CONFIG_FILE}")
             self.add_log("Configuration saved successfully", level="success")
             self.status_bar.config(text="Config saved")
             self._update_credential_status()
+            
         except Exception as e:
             messagebox.showerror("Error", f"Error saving config: {e}")
             self.add_log(f"Error saving config: {e}", level="error")
@@ -2019,34 +2071,74 @@ class OptimizedRedditVideoMakerGUI:
                 tag = "warning"
             else:
                 tag = "info"
-            self.basic_log_text.insert(tk.END, log_entry, tag)
-            self.basic_log_text.see(tk.END)
+            # Check if basic_log_text widget exists before trying to use it
+            if hasattr(self, 'basic_log_text') and self.basic_log_text is not None:
+                try:
+                    self.basic_log_text.insert(tk.END, log_entry, tag)
+                    self.basic_log_text.see(tk.END)
+                except Exception:
+                    # Fallback to print if widget is not ready
+                    print(log_entry.strip())
+            else:
+                # Fallback to print if widget doesn't exist yet
+                print(log_entry.strip())
 
     def add_log_to_advanced(self, message, tag=""):
         """Add a log entry to the advanced log tab."""
         timestamp = datetime.datetime.now().strftime("%Y-%m-%d %H:%M:%S")
         log_entry = f"[{timestamp}] {message}\n"
-        self.advanced_log_text.insert(tk.END, log_entry, tag)
-        self.advanced_log_text.see(tk.END)
+        # Check if advanced_log_text widget exists before trying to use it
+        if hasattr(self, 'advanced_log_text') and self.advanced_log_text is not None:
+            try:
+                self.advanced_log_text.insert(tk.END, log_entry, tag)
+                self.advanced_log_text.see(tk.END)
+            except Exception:
+                # Fallback to print if widget is not ready
+                print(log_entry.strip())
+        else:
+            # Fallback to print if widget doesn't exist yet
+            print(log_entry.strip())
 
     def clear_logs(self):
         """Clear all log entries."""
-        self.basic_log_text.delete(1.0, tk.END)
-        self.advanced_log_text.delete(1.0, tk.END)
+        # Check if widgets exist before trying to clear them
+        if hasattr(self, 'basic_log_text') and self.basic_log_text is not None:
+            try:
+                self.basic_log_text.delete(1.0, tk.END)
+            except Exception:
+                pass
+        if hasattr(self, 'advanced_log_text') and self.advanced_log_text is not None:
+            try:
+                self.advanced_log_text.delete(1.0, tk.END)
+            except Exception:
+                pass
         self.add_log("Logs cleared by user.", level="info")
         self.add_log_to_advanced("Logs cleared by user.", tag="info")
 
     def save_logs(self):
         """Save logs to file."""
+        # Check if logs_notebook exists
+        if not hasattr(self, 'logs_notebook') or self.logs_notebook is None:
+            messagebox.showerror("Error", "Log tabs not initialized yet.")
+            return
+            
         current_tab_index = self.logs_notebook.index(self.logs_notebook.select())
         log_text_widget = None
         log_type_name = ""
         if current_tab_index == 0:
-            log_text_widget = self.basic_log_text
-            log_type_name = "Basic"
+            if hasattr(self, 'basic_log_text') and self.basic_log_text is not None:
+                log_text_widget = self.basic_log_text
+                log_type_name = "Basic"
+            else:
+                messagebox.showerror("Error", "Basic log tab not initialized yet.")
+                return
         elif current_tab_index == 1:
-            log_text_widget = self.advanced_log_text
-            log_type_name = "Advanced"
+            if hasattr(self, 'advanced_log_text') and self.advanced_log_text is not None:
+                log_text_widget = self.advanced_log_text
+                log_type_name = "Advanced"
+            else:
+                messagebox.showerror("Error", "Advanced log tab not initialized yet.")
+                return
         else:
             messagebox.showerror("Error", "Unknown log tab selected.")
             return
@@ -3503,8 +3595,10 @@ class OptimizedRedditVideoMakerGUI:
                 self.output_text.tag_configure("info", foreground=entry_fg)  # use plain text color for info
                 self.output_text.tag_configure("warning", foreground="#ffcc80")
                 # Logs
-                self.basic_log_text.configure(bg=entry_bg, fg=entry_fg, insertbackground=entry_fg)
-                self.advanced_log_text.configure(bg=entry_bg, fg=entry_fg, insertbackground=entry_fg)
+                if hasattr(self, 'basic_log_text') and self.basic_log_text is not None:
+                    self.basic_log_text.configure(bg=entry_bg, fg=entry_fg, insertbackground=entry_fg)
+                if hasattr(self, 'advanced_log_text') and self.advanced_log_text is not None:
+                    self.advanced_log_text.configure(bg=entry_bg, fg=entry_fg, insertbackground=entry_fg)
             except Exception:
                 pass
             # Canvas background
@@ -3545,8 +3639,10 @@ class OptimizedRedditVideoMakerGUI:
                 self.output_text.tag_configure("success", foreground="#2e7d32")
                 self.output_text.tag_configure("info", foreground="#1a73e8")
                 self.output_text.tag_configure("warning", foreground="#b26a00")
-                self.basic_log_text.configure(bg="#ffffff", fg=fg, insertbackground=fg)
-                self.advanced_log_text.configure(bg="#ffffff", fg=fg, insertbackground=fg)
+                if hasattr(self, 'basic_log_text') and self.basic_log_text is not None:
+                    self.basic_log_text.configure(bg="#ffffff", fg=fg, insertbackground=fg)
+                if hasattr(self, 'advanced_log_text') and self.advanced_log_text is not None:
+                    self.advanced_log_text.configure(bg="#ffffff", fg=fg, insertbackground=fg)
             except Exception:
                 pass
             try:
