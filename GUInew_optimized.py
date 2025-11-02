@@ -3722,18 +3722,18 @@ class OptimizedRedditVideoMakerGUI:
                 # Perform validation
                 status, errors = validator.validate_session(force_full=False, timeout=30)
 
-                # Update UI based on validation results
-                if status.value == "valid":
+                # Update UI based on validation results (status is a string from SessionStatus constants)
+                if status == "valid":
                     status_text = "Session: Valid"
                     status_color = "#2e7d32"  # Green
                     button_state = "normal"
                     self.root.after(0, lambda: self.add_log("TikTok session validated successfully", level="success"))
-                elif status.value == "none":
+                elif status == "none":
                     status_text = "Session: No data found"
                     status_color = "#666"  # Gray
                     button_state = "disabled"
                     self.root.after(0, lambda: self.add_log("No TikTok session data found - try logging in first", level="info"))
-                elif status.value == "expired":
+                elif status == "expired":
                     status_text = "Session: Expired"
                     status_color = "#f57c00"  # Orange
                     button_state = "disabled"
@@ -3921,7 +3921,8 @@ class OptimizedRedditVideoMakerGUI:
                 status, _ = validator.validate_session(force_full=False, timeout=15)
 
                 # All UI updates must be scheduled to run on the main thread via `root.after`
-                if status == SessionStatus.VALID:
+                # status is a string from SessionStatus constants
+                if status == "valid":
                     self.root.after(0, self._prompt_reuse_session)
                 else:
                     self.root.after(0, self._launch_tiktok_login_browser)

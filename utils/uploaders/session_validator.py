@@ -76,9 +76,9 @@ class SessionValidator:
             (current_time - self._last_validation).seconds < self._validation_cache_duration):
             
             self.log("info", f"Using cached session status: {self._last_status}")
-            status = SessionStatus(self._last_status)
-            errors = [] if status == SessionStatus.VALID else ["Cached validation result"]
-            return status, errors
+            # Return the cached status string directly (SessionStatus constants are strings)
+            errors = [] if self._last_status == SessionStatus.VALID else ["Cached validation result"]
+            return self._last_status, errors
         
         try:
             self.log("info", "Starting session validation...")
@@ -104,7 +104,8 @@ class SessionValidator:
             
             full_status, errors = self._full_playwright_validation(timeout)
             
-            self._cache_result(full_status.value, current_time)
+            # full_status is already a string (SessionStatus constants are strings)
+            self._cache_result(full_status, current_time)
             return full_status, errors
             
         except Exception as e:
