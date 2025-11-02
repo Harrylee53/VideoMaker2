@@ -3772,64 +3772,10 @@ class OptimizedRedditVideoMakerGUI:
     def _on_tab_changed(self, event=None):
         """Handle tab change events."""
         current_tab = self.notebook.select()
-        if current_tab and hasattr(current_tab, 'startswith') and current_tab.endswith('.!frame.!notebook.!frame'):
-            # Get the actual tab index
-            tab_id = self.notebook.index(self.notebook.select())
-            if tab_id == 8:  # Uploads tab
-                self._update_session_status()
+        tab_name = self.notebook.tab(current_tab, "text")
 
-    def _quick_session_check(self):
-        """Quick file-based check for TikTok session validity."""
-        try:
-            prof = Path(self.config.get("uploads", {}).get("tiktok", {}).get("profile_dir", str(BASE_DIR / "profiles" / "tiktok"))).resolve()
-
-            # Check if profile directory exists
-            if not prof.exists():
-                return "none"  # No profile data at all
-
-            default_dir = prof / "Default"
-            if not default_dir.exists():
-                return "none"
-
-            # Look for key session indicators
-            local_storage_dir = default_dir / "Local Storage"
-            cookies_exist = any((default_dir / f).exists() for f in ["Cookies", "Login Data"])
-            storage_exists = local_storage_dir.exists() and any(local_storage_dir.glob("*"))
-
-            if not (cookies_exist or storage_exists):
-                return "none"  # No session files
-
-            # Check if files are recent (within last 48 hours for valid, 7 days for expired)
-            current_time = time.time()
-            max_valid_age = 48 * 3600  # 48 hours
-            max_expired_age = 7 * 24 * 3600  # 7 days
-
-            recent_files_found = False
-            too_old_files_found = False
-
-            # Check file modification times
-            for file_path in default_dir.rglob("*"):
-                if file_path.is_file():
-                    try:
-                        file_age = current_time - file_path.stat().st_mtime
-                        if file_age <= max_valid_age:
-                            recent_files_found = True
-                            break  # Found recent file, session likely valid
-                        elif file_age <= max_expired_age:
-                            too_old_files_found = True
-                    except (OSError, AttributeError):
-                        continue
-
-            if recent_files_found:
-                return "valid"  # Recent session files found
-            elif too_old_files_found:
-                return "expired"  # Old session files exist but too old
-            else:
-                return "none"  # No recent or old session files
-
-        except Exception as e:
-            self.add_log(f"Quick session check failed: {e}", level="warning")
-            return "unknown"  # Error during check, do full validation
+        if tab_name == "Uploads":
+            self._update_session_status()
 
     def _cancel_session_check(self):
         """Cancel any ongoing session checking."""
@@ -3954,6 +3900,115 @@ class OptimizedRedditVideoMakerGUI:
             self.add_log(f"Session validation error: {e}", level="warning")
             return False
 
+
+    def _login_tiktok(self):
+        """
+        Handles the start of the TikTok login process.
+        Checks for an existing session first and prompts the user if one is found.
+        Otherwise, proceeds to launch the login browser.
+        """
+        self._cancel_session_check()  # Stop any validation already in progress
+        self.add_log("Checking for existing TikTok session...", level="info")
+        self.tiktok_session_status.config(text="Session: Checking...", foreground="#666")
+
+        def check_session_and_proceed():
+            """Runs session check in a background thread to avoid blocking the GUI."""
+            try:
+                from utils.uploaders.session_validator import SessionValidator, SessionStatus
+                
+                prof_dir = Path(self.config.get("uploads", {}).get("tiktok", {}).get("profile_dir", str(BASE_DIR / "profiles" / "tiktok"))).resolve()
+                validator = SessionValidator(str(prof_dir))
+                status, _ = validator.validate_session(force_full=False, timeout=15)
+
+                # All UI updates must be scheduled to run on the main thread via `root.after`
+                if status == SessionStatus.VALID:
+                    self.root.after(0, self._prompt_reuse_session)
+                else:
+                    self.root.after(0, self._launch_tiktok_login_browser)
+
+            except Exception as e:
+                self.add_log(f"Session check failed unexpectedly: {e}", level="error")
+                self.root.after(0, self._launch_tiktok_login_browser) # Proceed to login if check fails
+
+        threading.Thread(target=check_session_and_proceed, daemon=True).start()
+
+    def _prompt_reuse_session(self):
+        """Asks the user if they want to reuse a valid, existing session."""
+        if messagebox.askyesno("Valid Session Found", "You appear to be already logged into TikTok.\n\nDo you want to use the existing login session?"):
+            self.add_log("User opted to use existing TikTok login session.", level="success")
+            messagebox.showinfo("Login Successful", "✓ TikTok login session is valid!\n\nYou can now use TikTok TTS and uploads.")
+            self._update_session_status()
+        else:
+            self.add_log("User opted to log in again. Launching login browser.", level="info")
+            self._launch_tiktok_login_browser()
+
+    def _launch_tiktok_login_browser(self):
+        """Launches the Playwright browser for the user to manually log into TikTok."""
+        instructions = """TikTok Login Instructions:
+
+1. A new browser window will open to the TikTok login page.
+2. Log in with your TikTok account credentials.
+3. IMPORTANT: After you have successfully logged in, please CLOSE the browser window manually.
+4. The application will automatically save your session for future use.
+
+Click OK to open the browser."""
+
+        if not messagebox.askokcancel("TikTok Login", instructions):
+            self.add_log("User cancelled TikTok login.", level="info")
+            return
+
+        def run_login_browser():
+            """The core Playwright logic to run in a separate thread."""
+            try:
+                from playwright.sync_api import sync_playwright
+                from utils.uploaders.session_validator import SessionValidator
+
+                prof_dir = Path(self.config.get("uploads", {}).get("tiktok", {}).get("profile_dir", str(BASE_DIR / "profiles" / "tiktok"))).resolve()
+                prof_dir.mkdir(parents=True, exist_ok=True)
+
+                validator = SessionValidator(str(prof_dir))
+                baseline_info = validator.get_session_info()
+                baseline_files = {f['path'] for f in baseline_info.get('session_files', [])}
+
+                with sync_playwright() as p:
+                    browser = p.chromium.launch_persistent_context(
+                        user_data_dir=str(prof_dir),
+                        headless=False,
+                        args=[
+                            '--disable-blink-features=AutomationControlled',
+                            '--user-agent=Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/91.0.4472.124 Safari/537.36'
+                        ]
+                    )
+                    page = browser.new_page()
+                    page.goto("https://www.tiktok.com/login", timeout=60000)
+                    self.add_log("TikTok login browser opened. Waiting for user to log in and close the window.", level="info")
+
+                    # This is a blocking call that waits for the browser to be closed by the user.
+                    browser.wait_for_event('close', timeout=0)
+                    self.add_log("Browser window closed by user.", level="info")
+
+                # After browser is closed, check if a new session was actually created
+                time.sleep(2) # Allow a moment for files to be written to disk
+                final_info = validator.get_session_info()
+                final_files = {f['path'] for f in final_info.get('session_files', [])}
+                
+                new_session_files = final_files - baseline_files
+                
+                if new_session_files:
+                    self.add_log(f"New session files detected: {len(new_session_files)}. Login appears successful.", level="success")
+                    self.root.after(0, lambda: messagebox.showinfo("Login Successful", "✓ TikTok login session has been saved!"))
+                else:
+                    self.add_log("Browser was closed, but no new session files were detected. Login may not have been successful.", level="warning")
+                    self.root.after(0, lambda: messagebox.showwarning("Login Incomplete", "Your login may not have been saved. Please try again if you experience issues."))
+
+                self.root.after(0, self._update_session_status)
+
+            except Exception as e:
+                error_msg = f"Failed to launch TikTok login browser: {e}"
+                self.add_log(error_msg, level="error")
+                self.root.after(0, lambda: messagebox.showerror("Login Error", error_msg))
+
+        threading.Thread(target=run_login_browser, daemon=True).start()
 
     def _start_uploads(self):
         """Start uploading videos to TikTok using hardened uploader."""
