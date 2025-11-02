@@ -18,6 +18,8 @@ import time
 import tkinter.font as tkfont
 import tkinter.simpledialog as simpledialog
 
+from piper_gui_addon import add_piper_section_to_diagnostics
+
 # Import yt_dlp with error handling
 try:
     import yt_dlp
@@ -1216,8 +1218,16 @@ class OptimizedRedditVideoMakerGUI:
         diagnostics_frame = ttk.Frame(self.notebook)
         self.notebook.add(diagnostics_frame, text="Diagnostics")
 
+        # Create a notebook for different diagnostic sections
+        diag_notebook = ttk.Notebook(diagnostics_frame)
+        diag_notebook.pack(fill=tk.BOTH, expand=True, padx=5, pady=5)
+
+        # System Diagnostics Tab
+        system_tab = ttk.Frame(diag_notebook)
+        diag_notebook.add(system_tab, text="System Diagnostics")
+
         # Diagnostic controls
-        controls_frame = ttk.Frame(diagnostics_frame)
+        controls_frame = ttk.Frame(system_tab)
         controls_frame.pack(fill=tk.X, padx=5, pady=5)
 
         # Run diagnostics button
@@ -1230,7 +1240,7 @@ class OptimizedRedditVideoMakerGUI:
         ttk.Button(controls_frame, text="Clear Results", command=self.clear_diagnostics_results).pack(side=tk.LEFT, padx=5)
 
         # Results area
-        results_frame = ttk.LabelFrame(diagnostics_frame, text="Diagnostic Results")
+        results_frame = ttk.LabelFrame(system_tab, text="Diagnostic Results")
         results_frame.pack(fill=tk.BOTH, expand=True, padx=5, pady=5)
 
         # Create text widget for results
@@ -1242,12 +1252,23 @@ class OptimizedRedditVideoMakerGUI:
         diagnostics_scrollbar.pack(side=tk.RIGHT, fill=tk.Y)
 
         # Progress bar for long-running diagnostics
-        self.diagnostics_progress = ttk.Progressbar(diagnostics_frame, mode='indeterminate')
+        self.diagnostics_progress = ttk.Progressbar(system_tab, mode='indeterminate')
         self.diagnostics_progress.pack(fill=tk.X, padx=5, pady=(0, 5))
 
         # Status label
-        self.diagnostics_status = ttk.Label(diagnostics_frame, text="Ready to run diagnostics")
+        self.diagnostics_status = ttk.Label(system_tab, text="Ready to run diagnostics")
         self.diagnostics_status.pack(anchor='w', padx=5, pady=(0, 5))
+
+        # Piper TTS Setup Tab
+        piper_tab = ttk.Frame(diag_notebook)
+        diag_notebook.add(piper_tab, text="Piper TTS Setup")
+        
+        # Add Piper TTS management widgets
+        try:
+            self.piper_manager = add_piper_section_to_diagnostics(piper_tab, log_callback=self.add_log)
+        except Exception as e:
+            ttk.Label(piper_tab, text=f"Error loading Piper TTS manager: {e}",
+                     foreground="red").pack(padx=10, pady=10)
 
     # ==================== STATUS BAR ====================
 
