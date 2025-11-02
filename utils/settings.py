@@ -497,6 +497,25 @@ def ensure_playwright_defaults(config_dict: Dict) -> None:
     playwright_dict.setdefault("launch_timeout", 30000)
 
 
+def restore_from_backup(config_file: str) -> bool:
+    """Attempt to restore config from backup file."""
+    import shutil
+    from pathlib import Path
+
+    config_path = Path(config_file)
+    backup_path = config_path.with_suffix('.toml.backup')
+
+    if backup_path.exists():
+        try:
+            shutil.copy2(backup_path, config_path)
+            console.print(f"[green]Config restored from backup: {backup_path}")
+            return True
+        except Exception as e:
+            console.print(f"[red]Failed to restore from backup: {e}")
+            return False
+    return False
+
+
 def check_toml(template_file, config_file) -> Dict:
     global config
     config = None
@@ -514,8 +533,19 @@ def check_toml(template_file, config_file) -> Dict:
         print(f"Debug: Loaded voice_choice: {config.get('settings', {}).get('tts', {}).get('voice_choice', 'Not found')}")
         print(f"Debug: Loaded post_lang: {config.get('reddit', {}).get('thread', {}).get('post_lang', 'Not found')}")
     except toml.TomlDecodeError:
+        console.print(f"[red bold]Config file {config_file} is corrupted or invalid.")
+        if restore_from_backup(config_file):
+            console.print("[green]Attempting to reload restored config...")
+            try:
+                config = toml.load(config_file)
+                ensure_tts_defaults(config)
+                ensure_playwright_defaults(config)
+                console.print("[green]Config successfully restored from backup!")
+                return config
+            except Exception as e:
+                console.print(f"[red]Restored backup is also corrupted: {e}")
         console.print(
-            f"""[blue]Couldn't read {config_file}.
+            f"""[blue]Couldn't read {config_file} and no valid backup found.
 Overwrite it?(y/n)"""
         )
         if not input().startswith("y"):
