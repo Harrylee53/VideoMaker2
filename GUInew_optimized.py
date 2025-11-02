@@ -196,8 +196,8 @@ class OptimizedRedditVideoMakerGUI:
         tab_methods = [
             ("Configuration", self._setup_config_tab),
             ("Video Generator", self._setup_video_generator_tab),
-            ("TTS Models", self._setup_tts_models_tab),
             ("Logs", self._setup_logs_tab),
+            ("TTS Models", self._setup_tts_models_tab),
             ("Completed Videos", self._setup_completed_videos_tab),
             ("Backgrounds", self._setup_backgrounds_tab),
             ("Accessibility", self._setup_accessibility_tab),
@@ -2015,7 +2015,7 @@ class OptimizedRedditVideoMakerGUI:
         self.output_text.see(tk.END)
 
     def add_log(self, message, level="info"):
-        """Add a log entry to the basic log tab."""
+        """Add a log entry to the basic log tab. Safe to call before Logs tab is built."""
         basic_levels = ["info", "success", "warning", "error"]
         if level in basic_levels:
             timestamp = datetime.datetime.now().strftime("%Y-%m-%d %H:%M:%S")
@@ -2030,15 +2030,28 @@ class OptimizedRedditVideoMakerGUI:
                 tag = "warning"
             else:
                 tag = "info"
-            self.basic_log_text.insert(tk.END, log_entry, tag)
-            self.basic_log_text.see(tk.END)
+            try:
+                self.basic_log_text.insert(tk.END, log_entry, tag)
+                self.basic_log_text.see(tk.END)
+            except Exception:
+                # Logs tab not yet initialized; print to console as fallback
+                try:
+                    print(message)
+                except Exception:
+                    pass
 
     def add_log_to_advanced(self, message, tag=""):
-        """Add a log entry to the advanced log tab."""
+        """Add a log entry to the advanced log tab. Safe to call before Logs tab is built."""
         timestamp = datetime.datetime.now().strftime("%Y-%m-%d %H:%M:%S")
         log_entry = f"[{timestamp}] {message}\n"
-        self.advanced_log_text.insert(tk.END, log_entry, tag)
-        self.advanced_log_text.see(tk.END)
+        try:
+            self.advanced_log_text.insert(tk.END, log_entry, tag)
+            self.advanced_log_text.see(tk.END)
+        except Exception:
+            try:
+                print(message)
+            except Exception:
+                pass
 
     def clear_logs(self):
         """Clear all log entries."""

@@ -245,12 +245,21 @@ class PiperVoiceManager:
         ok = stream_from(url)
         if not ok:
             def alt_urls(u: str):
+                # Toggle between dataset and repo
                 yield u.replace("https://huggingface.co/rhasspy/piper-voices/resolve/main/",
                                  "https://huggingface.co/datasets/rhasspy/piper-voices/resolve/main/")
                 yield u.replace("https://huggingface.co/datasets/rhasspy/piper-voices/resolve/main/",
                                  "https://huggingface.co/rhasspy/piper-voices/resolve/main/")
+                # Explicit download query
+                if "?download=true" not in u:
+                    yield u + "?download=true"
+                # Raw GitHub fallback
                 yield u.replace("https://huggingface.co/rhasspy/piper-voices/resolve/main/",
                                  "https://raw.githubusercontent.com/rhasspy/piper-voices/master/")
+                # GitHub releases latest asset name
+                from urllib.parse import urlparse
+                name = Path(urlparse(u).path).name
+                yield "https://github.com/rhasspy/piper-voices/releases/latest/download/" + name
             for alt in alt_urls(url):
                 if alt in tried:
                     continue

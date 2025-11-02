@@ -358,6 +358,24 @@ checks = {
         "explanation": "Duration of silence between audio clips in seconds",
         "oob_error": "The silence_duration must be between 0 and 10 seconds",
     },
+    "settings.playwright.reuse_browser": {
+        "optional": True,
+        "type": "bool",
+        "default": False,
+        "example": True,
+        "options": [True, False],
+        "explanation": "Reuse Playwright browser across multiple runs for better performance",
+    },
+    "settings.playwright.launch_timeout": {
+        "optional": True,
+        "type": "int",
+        "default": 30000,
+        "example": 60000,
+        "nmin": 0,
+        "nmax": 120000,
+        "explanation": "Browser launch timeout in milliseconds (0-120000)",
+        "oob_error": "The launch_timeout must be between 0 and 120000 milliseconds",
+    },
 }
 
 
@@ -472,6 +490,13 @@ def ensure_tts_defaults(config_dict: Dict) -> None:
     tts_dict.setdefault("silence_duration", 0.5)
 
 
+def ensure_playwright_defaults(config_dict: Dict) -> None:
+    settings_dict = config_dict.setdefault("settings", {})
+    playwright_dict = settings_dict.setdefault("playwright", {})
+    playwright_dict.setdefault("reuse_browser", False)
+    playwright_dict.setdefault("launch_timeout", 30000)
+
+
 def check_toml(template_file, config_file) -> Dict:
     global config
     config = None
@@ -485,6 +510,7 @@ def check_toml(template_file, config_file) -> Dict:
         if config is None:
             config = {}
         ensure_tts_defaults(config)
+        ensure_playwright_defaults(config)
         print(f"Debug: Loaded voice_choice: {config.get('settings', {}).get('tts', {}).get('voice_choice', 'Not found')}")
         print(f"Debug: Loaded post_lang: {config.get('reddit', {}).get('thread', {}).get('post_lang', 'Not found')}")
     except toml.TomlDecodeError:

@@ -1,0 +1,64 @@
+Piper GUI Integration Notes
+
+Summary of changes and reasoning
+
+1) New TTS Models tab
+- Added a dedicated "TTS Models" tab in GUInew_optimized.py that integrates with a new helper module piper_voice_manager.py.
+- The tab shows a table of available Piper voices (name, language, quality, size, install status), supports filtering by language and quality, and displays details for the selected voice.
+- Actions provided: Download, Download All (filtered), Delete, Preview, Set as Default.
+- All long-running actions run on a background thread and disable conflicting controls while running.
+- Progress is surfaced with a per-voice progress label and a progress bar. The manager's progress callback updates the UI in real time.
+
+2) Piper Voice Manager
+- Implemented piper_voice_manager.py to centralize manifest/voice handling:
+  - refresh_manifest fetches the upstream manifest (best-effort) and merges in a small fallback subset so the UI always has something to show offline.
+  - download_voice downloads the .onnx and optional .json model files while reporting progress.
+  - delete_voice removes installed files.
+  - download_sample returns a local packaged sample when available or downloads a remote sample to a temp file.
+  - piper_available checks for a valid Piper executable path.
+- Download robustness: if a download URL fails, the manager tries alternative host variants, appends ?download=true for Hugging Face when needed, falls back to GitHub raw content, and finally tries the GitHub "releases/latest/download" path for the asset name.
+
+3) Diagnostics and executable detection
+- The TTS Models tab includes a diagnostics panel where you can set the Piper executable path.
+- If the configured executable is missing, the UI now attempts to fall back to "python -m piper" automatically whenever the piper module is importable, which is the common case on Windows when Piper is installed via pip and no standalone executable is on PATH.
+- The detected/fallback path is immediately saved back to config (silently) so subsequent runs use it.
+
+4) Configuration updates and stability
+- When a voice is downloaded, the GUI sets settings.tts.piper_model to the installed .onnx and saves the config immediately (no popup).
+- When deleting a voice that is currently selected, the GUI prompts for confirmation and falls back to the next installed voice (if any), updating the config accordingly.
+- The order of tabs was adjusted so the Logs tab is built before the TTS Models tab. In addition, add_log and add_log_to_advanced now safely handle cases where the log widgets are not yet built by falling back to printing to console. This prevents "object has no attribute basic_log_text" during early initialization.
+
+5) Preview behavior
+- Preview first tries to play a packaged sample clip if available; otherwise it synthesizes a short utterance using PiperTTS with the selected model. On Windows, it opens the temp file using the default handler (os.startfile).
+
+6) PiperTTS executable resolution
+- PiperTTS was enhanced to resolve the executable more robustly:
+  - Use the configured path if it works
+  - Try the first piper found on PATH
+  - If the Python module is installed, fall back to running the module via "python -m piper"
+  - The command building now supports quoted paths and "python -m piper" strings by parsing into argv with shlex
+
+7) Known issues and notes on downloads
+- The upstream hosting of Piper voices exists on Hugging Face and GitHub, but exact paths differ between mirrors/versions. To reduce 404s, the manager tries several URL variants automatically, including:
+  - rhasspy/piper-voices (repo)
+  - datasets/rhasspy/piper-voices (dataset mirror)
+  - Adding ?download=true
+  - raw GitHub fallback
+  - GitHub releases latest/download/{asset}
+- If a particular voice still 404s, try another voice or use the Browse onnx option (not yet exposed in GUI) to point to a locally available model.
+
+8) Test harness defaults
+- The TTS test provider default was switched to "piper" so it’s easy to test Piper immediately.
+- If Piper is selected for testing but no voice is installed, the GUI now offers an auto-download of the recommended default voice and retries the test once the download finishes.
+
+9) Startup behavior
+- On startup the manager refreshes the manifest in the background.
+- If the config’s voice_choice is Piper and no models are installed, the tab prompts to auto-download a default voice and updates the config when done.
+
+Troubleshooting tips
+- If the Piper status shows Available but downloads fail with 404:
+  - Try a different voice in the list, then click Download.
+  - Ensure your network allows downloads from Hugging Face and GitHub.
+  - On Windows, ensure Python can import the "piper" module; the GUI will then use "python -m piper" as the executable.
+- If you have a local .onnx model already, you can place it under the project’s models/ folder and set it as default from the TTS Models tab after a refresh.
+
