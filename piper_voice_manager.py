@@ -5,7 +5,8 @@ Manages downloading, installing, and configuring Piper TTS voices.
 
 import os
 import json
-import requests
+import urllib.request
+import urllib.error
 import tempfile
 import threading
 import subprocess
@@ -160,9 +161,15 @@ class PiperVoiceManager:
         """
         try:
             # Get latest release info
-            response = requests.get(PIPER_GITHUB_API, timeout=30)
-            response.raise_for_status()
-            release_info = response.json()
+            req = urllib.request.Request(PIPER_GITHUB_API)
+            req.add_header('User-Agent', 'PiperVoiceManager/1.0')
+            
+            with urllib.request.urlopen(req, timeout=30) as response:
+                if response.status != 200:
+                    logger.error(f"GitHub API returned status {response.status}")
+                    return False
+                    
+                release_info = json.loads(response.read().decode('utf-8'))
             
             # Get assets from the release
             assets = release_info.get('assets', [])
@@ -174,7 +181,7 @@ class PiperVoiceManager:
                     # Extract voice information from filename
                     voice_info = self._parse_voice_filename(name, asset)
                     if voice_info:
-                        voices[voice_info['id']] = voice_info
+                        voices[voice_info["id"]] = voice_info
             
             self.voices_manifest = {
                 'version': release_info.get('tag_name', 'unknown'),
@@ -186,6 +193,9 @@ class PiperVoiceManager:
             logger.info(f"Fetched manifest with {len(voices)} voices")
             return True
             
+        except urllib.error.URLError as e:
+            logger.error(f"Network error fetching manifest: {e}")
+            return False
         except Exception as e:
             logger.error(f"Error fetching manifest: {e}")
             return False
