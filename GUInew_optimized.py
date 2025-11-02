@@ -5437,6 +5437,23 @@ The bot will automatically clear stored session data on the next attempt."""
             messagebox.showerror("Export Error", f"Failed to export benchmark comparison:\n{e}")
             self.add_log(f"Failed to export benchmark comparison: {e}", level="error")
 
+    # ==================== MAIN APPLICATION METHODS ====================
+
+    def run(self):
+        """Start the GUI application."""
+        self.root.protocol("WM_DELETE_WINDOW", self.on_closing)
+        self.add_log("Reddit Video Maker GUI started", level="info")
+        self.root.mainloop()
+
+    def on_closing(self):
+        """Handle application closing."""
+        if self.is_running:
+            if messagebox.askokcancel("Quit", "Video generation is running. Stop it and quit?"):
+                self.stop_execution()
+                self.root.destroy()
+        else:
+            self.root.destroy()
+
 
 class BenchmarkConfigDialog:
     """Dialog for creating/editing benchmark configurations."""
@@ -5598,24 +5615,6 @@ class BenchmarkConfigDialog:
     def _on_cancel(self):
         """Handle Cancel button click."""
         self.dialog.destroy()
-
-
-    # ==================== MAIN APPLICATION METHODS ====================
-
-    def run(self):
-        """Start the GUI application."""
-        self.root.protocol("WM_DELETE_WINDOW", self.on_closing)
-        self.add_log("Reddit Video Maker GUI started", level="info")
-        self.root.mainloop()
-
-    def on_closing(self):
-        """Handle application closing."""
-        if self.is_running:
-            if messagebox.askokcancel("Quit", "Video generation is running. Stop it and quit?"):
-                self.stop_execution()
-                self.root.destroy()
-        else:
-            self.root.destroy()
 
 
 if __name__ == "__main__":
