@@ -376,6 +376,169 @@ checks = {
         "explanation": "Browser launch timeout in milliseconds (0-120000)",
         "oob_error": "The launch_timeout must be between 0 and 120000 milliseconds",
     },
+    "settings.ffmpeg.preset": {
+        "optional": True,
+        "default": "medium",
+        "example": "medium",
+        "options": ["ultrafast", "superfast", "veryfast", "faster", "fast", "medium", "slow", "slower", "veryslow"],
+        "explanation": "CPU encoder preset for libx264 (faster = lower quality, slower = higher quality)",
+    },
+    "settings.ffmpeg.crf": {
+        "optional": True,
+        "type": "int",
+        "default": 23,
+        "example": 23,
+        "nmin": 0,
+        "nmax": 51,
+        "explanation": "Constant Rate Factor for quality (0=lossless, 51=worst quality, 23=good default)",
+        "oob_error": "The CRF must be between 0 and 51",
+    },
+    "settings.ffmpeg.bitrate": {
+        "optional": True,
+        "default": "20M",
+        "example": "20M",
+        "explanation": "Video bitrate (e.g., '20M', '10M', '5M')",
+    },
+    "settings.ffmpeg.audio_bitrate": {
+        "optional": True,
+        "default": "192k",
+        "example": "192k",
+        "explanation": "Audio bitrate (e.g., '192k', '128k', '96k')",
+    },
+    "settings.ffmpeg.nvenc.preset": {
+        "optional": True,
+        "default": "p4",
+        "example": "p4",
+        "options": ["p1", "p2", "p3", "p4", "p5", "p6", "p7"],
+        "explanation": "NVENC preset (p1=fastest, p7=slowest/best quality)",
+    },
+    "settings.ffmpeg.nvenc.cq": {
+        "optional": True,
+        "type": "int",
+        "default": 23,
+        "example": 23,
+        "nmin": 0,
+        "nmax": 51,
+        "explanation": "NVENC CQ level (0-51, similar to CRF)",
+        "oob_error": "The NVENC CQ must be between 0 and 51",
+    },
+    "settings.ffmpeg.nvenc.rc": {
+        "optional": True,
+        "default": "vbr",
+        "example": "vbr",
+        "options": ["cbr", "vbr", "cbr_fd_hq", "vbr_hq"],
+        "explanation": "NVENC rate control mode",
+    },
+    "settings.ffmpeg.nvenc.rc_lookahead": {
+        "optional": True,
+        "type": "int",
+        "default": 32,
+        "example": 32,
+        "nmin": 0,
+        "nmax": 60,
+        "explanation": "NVENC rate control lookahead frames",
+        "oob_error": "The NVENC rc_lookahead must be between 0 and 60",
+    },
+    "settings.ffmpeg.nvenc.b_frames": {
+        "optional": True,
+        "type": "int",
+        "default": 2,
+        "example": 2,
+        "nmin": 0,
+        "nmax": 4,
+        "explanation": "NVENC B-frames between I and P frames",
+        "oob_error": "The NVENC b_frames must be between 0 and 4",
+    },
+    "settings.ffmpeg.nvenc.surfaces": {
+        "optional": True,
+        "type": "int",
+        "default": 64,
+        "example": 64,
+        "nmin": 16,
+        "nmax": 256,
+        "explanation": "NVENC decode surfaces for GPU memory management",
+        "oob_error": "The NVENC surfaces must be between 16 and 256",
+    },
+    "settings.ffmpeg.qsv.preset": {
+        "optional": True,
+        "default": "medium",
+        "example": "medium",
+        "options": ["veryfast", "faster", "fast", "medium", "slow", "slower", "veryslow"],
+        "explanation": "Intel QSV preset (faster = lower quality, slower = higher quality)",
+    },
+    "settings.ffmpeg.qsv.cq": {
+        "optional": True,
+        "type": "int",
+        "default": 23,
+        "example": 23,
+        "nmin": 0,
+        "nmax": 51,
+        "explanation": "Intel QSV CQ level (0-51, similar to CRF)",
+        "oob_error": "The QSV CQ must be between 0 and 51",
+    },
+    "settings.ffmpeg.qsv.look_ahead": {
+        "optional": True,
+        "type": "bool",
+        "default": True,
+        "example": True,
+        "options": [True, False],
+        "explanation": "Enable Intel QSV look ahead",
+    },
+    "settings.ffmpeg.qsv.b_frames": {
+        "optional": True,
+        "type": "int",
+        "default": 2,
+        "example": 2,
+        "nmin": 0,
+        "nmax": 4,
+        "explanation": "Intel QSV B-frames between I and P frames",
+        "oob_error": "The QSV b_frames must be between 0 and 4",
+    },
+    "settings.ffmpeg.qsv.async_depth": {
+        "optional": True,
+        "type": "int",
+        "default": 4,
+        "example": 4,
+        "nmin": 1,
+        "nmax": 8,
+        "explanation": "Intel QSV asynchronous depth for parallel processing",
+        "oob_error": "The QSV async_depth must be between 1 and 8",
+    },
+    "settings.ffmpeg.videotoolbox.preset": {
+        "optional": True,
+        "default": "medium",
+        "example": "medium",
+        "options": ["medium", "slow", "slower", "veryslow"],
+        "explanation": "Apple VideoToolbox preset (faster = lower quality, slower = higher quality)",
+    },
+    "settings.ffmpeg.videotoolbox.cq": {
+        "optional": True,
+        "type": "int",
+        "default": 23,
+        "example": 23,
+        "nmin": 0,
+        "nmax": 51,
+        "explanation": "Apple VideoToolbox CQ level (0-51, similar to CRF)",
+        "oob_error": "The VideoToolbox CQ must be between 0 and 51",
+    },
+    "settings.ffmpeg.videotoolbox.b_frames": {
+        "optional": True,
+        "type": "int",
+        "default": 2,
+        "example": 2,
+        "nmin": 0,
+        "nmax": 4,
+        "explanation": "Apple VideoToolbox B-frames between I and P frames",
+        "oob_error": "The VideoToolbox b_frames must be between 0 and 4",
+    },
+    "settings.ffmpeg.videotoolbox.realtime": {
+        "optional": True,
+        "type": "bool",
+        "default": True,
+        "example": True,
+        "options": [True, False],
+        "explanation": "Enable Apple VideoToolbox realtime encoding (lower latency)",
+    },
 }
 
 
@@ -497,6 +660,42 @@ def ensure_playwright_defaults(config_dict: Dict) -> None:
     playwright_dict.setdefault("launch_timeout", 30000)
 
 
+def ensure_ffmpeg_defaults(config_dict: Dict) -> None:
+    """Ensure FFmpeg configuration has proper defaults"""
+    settings_dict = config_dict.setdefault("settings", {})
+    ffmpeg_dict = settings_dict.setdefault("ffmpeg", {})
+    
+    # Main FFmpeg settings
+    ffmpeg_dict.setdefault("preset", "medium")
+    ffmpeg_dict.setdefault("crf", 23)
+    ffmpeg_dict.setdefault("bitrate", "20M")
+    ffmpeg_dict.setdefault("audio_bitrate", "192k")
+    
+    # NVENC defaults
+    nvenc_dict = ffmpeg_dict.setdefault("nvenc", {})
+    nvenc_dict.setdefault("preset", "p4")
+    nvenc_dict.setdefault("cq", 23)
+    nvenc_dict.setdefault("rc", "vbr")
+    nvenc_dict.setdefault("rc_lookahead", 32)
+    nvenc_dict.setdefault("b_frames", 2)
+    nvenc_dict.setdefault("surfaces", 64)
+    
+    # QSV defaults
+    qsv_dict = ffmpeg_dict.setdefault("qsv", {})
+    qsv_dict.setdefault("preset", "medium")
+    qsv_dict.setdefault("cq", 23)
+    qsv_dict.setdefault("look_ahead", True)
+    qsv_dict.setdefault("b_frames", 2)
+    qsv_dict.setdefault("async_depth", 4)
+    
+    # VideoToolbox defaults
+    videotoolbox_dict = ffmpeg_dict.setdefault("videotoolbox", {})
+    videotoolbox_dict.setdefault("preset", "medium")
+    videotoolbox_dict.setdefault("cq", 23)
+    videotoolbox_dict.setdefault("b_frames", 2)
+    videotoolbox_dict.setdefault("realtime", True)
+
+
 def check_toml(template_file, config_file) -> Dict:
     global config
     config = None
@@ -511,6 +710,7 @@ def check_toml(template_file, config_file) -> Dict:
             config = {}
         ensure_tts_defaults(config)
         ensure_playwright_defaults(config)
+        ensure_ffmpeg_defaults(config)
         print(f"Debug: Loaded voice_choice: {config.get('settings', {}).get('tts', {}).get('voice_choice', 'Not found')}")
         print(f"Debug: Loaded post_lang: {config.get('reddit', {}).get('thread', {}).get('post_lang', 'Not found')}")
     except toml.TomlDecodeError:
@@ -540,6 +740,8 @@ Creating it now."""
                 f.write("")
             config = {}
             ensure_tts_defaults(config)
+            ensure_playwright_defaults(config)
+            ensure_ffmpeg_defaults(config)
         except:
             console.print(
                 f"[red bold]Failed to write to {config_file}. Giving up.\nSuggestion: check the folder's permissions for the user."

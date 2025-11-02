@@ -34,6 +34,35 @@ launch_timeout = 30000  # Browser launch timeout in milliseconds
 # GPU encoding settings
 encoder = "cpu"  # Options: cpu, nvidia, amd, intel
 
+[settings.ffmpeg]
+# FFmpeg encoding configuration
+preset = "medium"  # CPU encoder preset: ultrafast, superfast, veryfast, faster, fast, medium, slow, slower, veryslow
+crf = 23  # Constant Rate Factor (0-51, lower = better quality, higher = compression)
+bitrate = "20M"  # Video bitrate (e.g., "20M", "10M", "5M")
+audio_bitrate = "192k"  # Audio bitrate (e.g., "192k", "128k", "96k")
+
+# Hardware encoder specific settings
+[settings.ffmpeg.nvenc]
+preset = "p4"  # NVENC preset: p1 (fastest) to p7 (slowest, best quality)
+cq = 23  # NVENC CQ level (0-51, similar to CRF)
+rc = "vbr"  # Rate control: cbr, vbr, cbr_fd_hq, vbr_hq
+rc_lookahead = 32  # Rate control lookahead frames
+b_frames = 2  # B-frames between I and P frames
+surfaces = 64  # Decode surfaces for GPU memory management
+
+[settings.ffmpeg.qsv]
+preset = "medium"  # QSV preset: veryfast, faster, fast, medium, slow, slower, veryslow
+cq = 23  # QSV CQ level (0-51, similar to CRF)
+look_ahead = 1  # Enable look ahead
+b_frames = 2  # B-frames between I and P frames
+async_depth = 4  # Asynchronous depth for parallel processing
+
+[settings.ffmpeg.videotoolbox]
+preset = "medium"  # VideoToolbox preset: medium, slow, slower, veryslow
+cq = 23  # VideoToolbox CQ level (0-51, similar to CRF)
+b_frames = 2  # B-frames between I and P frames
+realtime = true  # Enable realtime encoding (lower latency)
+
 [reddit]
 [reddit.thread]
 post_id = ""

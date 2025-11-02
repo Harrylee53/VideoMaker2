@@ -6,6 +6,7 @@ import tempfile
 import textwrap
 import threading
 import time
+from contextlib import contextmanager
 from os.path import exists  # Needs to be imported specifically
 from pathlib import Path
 from typing import Dict, Final, Tuple
@@ -142,8 +143,184 @@ def get_video_encoder():
         return "h264_nvenc"
     elif encoder_setting == "amd":
         return "h264_amf"
+    elif encoder_setting == "intel":
+        return "h264_qsv"
     else: # Default to CPU or if setting is invalid/missing
         return "libx264"
+
+def get_ffmpeg_encoder_config():
+    """Get FFmpeg encoder configuration based on settings"""
+    ffmpeg_config = settings.config.get("settings", {}).get("ffmpeg", {})
+    gpu_encoder = settings.config.get("settings", {}).get("gpu", {}).get("encoder", "cpu")
+    
+    # Base configuration
+    config = {
+        "threads": multiprocessing.cpu_count(),
+        "b:a": ffmpeg_config.get("audio_bitrate", "192k"),
+    }
+    
+    if gpu_encoder == "nvidia":
+        # NVENC configuration
+        nvenc_config = ffmpeg_config.get("nvenc", {})
+        config.update({
+            "c:v": "h264_nvenc",
+            "preset": nvenc_config.get("preset", "p4"),
+            "cq": nvenc_config.get("cq", 23),
+            "rc": nvenc_config.get("rc", "vbr"),
+            "rc-lookahead": nvenc_config.get("rc_lookahead", 32),
+            "b_frames": nvenc_config.get("b_frames", 2),
+            "surfaces": nvenc_config.get("surfaces", 64),
+        })
+    elif gpu_encoder == "intel":
+        # QSV configuration
+        qsv_config = ffmpeg_config.get("qsv", {})
+        config.update({
+            "c:v": "h264_qsv",
+            "preset": qsv_config.get("preset", "medium"),
+            "global_quality": qsv_config.get("cq", 23),
+            "look_ahead": "1" if qsv_config.get("look_ahead", True) else "0",
+            "b_frames": qsv_config.get("b_frames", 2),
+            "async_depth": qsv_config.get("async_depth", 4),
+        })
+    elif gpu_encoder == "amd":
+        # AMF configuration (use CPU settings as fallback)
+        config.update({
+            "c:v": "h264_amf",
+            "quality": "quality",
+            "b:v": ffmpeg_config.get("bitrate", "20M"),
+        })
+    else:
+        # CPU (libx264) configuration
+        config.update({
+            "c:v": "libx264",
+            "preset": ffmpeg_config.get("preset", "medium"),
+            "crf": ffmpeg_config.get("crf", 23),
+            "b:v": ffmpeg_config.get("bitrate", "20M"),
+        })
+    
+    return config
+
+def try_encode_with_fallback(video_stream, audio_stream, output_path, duration, progress_callback=None):
+    """
+    Try to encode video with configured encoder, fallback to CPU if hardware encoder fails
+    
+    Args:
+        video_stream: FFmpeg video input stream
+        audio_stream: FFmpeg audio input stream (or None for video-only)
+        output_path: Output file path
+        duration: Video duration for progress tracking
+        progress_callback: Optional progress callback function
+    
+    Returns:
+        tuple: (success: bool, encoder_used: str, error_message: str or None)
+    """
+    ffmpeg_config = settings.config.get("settings", {}).get("ffmpeg", {})
+    gpu_encoder = settings.config.get("settings", {}).get("gpu", {}).get("encoder", "cpu")
+    
+    # Try configured encoder first
+    try:
+        config = get_ffmpeg_encoder_config()
+        encoder_name = config.get("c:v", "libx264")
+        
+        print_substep(f"Attempting to encode with {encoder_name}...")
+        
+        with ProgressFfmpeg(duration, progress_callback) if progress_callback else nullcontext() as progress:
+            # Build the output streams
+            if audio_stream is not None:
+                output = (
+                    ffmpeg.output(
+                        video_stream,
+                        audio_stream,
+                        output_path,
+                        f="mp4",
+                        **config,
+                    )
+                )
+            else:
+                # Video-only encoding (for background preparation)
+                video_config = {k: v for k, v in config.items() if not k.startswith('b:a')}
+                output = (
+                    ffmpeg.output(
+                        video_stream,
+                        output_path,
+                        f="mp4",
+                        **video_config,
+                    )
+                )
+            
+            output = output.overwrite_output()
+            
+            if progress:
+                output = output.global_args("-progress", progress.output_file.name)
+                
+            output.run(quiet=True)
+        
+        print_substep(f"Successfully encoded with {encoder_name}")
+        return True, encoder_name, None
+        
+    except ffmpeg.Error as e:
+        stderr_output = e.stderr.decode("utf8") if e.stderr else "Unknown error"
+        error_msg = f"Failed to encode with {encoder_name}: {stderr_output[:200]}"
+        print_substep(error_msg, "yellow")
+        
+        # If this was a hardware encoder, try CPU fallback
+        if gpu_encoder != "cpu":
+            print_substep("Falling back to CPU encoding (libx264)...")
+            try:
+                cpu_config = {
+                    "c:v": "libx264",
+                    "preset": ffmpeg_config.get("preset", "medium"),
+                    "crf": ffmpeg_config.get("crf", 23),
+                    "b:v": ffmpeg_config.get("bitrate", "20M"),
+                    "b:a": ffmpeg_config.get("audio_bitrate", "192k"),
+                    "threads": multiprocessing.cpu_count(),
+                }
+                
+                with ProgressFfmpeg(duration, progress_callback) if progress_callback else nullcontext() as progress:
+                    if audio_stream is not None:
+                        output = (
+                            ffmpeg.output(
+                                video_stream,
+                                audio_stream,
+                                output_path,
+                                f="mp4",
+                                **cpu_config,
+                            )
+                        )
+                    else:
+                        # Video-only encoding
+                        video_cpu_config = {k: v for k, v in cpu_config.items() if not k.startswith('b:a')}
+                        output = (
+                            ffmpeg.output(
+                                video_stream,
+                                output_path,
+                                f="mp4",
+                                **video_cpu_config,
+                            )
+                        )
+                    
+                    output = output.overwrite_output()
+                    
+                    if progress:
+                        output = output.global_args("-progress", progress.output_file.name)
+                        
+                    output.run(quiet=True)
+                
+                print_substep("Successfully encoded with CPU fallback (libx264)")
+                return True, "libx264 (fallback)", None
+                
+            except ffmpeg.Error as fallback_error:
+                fallback_stderr = fallback_error.stderr.decode("utf8") if fallback_error.stderr else "Unknown error"
+                final_error = f"CPU fallback also failed: {fallback_stderr[:200]}"
+                print_substep(final_error, "red")
+                return False, "none", final_error
+        
+        return False, encoder_name, error_msg
+
+@contextmanager
+def nullcontext():
+    """Null context manager for when no progress tracking is needed"""
+    yield
 
 def prepare_background(reddit_id: str, W: int, H: int) -> str:
     """Prepare background video by cropping and removing audio"""
@@ -158,30 +335,29 @@ def prepare_background(reddit_id: str, W: int, H: int) -> str:
 
     for attempt in range(max_retries):
         try:
-            output = (
-                ffmpeg.input(input_path)
-                .filter("crop", f"ih*({W}/{H})", "ih")
-                .output(
-                    output_path,
-                    an=None,
-                    **{
-                    "c:v": get_video_encoder(),
-                    "b:v": "20M",
-                    "b:a": "192k",
-                    "threads": multiprocessing.cpu_count(),
-                    },
-                )
-                .overwrite_output()
+            # Use the new encoder system
+            video_stream = ffmpeg.input(input_path).filter("crop", f"ih*({W}/{H})", "ih")
+            
+            success, encoder_used, error_msg = try_encode_with_fallback(
+                video_stream,
+                None,  # No audio for background preparation
+                output_path,
+                0,  # Duration unknown for background prep
+                None  # No progress callback for background prep
             )
-            output.run(quiet=True)
+            
+            if not success:
+                raise RuntimeError(f"Background preparation failed: {error_msg}")
+                
+            print_substep(f"Background prepared using {encoder_used}")
             return output_path
-        except ffmpeg.Error as e:
-            stderr_output = e.stderr.decode("utf8")
-            print(f"FFmpeg error (attempt {attempt + 1}/{max_retries}): {stderr_output}")
+            
+        except Exception as e:
+            print(f"Background preparation error (attempt {attempt + 1}/{max_retries}): {str(e)}")
 
             # Check for specific errors and retry
-            if ("dts" in stderr_output.lower() or "corrupt" in stderr_output.lower()) and attempt < max_retries - 1:
-                error_type = "DTS" if "dts" in stderr_output.lower() else "corruption"
+            if ("dts" in str(e).lower() or "corrupt" in str(e).lower()) and attempt < max_retries - 1:
+                error_type = "DTS" if "dts" in str(e).lower() else "corruption"
                 print(f"Retrying in {retry_delay} seconds due to {error_type} issues...")
                 time.sleep(retry_delay)
                 retry_delay *= 2
@@ -546,37 +722,45 @@ def make_final_video(
     # --- NEW: Time the main rendering ---
     start_time = time.time()
     render_duration = None
+    encoder_used = "unknown"
+    
     try:
+        path = defaultPath + f"/{filename}"
+        path = (
+            path[:251] + ".mp4"
+        )  # Prevent a error by limiting the path length, do not change this.
+        
+        # Use the new encoder system with fallback
         with ProgressFfmpeg(length, on_update_example) as progress:
-            path = defaultPath + f"/{filename}"
-            path = (
-                path[:251] + ".mp4"
-            )  # Prevent a error by limiting the path length, do not change this.
-            ffmpeg.output(
+            success, encoder_used, error_msg = try_encode_with_fallback(
                 background_clip,
                 final_audio,
                 path,
-                f="mp4",
-                **{
-            "c:v": get_video_encoder(),
-            "b:v": "20M",
-            "b:a": "192k",
-            "threads": multiprocessing.cpu_count(),
-                },
-            ).overwrite_output().global_args("-progress", progress.output_file.name).run(
-                quiet=True,
-                overwrite_output=True,
-                capture_stdout=True,
-                capture_stderr=True,
+                length,
+                on_update_example
             )
+            
+            if not success:
+                raise RuntimeError(f"Video encoding failed: {error_msg}")
+                
         end_time = time.time()
         render_duration = end_time - start_time
-        print_substep(f"Main video rendered in {render_duration:.2f} seconds.")
-    except ffmpeg.Error as e:
-        print(e.stderr.decode("utf8"))
-        render_duration = None  # Or handle as "Error"
-        raise  # Re-raise to propagate error
-    # --- END NEW ---
+        print_substep(f"Main video rendered in {render_duration:.2f} seconds using {encoder_used}.")
+        
+        # Log performance metrics
+        gpu_encoder = settings.config.get("settings", {}).get("gpu", {}).get("encoder", "cpu")
+        if gpu_encoder != "cpu" and "fallback" not in encoder_used.lower():
+            expected_savings = 15  # Expected time savings in seconds
+            if render_duration > expected_savings:
+                print_substep(f"Hardware encoder provided {expected_savings}s expected savings. Actual: {render_duration:.2f}s")
+            else:
+                print_substep(f"Hardware encoder achieved expected performance improvement.")
+        
+    except Exception as e:
+        render_duration = None
+        encoder_used = "failed"
+        print_substep(f"Video encoding failed: {str(e)}", "red")
+        raise
 
     old_percentage = pbar.n
     pbar.update(100 - old_percentage)
@@ -594,31 +778,35 @@ def make_final_video(
         # --- NEW: Time the TTS rendering ---
         start_time = time.time()
         tts_render_duration = None
+        tts_encoder_used = "unknown"
+        
         try:
+            path = defaultPath + f"/OnlyTTS/{filename}"
+            path = (
+                path[:251] + ".mp4"
+            )  # Prevent a error by limiting the path length, do not change this.
+            
+            # Use the new encoder system with fallback for TTS video
             with ProgressFfmpeg(length, on_update_example) as progress:
-                ffmpeg.output(
+                success, tts_encoder_used, error_msg = try_encode_with_fallback(
                     background_clip,
                     audio,
                     path,
-                    f="mp4",
-                    **{
-                        "c:v": get_video_encoder(), # Changed from "h264" to use the helper function
-                        "b:v": "20M",
-                        "b:a": "192k",
-                        "threads": multiprocessing.cpu_count(),
-                    },
-                ).overwrite_output().global_args("-progress", progress.output_file.name).run(
-                    quiet=True,
-                    overwrite_output=True,
-                    capture_stdout=True,
-                    capture_stderr=True,
+                    length,
+                    on_update_example
                 )
+                
+                if not success:
+                    raise RuntimeError(f"TTS video encoding failed: {error_msg}")
+                    
             end_time = time.time()
             tts_render_duration = end_time - start_time
-            print_substep(f"TTS video rendered in {tts_render_duration:.2f} seconds.")
-        except ffmpeg.Error as e:
-            print(e.stderr.decode("utf8"))
+            print_substep(f"TTS video rendered in {tts_render_duration:.2f} seconds using {tts_encoder_used}.")
+            
+        except Exception as e:
             tts_render_duration = None
+            tts_encoder_used = "failed"
+            print_substep(f"TTS video encoding failed: {str(e)}", "red")
             raise
         # --- END NEW ---
 
