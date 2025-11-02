@@ -1,0 +1,35 @@
+{
+  "Default - GoogleTranslate 1080p": {
+    "name": "Default - GoogleTranslate 1080p",
+    "tts_voice": "GoogleTranslate",
+    "resolution": "1080",
+    "background_video": "",
+    "background_audio": "",
+    "reddit_subreddit": "AskReddit",
+    "reddit_post_id": "",
+    "description": "Default benchmark configuration with GoogleTranslate TTS and 1080p resolution",
+    "full_config": null
+  },
+  "Performance Test - 720p": {
+    "name": "Performance Test - 720p",
+    "tts_voice": "GoogleTranslate",
+    "resolution": "720",
+    "background_video": "",
+    "background_audio": "",
+    "reddit_subreddit": "AskReddit",
+    "reddit_post_id": "",
+    "description": "Lower resolution benchmark for faster testing",
+    "full_config": null
+  },
+  "High Quality - 1440p": {
+    "name": "High Quality - 1440p",
+    "tts_voice": "GoogleTranslate",
+    "resolution": "1440",
+    "background_video": "",
+    "background_audio": "",
+    "reddit_subreddit": "AskReddit",
+    "reddit_post_id": "",
+    "description": "High resolution benchmark for quality testing",
+    "full_config": null
+  }
+}

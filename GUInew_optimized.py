@@ -12,6 +12,7 @@ from pathlib import Path
 import json
 import re
 import datetime
+import copy
 import webbrowser
 import platform
 import time
@@ -5027,6 +5028,68 @@ The bot will automatically clear stored session data on the next attempt."""
         self._load_benchmark_configs()
         self._refresh_benchmark_list()
 
+    def _capture_current_config(self):
+        """Capture current configuration from GUI for benchmarking."""
+        # Extract all current settings from the GUI and config
+        captured_config = {
+            "name": f"Benchmark_{datetime.datetime.now().strftime('%Y%m%d_%H%M%S')}",
+            "tts_voice": self.config.get("settings", {}).get("tts", {}).get("voice_choice", "GoogleTranslate"),
+            "resolution": str(self.config.get("settings", {}).get("video", {}).get("resolution", "1080")),
+            "background_video": self.config.get("settings", {}).get("background", {}).get("video", {}).get("choice", ""),
+            "background_audio": self.config.get("settings", {}).get("background", {}).get("audio", {}).get("choice", ""),
+            "reddit_subreddit": self.config.get("reddit", {}).get("subreddit", "AskReddit"),
+            "reddit_post_id": self.config.get("reddit", {}).get("thread", {}).get("post_id", ""),
+            "description": "Captured from current GUI configuration",
+            "full_config": copy.deepcopy(self.config)
+        }
+        return captured_config
+
+    def _prepare_benchmark_config(self, config_entry):
+        """Build a full configuration dictionary for benchmark execution."""
+        if config_entry.get("full_config"):
+            config_data = copy.deepcopy(config_entry["full_config"])
+        else:
+            config_data = copy.deepcopy(self.config)
+
+        settings = config_data.setdefault("settings", {})
+        tts_settings = settings.setdefault("tts", {})
+        video_settings = settings.setdefault("video", {})
+        background_settings = settings.setdefault("background", {})
+        background_video_settings = background_settings.setdefault("video", {})
+        background_audio_settings = background_settings.setdefault("audio", {})
+        reddit_settings = config_data.setdefault("reddit", {})
+        thread_settings = reddit_settings.setdefault("thread", {})
+
+        tts_voice = config_entry.get("tts_voice")
+        if tts_voice:
+            tts_settings["voice_choice"] = tts_voice
+
+        resolution = config_entry.get("resolution")
+        if resolution:
+            try:
+                resolution_value = int(str(resolution))
+            except (TypeError, ValueError):
+                resolution_value = resolution
+            video_settings["resolution"] = resolution_value
+
+        background_video = config_entry.get("background_video")
+        if background_video:
+            background_video_settings["choice"] = background_video
+
+        background_audio = config_entry.get("background_audio")
+        if background_audio:
+            background_audio_settings["choice"] = background_audio
+
+        subreddit = config_entry.get("reddit_subreddit")
+        if subreddit:
+            reddit_settings["subreddit"] = subreddit
+
+        post_id = config_entry.get("reddit_post_id")
+        if post_id:
+            thread_settings["post_id"] = post_id
+
+        return config_data
+
     def _load_benchmark_configs(self):
         """Load saved benchmark configurations."""
         config_file = Path(__file__).resolve().parent / "benchmarks" / "benchmark_configs.json"
@@ -5058,8 +5121,12 @@ The bot will automatically clear stored session data on the next attempt."""
             self.add_log(f"Failed to save benchmark configs: {e}", level="error")
 
     def _new_benchmark_config(self):
-        """Create a new benchmark configuration."""
-        dialog = BenchmarkConfigDialog(self.root, "New Benchmark Configuration")
+        """Create a new benchmark configuration from current GUI settings."""
+        # Capture current configuration from GUI
+        current_config = self._capture_current_config()
+        
+        # Open dialog with current config pre-filled
+        dialog = BenchmarkConfigDialog(self.root, "New Benchmark Configuration", current_config)
         self.root.wait_window(dialog.dialog)
         
         if dialog.result:
@@ -5125,6 +5192,7 @@ The bot will automatically clear stored session data on the next attempt."""
             "background_audio": self.config.get("settings", {}).get("background", {}).get("audio", {}).get("choice", ""),
             "reddit_subreddit": self.config.get("reddit", {}).get("subreddit", ""),
             "reddit_post_id": self.config.get("reddit", {}).get("thread", {}).get("post_id", ""),
+            "full_config": copy.deepcopy(self.config)
         }
         
         self.benchmark_configs[name] = config
@@ -5140,21 +5208,10 @@ The bot will automatically clear stored session data on the next attempt."""
             return
         
         name = self.benchmark_config_listbox.get(selection[0])
-        config = self.benchmark_configs[name]
-        
-        # Apply benchmark config to main config temporarily
-        original_config = self.config.copy()
+        config_entry = self.benchmark_configs[name]
         
         try:
-            # Override config with benchmark settings
-            if config.get("tts_voice"):
-                self.config["settings"]["tts"]["voice_choice"] = config["tts_voice"]
-            if config.get("resolution"):
-                self.config["settings"]["video"]["resolution"] = config["resolution"]
-            if config.get("background_video"):
-                self.config["settings"]["background"]["video"]["choice"] = config["background_video"]
-            if config.get("background_audio"):
-                self.config["settings"]["background"]["audio"]["choice"] = config["background_audio"]
+            benchmark_config = self._prepare_benchmark_config(config_entry)
             
             self.add_log(f"Starting benchmark: {name}", level="info")
             self.benchmark_progress_var.set("Running benchmark...")
@@ -5162,25 +5219,26 @@ The bot will automatically clear stored session data on the next attempt."""
             self.run_benchmark_btn.config(state="disabled")
             
             # Run benchmark in separate thread
-            threading.Thread(target=self._execute_benchmark, args=(name,), daemon=True).start()
+            threading.Thread(target=self._execute_benchmark, args=(name, benchmark_config), daemon=True).start()
             
         except Exception as e:
-            self.config = original_config
             self.add_log(f"Failed to start benchmark: {e}", level="error")
             self.benchmark_progress_var.set("Benchmark failed")
             self.benchmark_progress_bar.stop()
             self.run_benchmark_btn.config(state="normal")
 
-    def _execute_benchmark(self, config_name):
+    def _execute_benchmark(self, config_name, benchmark_config):
         """Execute benchmark in separate thread."""
         try:
-            # Run main.py with --benchmark flag
-            cmd = [sys.executable, "main.py", "--config", "config.toml", "--benchmark"]
+            # Save the benchmark config to a temporary file
+            temp_config_file = f"temp_benchmark_config_{config_name.replace(' ', '_')}.toml"
+            temp_config_path = Path(__file__).resolve().parent / temp_config_file
             
-            # Create a temporary config file with benchmark settings
-            temp_config_file = f"temp_benchmark_config_{config_name}.toml"
-            self.save_config(temp_config_file)
-            cmd[2] = temp_config_file
+            with open(temp_config_path, 'w') as f:
+                toml.dump(benchmark_config, f)
+            
+            # Run main.py with --benchmark flag
+            cmd = [sys.executable, "main.py", "--config", temp_config_file, "--benchmark"]
             
             process = subprocess.Popen(
                 cmd,
@@ -5206,8 +5264,8 @@ The bot will automatically clear stored session data on the next attempt."""
             
             # Clean up temp config
             try:
-                os.remove(temp_config_file)
-            except:
+                os.remove(temp_config_path)
+            except Exception:
                 pass
             
             if process.returncode == 0:
@@ -5460,6 +5518,10 @@ class BenchmarkConfigDialog:
     
     def __init__(self, parent, title, config=None):
         self.result = None
+        self.full_config = None
+        
+        if config and config.get("full_config") is not None:
+            self.full_config = copy.deepcopy(config.get("full_config"))
         
         self.dialog = tk.Toplevel(parent)
         self.dialog.title(title)
@@ -5609,6 +5671,44 @@ class BenchmarkConfigDialog:
             "reddit_post_id": self.post_id_var.get(),
             "description": self.desc_text.get(1.0, tk.END).strip()
         }
+        
+        if self.full_config is not None:
+            updated_full_config = copy.deepcopy(self.full_config)
+            settings = updated_full_config.setdefault("settings", {})
+            tts_settings = settings.setdefault("tts", {})
+            video_settings = settings.setdefault("video", {})
+            background_settings = settings.setdefault("background", {})
+            background_video_settings = background_settings.setdefault("video", {})
+            background_audio_settings = background_settings.setdefault("audio", {})
+            reddit_settings = updated_full_config.setdefault("reddit", {})
+            thread_settings = reddit_settings.setdefault("thread", {})
+
+            tts_settings["voice_choice"] = self.tts_voice_var.get()
+
+            resolution_value = self.resolution_var.get()
+            try:
+                resolution_value = int(str(resolution_value))
+            except (TypeError, ValueError):
+                pass
+            video_settings["resolution"] = resolution_value
+
+            background_video = self.bg_video_var.get()
+            if background_video:
+                background_video_settings["choice"] = background_video
+
+            background_audio = self.bg_audio_var.get()
+            if background_audio:
+                background_audio_settings["choice"] = background_audio
+
+            subreddit = self.subreddit_var.get()
+            if subreddit:
+                reddit_settings["subreddit"] = subreddit
+
+            post_id = self.post_id_var.get()
+            if post_id:
+                thread_settings["post_id"] = post_id
+
+            self.result["full_config"] = updated_full_config
         
         self.dialog.destroy()
     
