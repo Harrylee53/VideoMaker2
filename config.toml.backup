@@ -1,0 +1,124 @@
+[ai]
+ai_similarity_enabled = false
+ai_similarity_keywords = ""
+
+[settings]
+allow_nsfw = false
+theme = "transparent"
+times_to_run = 1
+opacity = 1.0
+storymode = true
+storymodemethod = 1
+storymode_max_length = 5000
+resolution_w = 1080
+resolution_h = 1920
+zoom = 1
+channel_name = "Scazzer Clips"
+
+[compilations]
+enabled = true
+source_dir = "results"
+output_dir = "compilations"
+temp_dir = "compilations/temp"
+video_extensions = "['mp4', 'mov', 'mkv']"
+selection_mode = "all"
+selected_files = "[]"
+respect_chronological = true
+max_clips = 0
+intro_default_path = "assets/intro/default_intro.mp4"
+intro_custom_path = ""
+pause_seconds = 0.2
+target_width = 1080
+target_height = 1920
+target_fps = 30
+letterbox = true
+use_crf = true
+crf = 18
+bitrate = "8M"
+audio_bitrate = "192k"
+preset = "medium"
+fast_ffmpeg = true
+decode_hw = "cuda"
+nvenc_preset = "p1"
+nvenc_cq = 23
+nvenc_rc_lookahead = 8
+nvenc_b_frames = 2
+gop = 60
+generate_videos_before_compilation = true
+video_format = "tiktok"
+encoder_preset = "Balanced"
+video_generation_count = 2
+default_compilation_size = 2
+transition_type = "tv_color_bars"
+selected_transition_path = ""
+tv_noise_intensity = 30
+tv_beep_frequency = 1000
+tv_beep_duration = 0.2
+tv_transition_duration = 0.5
+
+[paths]
+uploaded_dir = "uploaded"
+
+[settings.background]
+background_video = "minecraft"
+background_audio = "lofi"
+background_audio_volume = 0.15
+enable_extra_audio = false
+background_thumbnail = false
+background_thumbnail_font_family = "arial"
+background_thumbnail_font_size = 96
+background_thumbnail_font_color = "255,255,255"
+
+[settings.tts]
+voice_choice = "googletranslate"
+random_voice = false
+elevenlabs_voice_name = "Adam"
+elevenlabs_api_key = ""
+aws_polly_voice = "Joey"
+streamlabs_polly_voice = "Matthew"
+tiktok_voice = "en_us_ghostface"
+tiktok_sessionid = "e48d90e31b40fb694f495ed117db9b3d"
+python_voice = 1
+py_voice_num = 2
+piper_model = "en_US-ryan-high.onnx"
+piper_executable = "C:\\Users\\harry\\AppData\\Local\\Microsoft\\WindowsApps\\PythonSoftwareFoundation.Python.3.10_qbz5n2kfra8p0\\python.exe -m piper"
+parallel_synthesis = false
+max_workers = 4
+retry_attempts = 3
+no_emojis = true
+silence_duration = 0.5
+
+[settings.playwright]
+reuse_browser = false
+launch_timeout = 30000
+
+[settings.gpu]
+encoder = "nvidia"
+
+[reddit.creds]
+client_id = "hmCDJO0568K0nNm3Qdwhkw"
+client_secret = "DmM-svKnXmbDs0up04aY0Ry9OjHgyg"
+username = "itsonlymatrix"
+password = "SpenceR12@"
+2fa = false
+
+[reddit.thread]
+random = false
+subreddit = "AmItheAsshole"
+post_id = ""
+max_comment_length = 500
+min_comment_length = 1
+post_lang = "English"
+min_comments = 20
+
+[uploads.tiktok]
+session_id = "e48d90e31b40fb694f495ed117db9b3d"
+profile_dir = "profiles/tiktok"
+default_hashtags = "['reddit', 'redditstories', 'storytime', 'fyp']"
+max_hashtags = 5
+schedule_timezone = "local"
+visibility = "public"
+
+
+[paths]
+uploaded_dir = "uploaded"
