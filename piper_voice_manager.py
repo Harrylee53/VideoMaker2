@@ -22,6 +22,7 @@ import shutil
 import tempfile
 import threading
 import urllib.request
+import urllib.error
 from dataclasses import dataclass, asdict
 from pathlib import Path
 from typing import Callable, Dict, Iterable, List, Optional, Tuple
@@ -92,9 +93,10 @@ class PiperVoiceManager:
                     lang = meta.get("language", "") or meta.get("language_code", "")
                     quality = meta.get("quality", "")
                     size = int(meta.get("size_bytes", 0) or 0)
-                    onnx = meta.get("files", {}).get("onnx") or meta.get("onnx")
-                    jfile = meta.get("files", {}).get("json") or meta.get("json")
-                    sample = meta.get("sample") or None
+                    files = meta.get("files", {}) or {}
+                    onnx = files.get("onnx") or files.get("model") or meta.get("onnx")
+                    jfile = files.get("json") or files.get("onnx_json") or meta.get("json")
+                    sample = meta.get("sample") or files.get("sample") or None
                     if not onnx:
                         continue
                     # Some manifests provide relative paths; try to resolve sensibly
@@ -146,9 +148,9 @@ class PiperVoiceManager:
                 quality="medium",
                 display_name="Amy (US)",
                 size_bytes=48 * 1024 * 1024,
-                onnx_url=base + "en/en_US-amy-medium.onnx",
-                json_url=base + "en/en_US-amy-medium.onnx.json",
-                sample_url=base + "samples/en_US-amy-medium.wav",
+                onnx_url=base + "en_US/amy/medium/en_US-amy-medium.onnx",
+                json_url=base + "en_US/amy/medium/en_US-amy-medium.onnx.json",
+                sample_url=None,
             ),
             VoiceInfo(
                 id="en_GB-alba-medium",
@@ -156,9 +158,9 @@ class PiperVoiceManager:
                 quality="medium",
                 display_name="Alba (UK)",
                 size_bytes=45 * 1024 * 1024,
-                onnx_url=base + "en/en_GB-alba-medium.onnx",
-                json_url=base + "en/en_GB-alba-medium.onnx.json",
-                sample_url=base + "samples/en_GB-alba-medium.wav",
+                onnx_url=base + "en_GB/alba/medium/en_GB-alba-medium.onnx",
+                json_url=base + "en_GB/alba/medium/en_GB-alba-medium.onnx.json",
+                sample_url=str((Path(__file__).resolve().parent / "piper" / "models" / "en_GB" / "alba" / "medium" / "samples" / "speaker_0.mp3")),
             ),
             VoiceInfo(
                 id="en_US-joe-medium",
@@ -166,9 +168,9 @@ class PiperVoiceManager:
                 quality="medium",
                 display_name="Joe (US)",
                 size_bytes=46 * 1024 * 1024,
-                onnx_url=base + "en/en_US-joe-medium.onnx",
-                json_url=base + "en/en_US-joe-medium.onnx.json",
-                sample_url=base + "samples/en_US-joe-medium.wav",
+                onnx_url=base + "en_US/joe/medium/en_US-joe-medium.onnx",
+                json_url=base + "en_US/joe/medium/en_US-joe-medium.onnx.json",
+                sample_url=None,
             ),
         ]
         return {v.id: v for v in subset}
@@ -216,29 +218,51 @@ class PiperVoiceManager:
         bytes_so_far = 0
         total_size = None
 
-        try:
-            with urllib.request.urlopen(url) as resp, open(tmp, "wb") as out:
-                total_size = int(resp.headers.get("Content-Length") or 0) or None
-                while True:
-                    chunk = resp.read(1024 * 64)
-                    if not chunk:
-                        break
-                    out.write(chunk)
-                    bytes_so_far += len(chunk)
-                    if progress:
-                        progress(voice_id, bytes_so_far, total_size)
+        def stream_from(u: str) -> bool:
+            nonlocal bytes_so_far, total_size
+            try:
+                with urllib.request.urlopen(u) as resp, open(tmp, "wb") as out:
+                    total_size = int(resp.headers.get("Content-Length") or 0) or None
+                    while True:
+                        chunk = resp.read(1024 * 64)
+                        if not chunk:
+                            break
+                        out.write(chunk)
+                        bytes_so_far += len(chunk)
+                        if progress:
+                            progress(voice_id, bytes_so_far, total_size)
+                return True
+            except Exception:
+                return False
+
+        # Try primary URL then fallbacks for common hosting variations
+        tried = [url]
+        ok = stream_from(url)
+        if not ok:
+            def alt_urls(u: str):
+                yield u.replace("https://huggingface.co/rhasspy/piper-voices/resolve/main/",
+                                 "https://huggingface.co/datasets/rhasspy/piper-voices/resolve/main/")
+                yield u.replace("https://huggingface.co/datasets/rhasspy/piper-voices/resolve/main/",
+                                 "https://huggingface.co/rhasspy/piper-voices/resolve/main/")
+                yield u.replace("https://huggingface.co/rhasspy/piper-voices/resolve/main/",
+                                 "https://raw.githubusercontent.com/rhasspy/piper-voices/master/")
+            for alt in alt_urls(url):
+                if alt in tried:
+                    continue
+                tried.append(alt)
+                if stream_from(alt):
+                    ok = True
+                    break
+        if ok:
             tmp.replace(dest)
-        finally:
+        else:
+            # Last resort: clean temp
             if tmp.exists():
                 try:
-                    if dest.exists():
-                        try:
-                            tmp.unlink()
-                        except Exception:
-                            pass
-                    # else: leave as-is for debugging
+                    tmp.unlink()
                 except Exception:
                     pass
+            raise Exception("HTTP Error 404: Not Found")
 
     def download_voice(self, voice_id: str, progress: Optional[ProgressCb] = None) -> Tuple[Path, Optional[Path]]:
         voice = self.get_voice(voice_id)
@@ -271,12 +295,16 @@ class PiperVoiceManager:
 
     # ---------------- Preview helpers ----------------
     def download_sample(self, voice_id: str) -> Optional[Path]:
-        """Download the sample preview to a temp file and return the path.
-        Returns None if no sample is available or download failed.
+        """Return or download a preview sample and return the path.
+        Uses local packaged sample when available, otherwise downloads.
         """
         voice = self.get_voice(voice_id)
         if not voice or not voice.sample_url:
             return None
+        # Local packaged sample path support
+        if not voice.sample_url.lower().startswith("http"):
+            p = Path(voice.sample_url)
+            return p if p.exists() else None
         try:
             ext = ".wav" if voice.sample_url.lower().endswith(".wav") else ".mp3"
             fd, tmp = tempfile.mkstemp(prefix=f"piper_{voice_id}_", suffix=ext)

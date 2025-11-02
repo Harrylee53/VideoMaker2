@@ -10,6 +10,7 @@ import os
 import sys
 from pathlib import Path
 import json
+import tempfile
 import re
 import datetime
 import webbrowser
@@ -3803,12 +3804,11 @@ class OptimizedRedditVideoMakerGUI:
             try:
                 path_on, _ = self.piper_manager.download_voice(vid, self._update_voice_status)
                 self.add_log(f"Downloaded Piper voice: {vid}", level="success")
-                # Update config default if not previously set
+                # Update config default to this newly downloaded model
                 tts = self.config.setdefault("settings", {}).setdefault("tts", {})
-                if not tts.get("piper_model"):
-                    tts["piper_model"] = str(path_on)
-                    self.save_config(show_message=False)
-                    self.add_log(f"Default Piper model set to {path_on}", level="info")
+                tts["piper_model"] = str(path_on)
+                self.save_config(show_message=False)
+                self.add_log(f"Default Piper model set to {path_on}", level="info")
                 # Update UI on main thread
                 self.root.after(0, self._refresh_voice_list)
             except Exception as e:
