@@ -18,6 +18,14 @@ import time
 import tkinter.font as tkfont
 import tkinter.simpledialog as simpledialog
 
+# Import Piper Voice Manager
+try:
+    from piper_voice_manager import get_voice_manager
+    VOICE_MANAGER_AVAILABLE = True
+except ImportError:
+    VOICE_MANAGER_AVAILABLE = False
+    print("Warning: piper_voice_manager not found. TTS Models tab will not be available.")
+
 # Import yt_dlp with error handling
 try:
     import yt_dlp
@@ -170,6 +178,18 @@ class OptimizedRedditVideoMakerGUI:
             "Custom": {"preset": "p3", "cq": 20, "lookahead": 20, "b_frames": 2, "gop": 90}
         }
 
+        # Initialize voice manager if available
+        self.voice_manager = None
+        if VOICE_MANAGER_AVAILABLE:
+            try:
+                self.voice_manager = get_voice_manager()
+                self.add_log("Piper Voice Manager initialized", level="info")
+                
+                # Check if we need to auto-download a default voice
+                self._check_piper_auto_download()
+            except Exception as e:
+                self.add_log(f"Failed to initialize Voice Manager: {e}", level="error")
+
         # Initialize UI
         self._setup_fonts()
         self._setup_ui()
@@ -193,6 +213,7 @@ class OptimizedRedditVideoMakerGUI:
         # Create tabs in logical order
         tab_methods = [
             ("Configuration", self._setup_config_tab),
+            ("TTS Models", self._setup_tts_models_tab),
             ("Video Generator", self._setup_video_generator_tab),
             ("Logs", self._setup_logs_tab),
             ("Completed Videos", self._setup_completed_videos_tab),
@@ -288,6 +309,676 @@ class OptimizedRedditVideoMakerGUI:
         self.tiktok_status.pack(side=tk.LEFT, padx=5)
         self.eleven_status.pack(side=tk.LEFT, padx=12)
 
+    # ==================== TTS MODELS TAB ====================
+
+    def _setup_tts_models_tab(self):
+        """Setup the TTS Models tab for managing Piper voices."""
+        if not VOICE_MANAGER_AVAILABLE:
+            # Show error message if voice manager is not available
+            tts_frame = ttk.Frame(self.notebook)
+            self.notebook.add(tts_frame, text="TTS Models")
+            
+            error_label = ttk.Label(tts_frame, text="Piper Voice Manager is not available.\nPlease ensure piper_voice_manager.py is installed.", 
+                                  foreground="red", font=("Arial", 12))
+            error_label.pack(expand=True)
+            return
+        
+        tts_frame = ttk.Frame(self.notebook)
+        self.notebook.add(tts_frame, text="TTS Models")
+        
+        # Create main container with padding
+        main_container = ttk.Frame(tts_frame)
+        main_container.pack(fill=tk.BOTH, expand=True, padx=10, pady=10)
+        
+        # Section 1: Piper Executable Status
+        self._setup_piper_status_section(main_container)
+        
+        # Section 2: Voice List with Filters
+        self._setup_voice_list_section(main_container)
+        
+        # Section 3: Voice Details and Actions
+        self._setup_voice_details_section(main_container)
+        
+        # Initialize voice list
+        self._refresh_voice_list()
+        
+        # Auto-refresh manifest on first load
+        if self.voice_manager:
+            self.voice_manager.fetch_manifest_async(callback=self._on_manifest_refreshed)
+
+    def _setup_piper_status_section(self, parent):
+        """Setup the Piper executable status section."""
+        status_frame = ttk.LabelFrame(parent, text="Piper Executable Status", padding="10")
+        status_frame.pack(fill=tk.X, pady=(0, 10))
+        
+        # Status indicator
+        self.piper_status_var = tk.StringVar(value="Checking...")
+        self.piper_status_label = ttk.Label(status_frame, textvariable=self.piper_status_var)
+        self.piper_status_label.pack(side=tk.LEFT, padx=(0, 10))
+        
+        # Status indicator (colored circle)
+        self.piper_status_canvas = tk.Canvas(status_frame, width=20, height=20, highlightthickness=0)
+        self.piper_status_canvas.pack(side=tk.LEFT, padx=(0, 10))
+        self.piper_status_indicator = self.piper_status_canvas.create_oval(2, 2, 18, 18, fill="yellow", outline="black")
+        
+        # Check button
+        ttk.Button(status_frame, text="Check Status", command=self._check_piper_status).pack(side=tk.LEFT, padx=(0, 10))
+        
+        # Browse button
+        ttk.Button(status_frame, text="Browse Piper Executable", command=self._browse_piper_executable).pack(side=tk.LEFT, padx=(0, 10))
+        
+        # Current path
+        self.piper_path_var = tk.StringVar(value="")
+        path_label = ttk.Label(status_frame, textvariable=self.piper_path_var, font=("Arial", 9))
+        path_label.pack(side=tk.LEFT, padx=(10, 0))
+        
+        # Initial status check
+        self._check_piper_status()
+
+    def _setup_voice_list_section(self, parent):
+        """Setup the voice list section with filters."""
+        list_frame = ttk.LabelFrame(parent, text="Available Voices", padding="10")
+        list_frame.pack(fill=tk.BOTH, expand=True, pady=(0, 10))
+        
+        # Filter controls
+        filter_frame = ttk.Frame(list_frame)
+        filter_frame.pack(fill=tk.X, pady=(0, 10))
+        
+        # Language filter
+        ttk.Label(filter_frame, text="Language:").pack(side=tk.LEFT, padx=(0, 5))
+        self.language_filter_var = tk.StringVar(value="")
+        self.language_combo = ttk.Combobox(filter_frame, textvariable=self.language_filter_var, width=15, state="readonly")
+        self.language_combo.pack(side=tk.LEFT, padx=(0, 10))
+        self.language_combo.bind("<<ComboboxSelected>>", lambda e: self._refresh_voice_list())
+        
+        # Quality filter
+        ttk.Label(filter_frame, text="Quality:").pack(side=tk.LEFT, padx=(0, 5))
+        self.quality_filter_var = tk.StringVar(value="")
+        self.quality_combo = ttk.Combobox(filter_frame, textvariable=self.quality_filter_var, width=15, state="readonly")
+        self.quality_combo.pack(side=tk.LEFT, padx=(0, 10))
+        self.quality_combo.bind("<<ComboboxSelected>>", lambda e: self._refresh_voice_list())
+        
+        # Refresh button
+        ttk.Button(filter_frame, text="Refresh", command=self._refresh_voice_list).pack(side=tk.LEFT, padx=(0, 10))
+        
+        # Download all button
+        ttk.Button(filter_frame, text="Download All", command=self._download_all_voices).pack(side=tk.LEFT, padx=(0, 10))
+        
+        # Voice treeview
+        tree_frame = ttk.Frame(list_frame)
+        tree_frame.pack(fill=tk.BOTH, expand=True)
+        
+        # Create treeview with scrollbars
+        tree_scroll_y = ttk.Scrollbar(tree_frame, orient=tk.VERTICAL)
+        tree_scroll_x = ttk.Scrollbar(tree_frame, orient=tk.HORIZONTAL)
+        
+        self.voice_tree = ttk.Treeview(tree_frame, yscrollcommand=tree_scroll_y.set, xscrollcommand=tree_scroll_x.set)
+        
+        # Configure scrollbars
+        tree_scroll_y.config(command=self.voice_tree.yview)
+        tree_scroll_x.config(command=self.voice_tree.xview)
+        
+        # Define columns
+        self.voice_tree['columns'] = ('language', 'quality', 'size', 'status')
+        self.voice_tree.column("#0", width=200, minwidth=150)
+        self.voice_tree.column("language", width=100, minwidth=80)
+        self.voice_tree.column("quality", width=80, minwidth=60)
+        self.voice_tree.column("size", width=80, minwidth=60)
+        self.voice_tree.column("status", width=100, minwidth=80)
+        
+        # Configure headings
+        self.voice_tree.heading("#0", text="Voice Name", command=lambda: self._sort_voice_tree("name"))
+        self.voice_tree.heading("language", text="Language", command=lambda: self._sort_voice_tree("language"))
+        self.voice_tree.heading("quality", text="Quality", command=lambda: self._sort_voice_tree("quality"))
+        self.voice_tree.heading("size", text="Size", command=lambda: self._sort_voice_tree("size"))
+        self.voice_tree.heading("status", text="Status", command=lambda: self._sort_voice_tree("status"))
+        
+        # Pack treeview and scrollbars
+        self.voice_tree.grid(row=0, column=0, sticky="nsew")
+        tree_scroll_y.grid(row=0, column=1, sticky="ns")
+        tree_scroll_x.grid(row=1, column=0, sticky="ew")
+        
+        tree_frame.grid_rowconfigure(0, weight=1)
+        tree_frame.grid_columnconfigure(0, weight=1)
+        
+        # Bind selection event
+        self.voice_tree.bind("<<TreeviewSelect>>", self._on_voice_selected)
+        self.voice_tree.bind("<Double-1>", self._on_voice_double_click)
+
+    def _setup_voice_details_section(self, parent):
+        """Setup the voice details and actions section."""
+        details_frame = ttk.LabelFrame(parent, text="Voice Details & Actions", padding="10")
+        details_frame.pack(fill=tk.X)
+        
+        # Voice info
+        info_frame = ttk.Frame(details_frame)
+        info_frame.pack(fill=tk.X, pady=(0, 10))
+        
+        self.voice_info_var = tk.StringVar(value="No voice selected")
+        info_label = ttk.Label(info_frame, textvariable=self.voice_info_var, font=("Arial", 9))
+        info_label.pack(side=tk.LEFT)
+        
+        # Action buttons
+        button_frame = ttk.Frame(details_frame)
+        button_frame.pack(fill=tk.X)
+        
+        self.download_btn = ttk.Button(button_frame, text="Download", command=self._download_selected_voice, state=tk.DISABLED)
+        self.download_btn.pack(side=tk.LEFT, padx=(0, 5))
+        
+        self.delete_btn = ttk.Button(button_frame, text="Delete", command=self._delete_selected_voice, state=tk.DISABLED)
+        self.delete_btn.pack(side=tk.LEFT, padx=(0, 5))
+        
+        self.preview_btn = ttk.Button(button_frame, text="Preview", command=self._preview_selected_voice, state=tk.DISABLED)
+        self.preview_btn.pack(side=tk.LEFT, padx=(0, 5))
+        
+        self.set_default_btn = ttk.Button(button_frame, text="Set as Default", command=self._set_voice_as_default, state=tk.DISABLED)
+        self.set_default_btn.pack(side=tk.LEFT, padx=(0, 5))
+        
+        # Progress bar
+        self.progress_var = tk.DoubleVar()
+        self.progress_bar = ttk.Progressbar(details_frame, variable=self.progress_var, maximum=100)
+        self.progress_bar.pack(fill=tk.X, pady=(10, 0))
+        
+        self.progress_label_var = tk.StringVar(value="")
+        self.progress_label = ttk.Label(details_frame, textvariable=self.progress_label_var, font=("Arial", 9))
+        self.progress_label.pack(fill=tk.X, pady=(5, 0))
+
+    # ==================== TTS MODELS TAB METHODS ====================
+
+    def _check_piper_status(self):
+        """Check the status of the Piper executable."""
+        if not self.voice_manager:
+            self.piper_status_var.set("Voice Manager unavailable")
+            self.piper_status_canvas.itemconfig(self.piper_status_indicator, fill="red")
+            return
+        
+        try:
+            # Get current executable path from config
+            current_executable = self.config.get("settings", {}).get("tts", {}).get("piper_executable", "piper")
+            self.piper_path_var.set(f"Path: {current_executable}")
+            
+            # Check if executable is available
+            if self.voice_manager.check_piper_executable(current_executable):
+                self.piper_status_var.set("Piper executable found and working")
+                self.piper_status_canvas.itemconfig(self.piper_status_indicator, fill="green")
+            else:
+                self.piper_status_var.set("Piper executable not found or not working")
+                self.piper_status_canvas.itemconfig(self.piper_status_indicator, fill="red")
+        except Exception as e:
+            self.piper_status_var.set(f"Error checking Piper: {e}")
+            self.piper_status_canvas.itemconfig(self.piper_status_indicator, fill="red")
+
+    def _browse_piper_executable(self):
+        """Browse for Piper executable."""
+        if platform.system() == "Windows":
+            file_types = [("Executable files", "*.exe"), ("All files", "*.*")]
+        else:
+            file_types = [("All files", "*.*")]
+        
+        filename = filedialog.askopenfilename(
+            title="Select Piper Executable",
+            filetypes=file_types
+        )
+        
+        if filename:
+            try:
+                # Update config
+                if "settings" not in self.config:
+                    self.config["settings"] = {}
+                if "tts" not in self.config["settings"]:
+                    self.config["settings"]["tts"] = {}
+                
+                self.config["settings"]["tts"]["piper_executable"] = filename
+                
+                # Save config
+                self.save_config(show_message=False)
+                
+                # Update display
+                self.piper_path_var.set(f"Path: {filename}")
+                
+                # Check status
+                self._check_piper_status()
+                
+                self.add_log(f"Updated Piper executable path: {filename}", level="success")
+                
+            except Exception as e:
+                messagebox.showerror("Error", f"Failed to update Piper executable path: {e}")
+
+    def _refresh_voice_list(self):
+        """Refresh the voice list with current filters."""
+        if not self.voice_manager:
+            return
+        
+        try:
+            # Clear existing items
+            for item in self.voice_tree.get_children():
+                self.voice_tree.delete(item)
+            
+            # Get filters
+            language_filter = self.language_filter_var.get()
+            quality_filter = self.quality_filter_var.get()
+            
+            # Get voices
+            voices = self.voice_manager.get_available_voices(language_filter, quality_filter)
+            
+            # Populate treeview
+            for voice in voices:
+                voice_id = voice.get('id', '')
+                display_name = voice.get('display_name', voice_id)
+                language = voice.get('language', 'unknown')
+                quality = voice.get('quality', 'medium')
+                size_mb = voice.get('size_mb', 0)
+                installed = voice.get('installed', False)
+                
+                status = "Installed" if installed else f"{size_mb} MB"
+                
+                self.voice_tree.insert("", tk.END, iid=voice_id, text=display_name, values=(
+                    language, quality, f"{size_mb} MB" if not installed else "-", status
+                ), tags=("installed" if installed else "available"))
+            
+            # Configure tags
+            self.voice_tree.tag_configure("installed", foreground="green")
+            self.voice_tree.tag_configure("available", foreground="black")
+            
+            # Update filter dropdowns
+            self._update_filter_dropdowns()
+            
+        except Exception as e:
+            self.add_log(f"Error refreshing voice list: {e}", level="error")
+
+    def _update_filter_dropdowns(self):
+        """Update the filter dropdown options."""
+        if not self.voice_manager:
+            return
+        
+        try:
+            # Get current selections
+            current_language = self.language_filter_var.get()
+            current_quality = self.quality_filter_var.get()
+            
+            # Get languages
+            languages = [""]
+            languages.extend(self.voice_manager.get_languages())
+            self.language_combo['values'] = languages
+            
+            # Get qualities
+            qualities = [""]
+            qualities.extend(self.voice_manager.get_qualities())
+            self.quality_combo['values'] = qualities
+            
+            # Restore selections if they still exist
+            if current_language in languages:
+                self.language_filter_var.set(current_language)
+            if current_quality in qualities:
+                self.quality_filter_var.set(current_quality)
+                
+        except Exception as e:
+            self.add_log(f"Error updating filter dropdowns: {e}", level="error")
+
+    def _on_voice_selected(self, event):
+        """Handle voice selection in the treeview."""
+        try:
+            selection = self.voice_tree.selection()
+            if not selection:
+                self._clear_voice_selection()
+                return
+            
+            voice_id = selection[0]
+            voices = self.voice_manager.get_available_voices()
+            
+            # Find the selected voice
+            selected_voice = None
+            for voice in voices:
+                if voice.get('id') == voice_id:
+                    selected_voice = voice
+                    break
+            
+            if selected_voice:
+                self._update_voice_details(selected_voice)
+                self._update_action_buttons(selected_voice)
+            else:
+                self._clear_voice_selection()
+                
+        except Exception as e:
+            self.add_log(f"Error handling voice selection: {e}", level="error")
+
+    def _clear_voice_selection(self):
+        """Clear the voice selection."""
+        self.voice_info_var.set("No voice selected")
+        self.download_btn.config(state=tk.DISABLED)
+        self.delete_btn.config(state=tk.DISABLED)
+        self.preview_btn.config(state=tk.DISABLED)
+        self.set_default_btn.config(state=tk.DISABLED)
+
+    def _update_voice_details(self, voice):
+        """Update the voice details display."""
+        try:
+            voice_id = voice.get('id', '')
+            display_name = voice.get('display_name', voice_id)
+            language = voice.get('language', 'unknown')
+            quality = voice.get('quality', 'medium')
+            size_mb = voice.get('size_mb', 0)
+            installed = voice.get('installed', False)
+            
+            details = f"Voice: {display_name}\n"
+            details += f"Language: {language}\n"
+            details += f"Quality: {quality}\n"
+            if not installed:
+                details += f"Size: {size_mb} MB\n"
+                details += f"Status: Available for download"
+            else:
+                details += f"Status: Installed"
+            
+            self.voice_info_var.set(details)
+            
+        except Exception as e:
+            self.add_log(f"Error updating voice details: {e}", level="error")
+
+    def _update_action_buttons(self, voice):
+        """Update the action buttons based on voice state."""
+        try:
+            installed = voice.get('installed', False)
+            
+            if installed:
+                self.download_btn.config(state=tk.DISABLED)
+                self.delete_btn.config(state=tk.NORMAL)
+                self.preview_btn.config(state=tk.NORMAL)
+                self.set_default_btn.config(state=tk.NORMAL)
+            else:
+                self.download_btn.config(state=tk.NORMAL)
+                self.delete_btn.config(state=tk.DISABLED)
+                self.preview_btn.config(state=tk.DISABLED)
+                self.set_default_btn.config(state=tk.DISABLED)
+                
+        except Exception as e:
+            self.add_log(f"Error updating action buttons: {e}", level="error")
+
+    def _on_voice_double_click(self, event):
+        """Handle double-click on voice."""
+        selection = self.voice_tree.selection()
+        if selection:
+            self._download_selected_voice()
+
+    def _download_selected_voice(self):
+        """Download the selected voice."""
+        selection = self.voice_tree.selection()
+        if not selection:
+            return
+        
+        voice_id = selection[0]
+        
+        # Check if already installed
+        voices = self.voice_manager.get_available_voices()
+        for voice in voices:
+            if voice.get('id') == voice_id and voice.get('installed'):
+                messagebox.showinfo("Already Installed", "This voice is already installed.")
+                return
+        
+        # Start download
+        self._download_voice(voice_id)
+
+    def _download_voice(self, voice_id):
+        """Download a voice with progress tracking."""
+        if not self.voice_manager:
+            return
+        
+        def progress_callback(current, total):
+            if total > 0:
+                progress = (current / total) * 100
+                self.progress_var.set(progress)
+                progress_mb = current / (1024 * 1024)
+                total_mb = total / (1024 * 1024)
+                self.progress_label_var.set(f"Downloading: {progress_mb:.1f} MB / {total_mb:.1f} MB ({progress:.1f}%)")
+            else:
+                self.progress_label_var.set(f"Downloading: {current / (1024 * 1024):.1f} MB")
+        
+        def completion_callback(success):
+            if success:
+                self.progress_label_var.set("Download completed successfully!")
+                self.add_log(f"Successfully downloaded voice: {voice_id}", level="success")
+                
+                # Refresh voice list
+                self._refresh_voice_list()
+                
+                # Auto-select the downloaded voice
+                self.voice_tree.selection_set(voice_id)
+                self.voice_tree.see(voice_id)
+                
+                # Prompt to set as default if no default exists
+                current_model = self.config.get("settings", {}).get("tts", {}).get("piper_model", "")
+                if not current_model or not any(current_model in v.get('id', '') for v in self.voice_manager.get_installed_voices()):
+                    if messagebox.askyesno("Set as Default", f"Voice {voice_id} downloaded successfully. Set as default Piper voice?"):
+                        self._set_voice_as_default()
+            else:
+                self.progress_label_var.set("Download failed!")
+                self.add_log(f"Failed to download voice: {voice_id}", level="error")
+            
+            # Clear progress after delay
+            self.root.after(3000, self._clear_progress)
+        
+        # Start download
+        self.progress_label_var.set("Starting download...")
+        self.voice_manager.download_voice_async(voice_id, progress_callback, completion_callback)
+
+    def _clear_progress(self):
+        """Clear the progress display."""
+        self.progress_var.set(0)
+        self.progress_label_var.set("")
+
+    def _delete_selected_voice(self):
+        """Delete the selected voice."""
+        selection = self.voice_tree.selection()
+        if not selection:
+            return
+        
+        voice_id = selection[0]
+        
+        # Confirm deletion
+        if not messagebox.askyesno("Confirm Delete", f"Are you sure you want to delete voice '{voice_id}'?"):
+            return
+        
+        # Check if it's the current default
+        current_model = self.config.get("settings", {}).get("tts", {}).get("piper_model", "")
+        is_current_default = current_model and voice_id in current_model
+        
+        if is_current_default:
+            if not messagebox.askyesno("Default Voice", f"'{voice_id}' is currently set as the default voice. Deleting it will require selecting a new default. Continue?"):
+                return
+        
+        # Delete the voice
+        try:
+            success = self.voice_manager.delete_voice(voice_id)
+            if success:
+                self.add_log(f"Successfully deleted voice: {voice_id}", level="success")
+                
+                # Refresh voice list
+                self._refresh_voice_list()
+                
+                # If it was the default, select a new one
+                if is_current_default:
+                    self._select_new_default_voice()
+            else:
+                messagebox.showerror("Error", f"Failed to delete voice: {voice_id}")
+        except Exception as e:
+            messagebox.showerror("Error", f"Error deleting voice: {e}")
+
+    def _select_new_default_voice(self):
+        """Select a new default voice after deletion."""
+        try:
+            # Get recommended voice
+            recommended = self.voice_manager.get_recommended_voice()
+            if recommended:
+                if messagebox.askyesno("Select New Default", f"Select '{recommended}' as the new default voice?"):
+                    self.config["settings"]["tts"]["piper_model"] = f"{recommended}.onnx"
+                    self.save_config(show_message=False)
+                    self.add_log(f"Set new default voice: {recommended}", level="success")
+            else:
+                # Clear the model setting if no voices available
+                self.config["settings"]["tts"]["piper_model"] = ""
+                self.save_config(show_message=False)
+                messagebox.showinfo("No Voices", "No installed voices available. Please download a voice first.")
+        except Exception as e:
+            self.add_log(f"Error selecting new default voice: {e}", level="error")
+
+    def _preview_selected_voice(self):
+        """Preview the selected voice."""
+        selection = self.voice_tree.selection()
+        if not selection:
+            return
+        
+        voice_id = selection[0]
+        
+        try:
+            # Get preview text from user
+            preview_text = simpledialog.askstring("Voice Preview", "Enter text to preview:", 
+                                                 initialvalue="Hello, this is a preview of the voice.")
+            if not preview_text:
+                return
+            
+            self.progress_label_var.set("Generating preview...")
+            
+            # Generate and play preview
+            success = self.voice_manager.play_preview(voice_id, preview_text)
+            
+            if success:
+                self.add_log(f"Preview generated for voice: {voice_id}", level="info")
+                self.progress_label_var.set("Preview playing...")
+                self.root.after(5000, self._clear_progress)  # Clear after 5 seconds
+            else:
+                self.progress_label_var.set("Preview failed!")
+                self.add_log(f"Failed to generate preview for voice: {voice_id}", level="error")
+                self.root.after(3000, self._clear_progress)
+                
+        except Exception as e:
+            messagebox.showerror("Error", f"Error generating preview: {e}")
+
+    def _set_voice_as_default(self):
+        """Set the selected voice as the default Piper voice."""
+        selection = self.voice_tree.selection()
+        if not selection:
+            return
+        
+        voice_id = selection[0]
+        
+        try:
+            # Update config
+            if "settings" not in self.config:
+                self.config["settings"] = {}
+            if "tts" not in self.config["settings"]:
+                self.config["settings"]["tts"] = {}
+            
+            self.config["settings"]["tts"]["piper_model"] = f"{voice_id}.onnx"
+            
+            # Save config
+            self.save_config(show_message=False)
+            
+            self.add_log(f"Set default Piper voice: {voice_id}", level="success")
+            messagebox.showinfo("Success", f"Voice '{voice_id}' set as default Piper voice.")
+            
+        except Exception as e:
+            messagebox.showerror("Error", f"Error setting default voice: {e}")
+
+    def _download_all_voices(self):
+        """Download all available voices."""
+        if not messagebox.askyesno("Download All", "This will download all available voices and may take a long time and use significant disk space. Continue?"):
+            return
+        
+        try:
+            voices = self.voice_manager.get_available_voices()
+            available_voices = [v for v in voices if not v.get('installed', False)]
+            
+            if not available_voices:
+                messagebox.showinfo("No Voices", "All voices are already installed.")
+                return
+            
+            # Start downloading voices one by one
+            self._download_voices_sequentially(available_voices)
+            
+        except Exception as e:
+            messagebox.showerror("Error", f"Error downloading all voices: {e}")
+
+    def _download_voices_sequentially(self, voices):
+        """Download voices sequentially."""
+        if not voices:
+            self.progress_label_var.set("All downloads completed!")
+            self.add_log("All voices downloaded successfully", level="success")
+            self._refresh_voice_list()
+            self.root.after(3000, self._clear_progress)
+            return
+        
+        voice = voices[0]
+        voice_id = voice.get('id')
+        remaining_voices = voices[1:]
+        
+        def progress_callback(current, total):
+            if total > 0:
+                progress = (current / total) * 100
+                self.progress_var.set(progress)
+                progress_mb = current / (1024 * 1024)
+                total_mb = total / (1024 * 1024)
+                self.progress_label_var.set(f"Downloading {voice_id}: {progress_mb:.1f} MB / {total_mb:.1f} MB ({progress:.1f}%)")
+        
+        def completion_callback(success):
+            if success:
+                self.add_log(f"Downloaded voice: {voice_id}", level="success")
+            else:
+                self.add_log(f"Failed to download voice: {voice_id}", level="error")
+            
+            # Continue with next voice
+            self.root.after(1000, lambda: self._download_voices_sequentially(remaining_voices))
+        
+        # Start download
+        self.voice_manager.download_voice_async(voice_id, progress_callback, completion_callback)
+
+    def _sort_voice_tree(self, column):
+        """Sort the voice tree by column."""
+        # Simple sorting implementation
+        pass  # For now, we'll skip the sorting implementation
+
+    def _on_manifest_refreshed(self, success):
+        """Handle manifest refresh completion."""
+        if success:
+            self.add_log("Voice manifest refreshed successfully", level="success")
+            self._refresh_voice_list()
+        else:
+            self.add_log("Failed to refresh voice manifest", level="error")
+
+    def _check_piper_auto_download(self):
+        """Check if we need to auto-download a default Piper voice."""
+        if not self.voice_manager:
+            return
+        
+        try:
+            # Check if voice_choice is set to Piper
+            voice_choice = self.config.get("settings", {}).get("tts", {}).get("voice_choice", "").lower()
+            
+            if voice_choice == "pipertts" or voice_choice == "piper":
+                # Check if any voices are installed
+                installed_voices = self.voice_manager.get_installed_voices()
+                
+                if not installed_voices:
+                    # No voices installed, get recommended voice
+                    recommended = self.voice_manager.get_recommended_voice()
+                    
+                    if recommended:
+                        # Auto-download in background
+                        def auto_download_callback(success):
+                            if success:
+                                self.add_log(f"Auto-downloaded default Piper voice: {recommended}", level="success")
+                                # Set as default
+                                self.config["settings"]["tts"]["piper_model"] = f"{recommended}.onnx"
+                                self.save_config(show_message=False)
+                            else:
+                                self.add_log(f"Failed to auto-download default Piper voice: {recommended}", level="warning")
+                        
+                        self.voice_manager.download_voice_async(recommended, completion_callback=auto_download_callback)
+                        self.add_log(f"Auto-downloading default Piper voice: {recommended}", level="info")
+                    else:
+                        self.add_log("Could not determine recommended Piper voice for auto-download", level="warning")
+                        
+        except Exception as e:
+            self.add_log(f"Error checking Piper auto-download: {e}", level="error")
+
     # ==================== VIDEO GENERATOR TAB ====================
 
     def _setup_video_generator_tab(self):
@@ -346,11 +1037,11 @@ class OptimizedRedditVideoMakerGUI:
         ttk.Label(tts_test_frame, text="Provider:").pack(side=tk.LEFT, padx=(0,5))
         self.test_tts_provider = ttk.Combobox(
             tts_test_frame,
-            values=["googletranslate","tiktok","elevenlabs","awspolly","streamlabspolly","pyttsx","piper"],
+            values=["piper","googletranslate","tiktok","elevenlabs","awspolly","streamlabspolly","pyttsx"],
             width=18
         )
         self.test_tts_provider.pack(side=tk.LEFT, padx=(0,8))
-        self.test_tts_provider.set("googletranslate")
+        self.test_tts_provider.set("piper")  # Set Piper as default
 
         # Text input
         ttk.Label(tts_test_frame, text="Text:").pack(side=tk.LEFT, padx=(0,5))
@@ -3511,12 +4202,45 @@ class OptimizedRedditVideoMakerGUI:
                         "piper_executable": tts_cfg.get("piper_executable", "piper")
                     }
                     piper_tts = PiperTTS(piper_config)
+                    
                     if piper_tts.is_available:
                         piper_tts.generate_audio(processed, sample_path)
                     else:
-                        # If Piper is not available, show error
-                        messagebox.showerror("Piper TTS Error", "Piper TTS is not available. Please install Piper and check your model path.")
-                        return
+                        # If Piper is not available, check if we have voice manager and offer auto-download
+                        if self.voice_manager and VOICE_MANAGER_AVAILABLE:
+                            # Check if any voices are installed
+                            installed_voices = self.voice_manager.get_installed_voices()
+                            if not installed_voices:
+                                # No voices installed, offer to download a default one
+                                if messagebox.askyesno("No Piper Voices", 
+                                    "No Piper voices are installed. Would you like to download a default voice to enable Piper TTS?"):
+                                    # Get recommended voice
+                                    recommended = self.voice_manager.get_recommended_voice()
+                                    if recommended:
+                                        # Switch to TTS Models tab
+                                        self.notebook.select(1)  # TTS Models tab is index 1
+                                        
+                                        # Start download
+                                        self._download_voice(recommended)
+                                        
+                                        messagebox.showinfo("Download Started", 
+                                            f"Downloading voice '{recommended}'. Please wait for the download to complete, then try the test again.")
+                                        return
+                                    else:
+                                        messagebox.showerror("Error", "Could not determine a recommended voice to download.")
+                                        return
+                                else:
+                                    return
+                            else:
+                                # Voices exist but config is wrong
+                                messagebox.showerror("Piper Configuration Error", 
+                                    "Piper voices are installed but the configuration is incorrect. "
+                                    "Please go to the TTS Models tab to select a default voice.")
+                                return
+                        else:
+                            messagebox.showerror("Piper TTS Error", 
+                                "Piper TTS is not available. Please install Piper and check your model path.")
+                            return
                 except ImportError:
                     messagebox.showerror("Piper TTS Error", "Piper TTS module not found. Please install piper_tts.")
                     return
