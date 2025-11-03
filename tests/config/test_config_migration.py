@@ -12,6 +12,7 @@ Tests cover:
 import sys
 from pathlib import Path
 
+import pytest
 import toml
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent.parent))
@@ -249,25 +250,27 @@ class TestConfigSplitting:
 class TestTemplateDefaults:
     """Tests for template default filling."""
     
-    def test_fill_missing_settings_from_templates(self, temp_dir, minimal_config_sample):
+    def test_fill_missing_settings_from_templates(self, temp_dir, minimal_config_sample, copy_templates_to_temp):
         """Test that missing settings are filled from templates."""
         legacy_path = temp_dir / "config.toml"
         with open(legacy_path, "w") as f:
             toml.dump(minimal_config_sample, f)
         
         config_dir = temp_dir / "config"
-        config_dir.mkdir()
+        config_dir.mkdir(exist_ok=True)
+        
+        # Copy templates to temp directory
+        templates_dest = copy_templates_to_temp
+        if templates_dest is None:
+            pytest.skip("Templates not available")
         
         migrator = ConfigMigrator(str(legacy_path), str(config_dir), verbose=False)
         legacy_config = migrator.load_legacy_config()
+        templates = migrator.load_template_defaults()
+        modules = migrator.split_config(legacy_config, templates)
         
-        templates_dir = Path("config/templates")
-        if templates_dir.exists():
-            templates = migrator.load_template_defaults()
-            modules = migrator.split_config(legacy_config, templates)
-            
-            app_module = modules["app"]
-            assert "channel_name" in app_module["settings"]
+        app_module = modules["app"]
+        assert "channel_name" in app_module["settings"]
     
     def test_preserve_existing_settings(self, temp_dir, create_legacy_config_file, legacy_config_sample):
         """Test that existing settings are preserved during migration."""
