@@ -2150,6 +2150,51 @@ class OptimizedRedditVideoMakerGUI:
             "upload": copy.deepcopy(self.config_manager.get_module("upload") or {}),
         }
     
+    def _reload_config_before_generation(self):
+        """
+        Reload configuration from disk before starting video generation.
+        
+        This ensures that the video generator subprocess uses the most recent
+        configuration values saved to disk, preventing issues where stale
+        in-memory config might be used.
+        
+        Logs the reload operation for debugging and verification.
+        """
+        try:
+            if self.config_manager:
+                # Reload config from disk
+                self.config = self.config_manager.load()
+                
+                # Refresh module cache if in modular mode
+                if self.config_manager.is_modular:
+                    self._refresh_module_cache_from_manager()
+                    self.add_log("Config reloaded from disk (modular mode) before video generation", level="info")
+                else:
+                    self.add_log("Config reloaded from disk (legacy mode) before video generation", level="info")
+            else:
+                # Fallback: reload from file directly
+                if Path(CONFIG_FILE).exists():
+                    self.config = toml.load(CONFIG_FILE)
+                    self.add_log("Config reloaded from config.toml before video generation", level="info")
+                else:
+                    self.add_log("Warning: No config file found during reload", level="warning")
+                    
+            # Log key config values for debugging
+            times_to_run = self.config.get("settings", {}).get("times_to_run", 1)
+            voice_choice = self.config.get("settings", {}).get("tts", {}).get("voice_choice", "unknown")
+            self.add_log(f"Loaded config: times_to_run={times_to_run}, voice_choice={voice_choice}", level="info")
+            
+        except Exception as e:
+            self.add_log(f"Error reloading config before generation: {e}", level="error")
+            # Don't block video generation, use existing in-memory config
+            self.add_log("Continuing with in-memory config", level="warning")
+    
+    def _get_config_cli_path(self):
+        """Determine the config file/directory path to pass to the video generator."""
+        if self.config_manager and self.config_manager.is_modular:
+            return CONFIG_DIR.resolve()
+        return Path(CONFIG_FILE).resolve()
+    
     def _build_module_payloads(self):
         """Build module payloads from current unified config."""
         payloads = {}
@@ -2702,6 +2747,11 @@ class OptimizedRedditVideoMakerGUI:
             return
         # Save the current config state from the GUI *before* starting
         self.save_config()
+        
+        # Reload config from disk to ensure we have the latest saved values
+        # This prevents using stale in-memory config if the save updated multiple modules
+        self._reload_config_before_generation()
+        
         self.is_running = True
         # --- Reset Counter and Update Label ---
         self.completed_count = 0
@@ -2998,8 +3048,14 @@ class OptimizedRedditVideoMakerGUI:
         """Run the main video generation process."""
         try:
             cmd = [sys.executable, "main.py"]
+            config_path = self._get_config_cli_path()
+            if config_path:
+                cmd.extend(["--config", str(config_path)])
+                self.add_log(f"Launching video generation with config source: {config_path}", level="info")
+            else:
+                self.add_log("Launching video generation with default config path", level="warning")
             # Post ID override logic removed.
-            # The main.py script will read post_id from config.toml.
+            # The main.py script will read configuration from the provided path.
             # --- MODIFIED: Added bufsize=0 for real-time output ---
             self.process = subprocess.Popen(
                 cmd,
