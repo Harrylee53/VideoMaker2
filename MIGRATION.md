@@ -1,218 +1,183 @@
 # Configuration Migration Guide
 
-This guide explains how to migrate from the legacy `config.toml` file to the new modular configuration system.
+This guide explains how to migrate from the legacy `config.toml` file to the modular configuration system introduced in the Reddit Video Maker Bot. The tooling keeps your data safe, preserves backups, and works with both the command-line interface (CLI) and the GUI.
 
 ## Overview
 
-The migration utility (`config/migrate.py`) provides a smooth transition path from the single `config.toml` file to the modular configuration system without losing any user data or settings.
+- **Legacy mode** – All settings live in a single `config.toml` file. This mode remains supported.
+- **Modular mode** – Settings are split into dedicated TOML files stored in the `config/` directory.
+- **Auto detection** – The application selects the right mode based on the path you pass to `--config` or which files are present on disk.
+- **Safe migration** – The migrator never destroys your old configuration and creates backups before writing anything new.
 
-## Features
+## When Migration Is Triggered
 
-- **Automatic Detection**: Detects when migration is needed
-- **Safe Backup**: Creates a backup of your original `config.toml`
-- **Comment Preservation**: Preserves comments when possible (requires tomlkit)
-- **Default Filling**: Adds any missing settings from templates
-- **Idempotent**: Safe to run multiple times without corruption
-- **Verbose Mode**: Optional detailed output for debugging
+- Running `python main.py` with only a legacy `config.toml` present prompts you to migrate (unless you pass `--no-migration-prompt`).
+- Starting `python main.py --migrate-config` launches the guided migration utility immediately.
+- Launching `python GUInew_optimized.py` with a legacy file displays a migration dialog.
+- Running `python -m config.migrate` lets you migrate from scripts or CI pipelines.
 
-## Migration Methods
+If modular files already exist in the target directory, the migrator reports that migration is not needed.
 
-### Method 1: GUI (Recommended)
+## Migration Pathways
 
-When you start the GUI with a legacy `config.toml`:
-
-1. Launch the GUI: `python GUInew_optimized.py`
-2. A dialog will appear offering to migrate
-3. Click "Yes" to start the migration
-4. The GUI will reload with the new modular configuration
-
-### Method 2: CLI Interactive
-
-Run the main script with the migration flag:
+### 1. Guided CLI Migration (Recommended)
 
 ```bash
 python main.py --migrate-config
 ```
 
-This will:
-1. Show a welcome panel
-2. Check if migration is needed
-3. Ask for confirmation
-4. Create backup
-5. Split configuration into modules
-6. Display summary of created files
+The CLI wizard walks you through:
 
-### Method 3: CLI Non-Interactive
+1. Detecting whether migration is required.
+2. Confirming that you want to proceed.
+3. Creating `config.toml.backup` in the project root.
+4. Splitting your settings into module files inside `config/`.
+5. Writing module-level backups (for example `config/App.toml.backup`) before overwriting existing files.
+6. Printing a summary of the created or updated files.
 
-For automated scripts or CI/CD:
+The wizard is safe to run multiple times. If the files already exist, it simply verifies them and exits.
+
+### 2. GUI Migration
+
+1. Start the GUI: `python GUInew_optimized.py`
+2. The migration dialog appears when a legacy file is detected.
+3. Click **Yes** to migrate.
+4. The GUI restarts in modular mode. Each tab now edits and saves only the module it owns (see [Post-Migration Workflow](#post-migration-workflow)).
+
+You can re-open the dialog later via **Settings → Configuration → Migrate**.
+
+### 3. Standalone Migrator (Automation / Advanced)
+
+Run the module directly to integrate migration with scripts or CI:
 
 ```bash
-python -m config.migrate --non-interactive
+python -m config.migrate --config /path/to/config.toml \
+                          --config-dir /path/to/config \
+                          --non-interactive
 ```
 
-Or with custom paths:
+Flags:
 
-```bash
-python -m config.migrate --config /path/to/config.toml --config-dir /path/to/config --non-interactive
-```
+- `--config PATH` – Specify the legacy file (default: `config.toml`).
+- `--config-dir PATH` – Target directory for modular files (default: `config`).
+- `--non-interactive` – Skip confirmation prompts (assumes yes).
+- `--verbose` – Print detailed logging, including template fills.
+- `--check-only` – Exit with status code `1` if migration is needed, `0` otherwise.
 
-### Method 4: Check Only
-
-To check if migration is needed without performing it:
+### 4. Detecting Without Migrating
 
 ```bash
 python -m config.migrate --check-only
 ```
 
-This exits with code 0 if no migration needed, 1 if migration is needed.
+Use this in scripts to determine whether migration should be triggered. The command will print "Migration is needed" and exit with `1` if legacy-only configuration is detected.
 
-## Command Line Options
+## Module File Layout
 
-```
-python -m config.migrate [options]
+Migration splits the legacy configuration into the following files:
 
-Options:
-  --config PATH           Path to legacy config.toml (default: config.toml)
-  --config-dir PATH       Directory for modular files (default: config)
-  --non-interactive       Run without prompts (auto-confirm)
-  --verbose              Enable verbose output
-  --check-only           Only check if migration needed, don't perform it
-  -h, --help             Show help message
-```
+| Module | File | Contains |
+| --- | --- | --- |
+| App | `config/App.toml` | General application behaviour, UI/theme, and `paths` |
+| Video Generator | `config/VideoGeneratorConfig.toml` | Playwright and GPU encoding settings |
+| TTS | `config/TTSConfig.toml` | Engine selection, voices, API keys, synthesis tuning |
+| Reddit | `config/RedditConfig.toml` | API credentials, subreddit/thread selection, AI filtering |
+| Background | `config/BackgroundConfig.toml` | Background video/audio assets and volumes |
+| Compilations | `config/CompilationsConfig.toml` | Compilation builder directories, encoding, transitions |
+| Upload | `config/UploadConfig.toml` | Upload platform settings (TikTok, etc.) |
 
-## What Gets Migrated
+Default templates live in `config/templates/`. Copy them to `config/` for a clean starting point.
 
-The migration utility splits your configuration into 7 module files:
-
-| Module File | Contains | Source |
-|------------|----------|--------|
-| **App.toml** | General settings (theme, resolution, etc.) and paths | `[settings]` (specific keys) + `[paths]` |
-| **VideoGeneratorConfig.toml** | Playwright and GPU settings | `[settings.playwright]` + `[settings.gpu]` |
-| **TTSConfig.toml** | All TTS engines and voice settings | `[settings.tts]` |
-| **RedditConfig.toml** | Reddit credentials, thread settings, AI filtering | `[reddit.*]` + `[ai]` |
-| **BackgroundConfig.toml** | Background video/audio settings | `[settings.background]` |
-| **CompilationsConfig.toml** | Video compilation settings | `[compilations]` |
-| **UploadConfig.toml** | Upload platform configurations | `[uploads.*]` |
-
-## Migration Process
+## Migration Process Under the Hood
 
 1. **Backup Creation**
-   - Original `config.toml` is copied to `config.toml.backup`
-   - Existing modular files are backed up with `.toml.backup` extension
+   - Copies `config.toml` to `config.toml.backup`.
+   - Creates `<Module>.toml.backup` before overwriting any existing modular file.
 
 2. **Configuration Loading**
-   - Legacy config is loaded (with comment preservation if tomlkit available)
-   - Template defaults are loaded from `config/templates/`
+   - Uses `tomlkit` (when installed) to preserve comments.
+   - Falls back to standard parsing if `tomlkit` is unavailable.
 
-3. **Configuration Splitting**
-   - Config is split according to the module mapping above
-   - Missing settings are filled from templates
-   - All values are preserved
+3. **Template Loading**
+   - Reads module templates from `config/templates/`.
+   - Fills in missing keys with defaults to keep the files complete.
 
-4. **Module Saving**
-   - Each module is written to its own file in `config/`
-   - Atomic writes with temp files ensure no corruption
-   - Backup files created before overwriting
+4. **Splitting & Saving**
+   - Maps legacy sections to their module counterparts.
+   - Writes using atomic file operations (`.tmp` files) to avoid corruption.
 
 5. **Verification**
-   - All module files are checked for validity
-   - Original config.toml remains untouched
+   - Ensures each module can be read back successfully.
+   - Leaves the original `config.toml` in place so you can continue using it if desired.
 
-## Post-Migration
+## Working with Custom Directories
 
-### Using Modular Configuration
-
-After migration, the bot automatically detects and uses modular config:
+You can keep configurations outside the project root:
 
 ```bash
-# Will auto-detect modular files in config/
-python main.py
+# Migrate a config in-place somewhere else
+python -m config.migrate --config /srv/bot/config.toml \
+                          --config-dir /srv/bot/config
 
-# Or explicitly specify directory
-python main.py --config config
+# Run the bot against the migrated directory
+python main.py --config /srv/bot/config
+
+# Launch GUI with the same directory
+python GUInew_optimized.py --config /srv/bot/config
 ```
 
-### Rollback to Legacy
+The migrator creates the target directory if it does not exist.
 
-Your original `config.toml` is preserved. To use it again:
+## Post-Migration Workflow
 
-```bash
-python main.py --config config.toml
-```
+### Running the Bot
 
-Or simply delete the modular files:
+- **Auto-detect modular config** – `python main.py`
+- **Explicit modular directory** – `python main.py --config config`
+- **Explicit legacy file** – `python main.py --config config.toml`
+- **Stay on legacy without prompts** – `python main.py --no-migration-prompt --config config.toml`
 
-```bash
-rm config/*.toml
-```
+### Editing Modules Manually
 
-### Skipping Migration Prompt
+1. Copy defaults if you need them: `cp config/templates/*.toml config/`
+2. Edit the file you care about (for example, `config/TTSConfig.toml`).
+3. Run the bot or GUI pointing at the modular directory.
 
-If you want to use legacy config and skip the migration prompt:
+### GUI Behaviour
 
-```bash
-python main.py --no-migration-prompt
-```
+- Each GUI tab owns one or more module files (for example, the **TTS Models** tab saves `config/TTSConfig.toml`).
+- Pressing **Save** writes only the relevant module file and creates a matching `.toml.backup`.
+- Tabs reflect disk changes instantly; edits made in the GUI appear in the files used by CLI workflows.
+- Use **File → Open Config Folder** to jump straight to the active directory.
 
-## Idempotency
+### Backups and Rollback
 
-The migration is safe to run multiple times:
+- **Legacy backup** – `config.toml.backup` stays beside the original file.
+- **Module backups** – `config/<Module>.toml.backup` exist for every save.
+- **Rollback options**:
+  - Run with the legacy file: `python main.py --config config.toml`
+  - Restore a module: `cp config/App.toml.backup config/App.toml`
+  - Remove modular files to fall back to legacy mode.
 
-- If all modular files exist, migration reports completion
-- Running twice won't duplicate or corrupt settings
-- Existing modular files are backed up before overwriting
-- Original `config.toml` is never modified (only backed up)
+## Idempotency & Safety
 
-## Error Handling
+- Running migration multiple times is safe. Existing files are backed up and re-saved.
+- If all modules are already present, the migrator reports success without changing your data.
+- Atomic writes prevent partially written files if a crash occurs during migration.
 
-### Migration Failures
+## Troubleshooting
 
-If migration fails:
-
-1. Original `config.toml` is untouched
-2. Backup files remain intact
-3. Error message shows specific failure
-4. You can retry migration after fixing issues
-
-### Corrupted Config
-
-If your `config.toml` is corrupted:
-
-```bash
-# Restore from automatic backup
-cp config.toml.backup config.toml
-
-# Or start fresh from templates
-rm config.toml
-cp config/templates/*.toml config/
-# Edit files with your settings
-```
-
-### Partial Migration
-
-If some module files were created but migration failed:
-
-1. Delete partial files: `rm config/*.toml`
-2. Restore backup if needed: `cp config.toml.backup config.toml`
-3. Fix the issue and retry migration
-
-## Verbose Mode
-
-For debugging or detailed output:
-
-```bash
-python -m config.migrate --verbose
-```
-
-This shows:
-- Template loading details
-- Each default value added
-- File operation details
-- Module content summaries
+| Problem | Resolution |
+| --- | --- |
+| Migration reports "Config file not found" | Ensure you run the command from the project root or pass `--config /path/to/config.toml`. |
+| Module file already exists | The migrator backs up and overwrites existing files. Delete the file if you want a fresh template copy. |
+| Failed to load config | Validate the legacy file: `python -c "import toml; toml.load('config.toml')"`. Fix errors and re-run migration. |
+| Comments disappeared | Install `tomlkit` (`pip install tomlkit`) before migrating to preserve comments. |
+| Partial migration | Delete generated `config/*.toml` files and restore from backups, then rerun migration. |
 
 ## Examples
 
-### Example 1: Standard Migration
+### Standard Interactive Migration
 
 ```bash
 $ python main.py --migrate-config
@@ -228,48 +193,13 @@ Status: Legacy config.toml found, no modular files exist
 This will:
   1. Create a backup of your config.toml
   2. Split it into separate module files in config/
-  3. Fill in any missing settings with defaults
+  3. Fill in missing settings with defaults
   4. Leave your original config.toml untouched
 
 Continue with migration? [Y/n]: y
-
-Step 1: Creating backup...
-✓ Created backup: config.toml.backup
-
-Step 2: Loading legacy configuration...
-✓ Loaded config with 8 top-level sections
-
-Step 3: Loading template defaults...
-✓ Loaded 7 templates
-
-Step 4: Splitting configuration into modules...
-✓ Split into 7 modules
-
-Step 5: Saving modular configuration files...
-✓ Created App.toml
-✓ Created VideoGeneratorConfig.toml
-✓ Created TTSConfig.toml
-✓ Created RedditConfig.toml
-✓ Created BackgroundConfig.toml
-✓ Created CompilationsConfig.toml
-✓ Created UploadConfig.toml
-
-╭──────────────────────────────────────────╮
-│ ✓ Migration completed successfully!     │
-│                                          │
-│ Original config backed up to:           │
-│   config.toml.backup                    │
-│ Modular configs created in:             │
-│   config/                               │
-│                                          │
-│ Next steps:                             │
-│   • Run with: python main.py --config config │
-│   • Or in GUI: Modular mode will be auto-detected │
-│   • Your original config.toml is unchanged and still works │
-╰──────────────────────────────────────────╯
 ```
 
-### Example 2: Check Migration Status
+### Check-Only Workflow
 
 ```bash
 $ python -m config.migrate --check-only
@@ -277,134 +207,33 @@ Migration is needed
 $ echo $?
 1
 
-# After migration:
+# After migrating
 $ python -m config.migrate --check-only
 Migration not needed
 $ echo $?
 0
 ```
 
-### Example 3: Automated Migration
+### Automated Non-Interactive Migration
 
 ```bash
 #!/bin/bash
-# For CI/CD or automation
 
-if python -m config.migrate --check-only; then
-    echo "Already using modular config"
+set -e
+CONFIG_DIR="/srv/bot/config"
+LEGACY_FILE="/srv/bot/config.toml"
+
+if python -m config.migrate --config "$LEGACY_FILE" --config-dir "$CONFIG_DIR" --check-only; then
+  echo "Already modular"
 else
-    echo "Migrating to modular config..."
-    python -m config.migrate --non-interactive
+  echo "Migrating..."
+  python -m config.migrate --config "$LEGACY_FILE" --config-dir "$CONFIG_DIR" --non-interactive
 fi
-```
-
-## Best Practices
-
-1. **Review Before Migration**: Check your `config.toml` is valid before migrating
-2. **Backup Separately**: Consider making your own backup before migration
-3. **Test After Migration**: Run a test video generation after migrating
-4. **Keep Original**: Don't delete `config.toml` until you're confident
-5. **Version Control**: Exclude `config/*.toml` from git, include templates only
-
-## Troubleshooting
-
-### Issue: "Config file not found"
-
-Make sure you're in the project root directory where `config.toml` exists.
-
-### Issue: "Module file already exists"
-
-The migration backs up existing files. If you want a fresh migration:
-
-```bash
-rm config/*.toml config/*.toml.backup
-python -m config.migrate
-```
-
-### Issue: "Failed to load config"
-
-Your `config.toml` may be corrupted. Try:
-
-```bash
-# Validate TOML syntax
-python -c "import toml; toml.load('config.toml')"
-
-# If valid, retry migration
-python main.py --migrate-config
-```
-
-### Issue: Comment preservation not working
-
-Install `tomlkit` for comment preservation:
-
-```bash
-pip install tomlkit
 ```
 
 ## Support
 
-For issues or questions:
-
-1. Check this documentation
-2. Review error messages for specific guidance
-3. Use `--verbose` flag for detailed output
-4. Check GitHub Issues for similar problems
-5. Submit a new issue with migration logs
-
-## Advanced Usage
-
-### Custom Paths
-
-```bash
-# Migrate a config from another location
-python -m config.migrate \
-  --config /path/to/my-config.toml \
-  --config-dir /path/to/output-dir \
-  --verbose
-```
-
-### Programmatic Usage
-
-```python
-from config.migrate import migrate_config, check_needs_migration
-
-# Check if migration is needed
-if check_needs_migration("config.toml", "config"):
-    # Perform migration
-    success = migrate_config(
-        legacy_path="config.toml",
-        config_dir="config",
-        interactive=False,
-        verbose=True
-    )
-    
-    if success:
-        print("Migration completed!")
-    else:
-        print("Migration failed!")
-```
-
-### Batch Migration
-
-```python
-from pathlib import Path
-from config.migrate import ConfigMigrator
-
-configs = [
-    ("config1.toml", "config1"),
-    ("config2.toml", "config2"),
-]
-
-for legacy, modular in configs:
-    migrator = ConfigMigrator(legacy, modular, verbose=True)
-    if migrator.migrate(interactive=False):
-        print(f"✓ Migrated {legacy}")
-    else:
-        print(f"✗ Failed to migrate {legacy}")
-```
-
-## See Also
-
-- [MODULAR_CONFIG.md](MODULAR_CONFIG.md) - Full modular config documentation
-- [config/README.md](config/README.md) - Technical config system details
-- [config/templates/](config/templates/) - Default configuration templates
+1. Review this guide and [MODULAR_CONFIG.md](MODULAR_CONFIG.md).
+2. Check `config/README.md` for developer-focused details.
+3. Inspect the migration logs by re-running with `--verbose`.
+4. Open an issue with the log output if you need help.

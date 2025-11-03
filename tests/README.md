@@ -9,6 +9,7 @@ This test suite provides comprehensive coverage for:
 - Config migration from legacy to modular
 - Config persistence and updates
 - Validation rules
+- Mode detection and backward compatibility
 
 ## Running Tests
 
