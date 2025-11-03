@@ -25,21 +25,27 @@ def get_subreddit_threads(POST_ID: str):
     print_substep("Logging into Reddit.")
 
     content = {}
-    if settings.config["reddit"]["creds"]["2fa"]:
+    reddit_config = settings.get_reddit_settings()
+    reddit_creds = reddit_config.get("creds", {})
+    reddit_thread = reddit_config.get("thread", {})
+    ai_config = settings.get_ai_settings()
+    app_settings = settings.get_app_settings()
+
+    if reddit_creds.get("2fa"):
         print("\nEnter your two-factor authentication code from your authenticator app.\n")
         code = input("> ")
         print()
-        pw = settings.config["reddit"]["creds"]["password"]
+        pw = reddit_creds.get("password")
         passkey = f"{pw}:{code}"
     else:
-        passkey = settings.config["reddit"]["creds"]["password"]
-    username = settings.config["reddit"]["creds"]["username"]
+        passkey = reddit_creds.get("password")
+    username = reddit_creds.get("username")
     if str(username).casefold().startswith("u/"):
         username = username[2:]
     try:
         reddit = praw.Reddit(
-            client_id=settings.config["reddit"]["creds"]["client_id"],
-            client_secret=settings.config["reddit"]["creds"]["client_secret"],
+            client_id=reddit_creds.get("client_id"),
+            client_secret=reddit_creds.get("client_secret"),
             user_agent="Accessing Reddit threads",
             username=username,
             passkey=passkey,
@@ -54,9 +60,8 @@ def get_subreddit_threads(POST_ID: str):
     # Ask user for subreddit input
     print_step("Getting subreddit threads...")
     similarity_score = 0
-    if not settings.config["reddit"]["thread"][
-        "subreddit"
-    ]:  # note to user. you can have multiple subreddits via reddit.subreddit("redditdev+learnpython")
+    if not reddit_thread.get("subreddit"):
+        # note to user. you can have multiple subreddits via reddit.subreddit("redditdev+learnpython")
         try:
             subreddit = reddit.subreddit(
                 re.sub(r"r\/", "", input("What subreddit would you like to pull from? "))
@@ -66,7 +71,7 @@ def get_subreddit_threads(POST_ID: str):
             subreddit = reddit.subreddit("askreddit")
             print_substep("Subreddit not defined. Using AskReddit.")
     else:
-        sub = settings.config["reddit"]["thread"]["subreddit"]
+        sub = reddit_thread.get("subreddit")
         print_substep(f"Using subreddit: r/{sub} from TOML config")
         subreddit_choice = sub
         if str(subreddit_choice).casefold().startswith("r/"):  # removes the r/ from the input
@@ -77,13 +82,13 @@ def get_subreddit_threads(POST_ID: str):
         submission = reddit.submission(id=POST_ID)
 
     elif (
-        settings.config["reddit"]["thread"]["post_id"]
-        and len(str(settings.config["reddit"]["thread"]["post_id"]).split("+")) == 1
+        reddit_thread.get("post_id")
+        and len(str(reddit_thread.get("post_id")).split("+")) == 1
     ):
-        submission = reddit.submission(id=settings.config["reddit"]["thread"]["post_id"])
-    elif settings.config["ai"]["ai_similarity_enabled"]:  # ai sorting based on comparison
+        submission = reddit.submission(id=reddit_thread.get("post_id"))
+    elif ai_config.get("ai_similarity_enabled"):  # ai sorting based on comparison
         threads = subreddit.hot(limit=50)
-        keywords = settings.config["ai"]["ai_similarity_keywords"].split(",")
+        keywords = ai_config.get("ai_similarity_keywords", "").split(",")
         keywords = [keyword.strip() for keyword in keywords]
         # Reformat the keywords for printing
         keywords_print = ", ".join(keywords)
@@ -99,7 +104,7 @@ def get_subreddit_threads(POST_ID: str):
     if submission is None:
         return get_subreddit_threads(POST_ID)  # submission already done. rerun
 
-    elif not submission.num_comments and settings.config["settings"]["storymode"] == "false":
+    elif not submission.num_comments and app_settings.get("storymode") == "false":
         print_substep("No comments found. Skipping.")
         exit()
 
@@ -126,8 +131,8 @@ def get_subreddit_threads(POST_ID: str):
     content["thread_id"] = submission.id
     content["is_nsfw"] = submission.over_18
     content["comments"] = []
-    if settings.config["settings"]["storymode"]:
-        if settings.config["settings"]["storymodemethod"] == 1:
+    if app_settings.get("storymode"):
+        if app_settings.get("storymodemethod") == 1:
             content["thread_post"] = posttextparser(submission.selftext)
         else:
             content["thread_post"] = submission.selftext
@@ -143,10 +148,10 @@ def get_subreddit_threads(POST_ID: str):
                 if not sanitised or sanitised == " ":
                     continue
                 if len(top_level_comment.body) <= int(
-                    settings.config["reddit"]["thread"]["max_comment_length"]
+                    reddit_thread.get("max_comment_length", 500)
                 ):
                     if len(top_level_comment.body) >= int(
-                        settings.config["reddit"]["thread"]["min_comment_length"]
+                        reddit_thread.get("min_comment_length", 1)
                     ):
                         if (
                             top_level_comment.author is not None

@@ -87,7 +87,8 @@ def sanitize_text(text: str) -> str:
     result = result.replace("+", "plus").replace("&", "and")
 
     # emoji removal if the setting is enabled
-    if settings.config["settings"]["tts"]["no_emojis"]:
+    tts_settings = settings.get_tts_settings()
+    if tts_settings.get("no_emojis", False):
         emoji_pattern = re.compile(
             "["
             "\U0001F600-\U0001F64F"  # emoticons

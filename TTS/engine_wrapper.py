@@ -73,6 +73,7 @@ class TTSEngine:
         """Build a deterministic list of TTS jobs"""
         jobs: List[dict] = []
         output_dir = Path(self.path)
+        app_settings = settings.get_app_settings()
 
         def add_job(filename: str, text: str, job_type: str) -> None:
             jobs.append(
@@ -88,7 +89,7 @@ class TTSEngine:
         # Add title job
         add_job("title", process_text(self.reddit_object["thread_title"]), "title")
 
-        if settings.config["settings"].get("storymode", False):
+        if app_settings.get("storymode", False):
             # Process story mode content
             for idx, post_text in enumerate(self.reddit_object["thread_post"]):
                 add_job(f"postaudio_{idx}", process_text(post_text), "story")
@@ -104,6 +105,7 @@ class TTSEngine:
         filename = job["filename"]
         text = job["text"]
         filepath = str(job["filepath"])
+        tts_settings = settings.get_tts_settings()
         
         if not text.strip():
             self.safe_print(f"Skipping empty text for {filename}")
@@ -126,7 +128,7 @@ class TTSEngine:
                 self.tts_module.run(
                     text=text,
                     filepath=filepath,
-                    random_voice=settings.config["settings"]["tts"]["random_voice"],
+                    random_voice=tts_settings.get("random_voice", False),
                 )
                 
                 # Verify file was created and get duration
@@ -182,9 +184,10 @@ class TTSEngine:
 
     def _run_parallel(self, jobs: List[dict]) -> Tuple[float, int, List[dict]]:
         """Execute TTS jobs in parallel using ThreadPoolExecutor"""
-        max_workers = settings.config["settings"]["tts"].get("max_workers", 4)
-        retry_attempts = settings.config["settings"]["tts"].get("retry_attempts", 3)
-        is_story_mode = settings.config["settings"].get("storymode", False)
+        tts_settings = settings.get_tts_settings()
+        max_workers = tts_settings.get("max_workers", 4)
+        retry_attempts = tts_settings.get("retry_attempts", 3)
+        is_story_mode = settings.get_app_settings().get("storymode", False)
 
         self.safe_print(f"Starting parallel TTS synthesis with {max_workers} workers...")
 
@@ -238,7 +241,8 @@ class TTSEngine:
 
     def _run_sequential(self, jobs: List[dict]) -> Tuple[float, int, List[dict]]:
         """Execute TTS jobs sequentially (legacy behavior)"""
-        is_story_mode = settings.config["settings"].get("storymode", False)
+        tts_settings = settings.get_tts_settings()
+        is_story_mode = settings.get_app_settings().get("storymode", False)
         length = 0.0
         content_count = 0
         processed_results: List[dict] = []
@@ -258,7 +262,7 @@ class TTSEngine:
                 self.tts_module.run(
                     text=text,
                     filepath=filepath,
-                    random_voice=settings.config["settings"]["tts"]["random_voice"],
+                    random_voice=tts_settings.get("random_voice", False),
                 )
 
                 clip = AudioFileClip(filepath)
@@ -301,8 +305,11 @@ class TTSEngine:
         self.create_silence_mp3()
         self.safe_print("Saving Text to MP3 files...")
         
+        # Get TTS settings
+        tts_settings = settings.get_tts_settings()
+        
         # Check if parallel synthesis is enabled and supported
-        parallel_enabled = settings.config["settings"]["tts"].get("parallel_synthesis", False)
+        parallel_enabled = tts_settings.get("parallel_synthesis", False)
         supports_parallel = getattr(self.tts_module, "supports_parallel", False)
         
         # Build deterministic list of TTS jobs
@@ -331,7 +338,7 @@ class TTSEngine:
         self.safe_print_substep("Saved Text to MP3 files successfully.", style="bold green")
         audio_files = [result["filename"] for result in job_results]
         split_files = []
-        if settings.config["settings"]["tts"]["silence_duration"] > 0:
+        if tts_settings.get("silence_duration", 0) > 0:
             # Perform concatenation for each identified file
             for i, audio_base in enumerate(audio_files):
                 input_mp3 = f"{self.path}/{audio_base}.mp3"
@@ -422,7 +429,7 @@ class TTSEngine:
         audio_files_for_cleanup = []
         temp_idx_for_cleanup = 0 # Need a separate index for cleanup logic if it differs
 
-        if settings.config["settings"]["tts"]["silence_duration"] > 0:
+        if tts_settings.get("silence_duration", 0) > 0:
              temp_concatenated_files = [f"{self.path}/{i}.mp3" for i in range(len(audio_files))]
 
         try:
@@ -447,13 +454,14 @@ class TTSEngine:
             self.safe_print_substep(f"Skipping empty text for {filename}", style="bold yellow")
             self.last_clip_length = 0
             return
+        tts_settings = settings.get_tts_settings()
         try:
             # Debug print using safe_print
             self.safe_print(f"Calling tts_module.run with text: '{text}', filepath: {self.path}/{filename}.mp3")
             duration = self.tts_module.run(
                 text=text,
                 filepath=f"{self.path}/{filename}.mp3",
-                random_voice=settings.config["settings"]["tts"]["random_voice"],
+                random_voice=tts_settings.get("random_voice", False),
             )
             clip = AudioFileClip(f"{self.path}/{filename}.mp3")
             self.last_clip_length = clip.duration
@@ -466,7 +474,8 @@ class TTSEngine:
             raise
 
     def create_silence_mp3(self):
-        silence_duration = settings.config["settings"]["tts"]["silence_duration"]
+        tts_settings = settings.get_tts_settings()
+        silence_duration = tts_settings.get("silence_duration", 0)
         # Ensure silence_duration is valid
         if silence_duration <= 0:
              self.safe_print("Silence duration is 0 or negative, skipping silence.mp3 creation.")
@@ -498,7 +507,8 @@ class TTSEngine:
 def process_text(text: str, clean: bool = True):
     # Debug print using safe_print
     # print(f"Input text to process_text: '{text}'") # Removed per user request in conversation history
-    lang = settings.config["reddit"]["thread"]["post_lang"]
+    reddit_settings = settings.get_reddit_settings()
+    lang = reddit_settings.get("thread", {}).get("post_lang")
     lang_map = {
         "en-US": "en",
         "en-UK": "en",
