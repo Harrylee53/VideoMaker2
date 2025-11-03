@@ -421,6 +421,151 @@ cp config/BackgroundConfig.toml shared_config/
 3. **CI/CD**: Use environment variables to override specific settings
 4. **Team Collaboration**: Share templates, keep instance files private
 
+## Daily Workflows
+
+### Command-Line Operations
+
+#### Point to custom config directory
+
+Use the `--config` flag to specify any config directory or legacy file:
+
+```bash
+# Modular directory
+python main.py --config config
+python main.py --config /path/to/custom/config
+
+# Legacy file
+python main.py --config config.toml
+python main.py --config /path/to/my-config.toml
+```
+
+#### Skip migration prompts
+
+If you want to use legacy config.toml without being prompted to migrate:
+
+```bash
+python main.py --no-migration-prompt
+```
+
+#### Auto-detect configuration
+
+When no `--config` flag is passed, the system auto-detects:
+
+```bash
+python main.py  # Checks for modular files first, falls back to config.toml
+```
+
+#### Edit individual modules
+
+In modular mode, edit only the files you need:
+
+```bash
+# Edit TTS settings
+nano config/TTSConfig.toml
+
+# Edit Reddit credentials
+nano config/RedditConfig.toml
+
+# Run with updated config
+python main.py --config config
+```
+
+#### Copy templates for fresh start
+
+```bash
+# Copy all templates
+cp config/templates/*.toml config/
+
+# Or copy specific modules
+cp config/templates/TTSConfig.toml config/
+cp config/templates/RedditConfig.toml config/
+```
+
+### GUI Workflows
+
+#### Per-Tab Saving
+
+The GUI maps each tab to one or more configuration modules:
+
+| GUI Tab | Module File(s) |
+|---------|----------------|
+| Configuration | `App.toml`, `VideoGeneratorConfig.toml` |
+| TTS Models | `TTSConfig.toml` |
+| Video Generator | `VideoGeneratorConfig.toml` |
+| Backgrounds | `BackgroundConfig.toml` |
+| Compilation Generator | `CompilationsConfig.toml` |
+| Uploads | `UploadConfig.toml` |
+| (Other tabs) | `RedditConfig.toml` (for Reddit settings) |
+
+**Save behavior:**
+- Clicking **Save** in a tab writes only the relevant module file(s)
+- Other modules remain untouched
+- Changes are immediately visible to CLI tools and manual editors
+- Each save creates a `.toml.backup` file
+
+#### Starting the GUI
+
+```bash
+# Auto-detect config mode
+python GUInew_optimized.py
+
+# Use specific config directory
+python GUInew_optimized.py --config config
+
+# Use legacy config
+python GUInew_optimized.py --config config.toml
+```
+
+#### Migration Dialog
+
+When you start the GUI with a legacy `config.toml`:
+1. A dialog appears offering to migrate
+2. Click **Yes** to migrate automatically
+3. The GUI restarts in modular mode
+4. Each tab now saves to its dedicated module file
+
+#### Import/Export
+
+- **Import**: Load settings from a legacy `config.toml` or modular directory
+- **Export**: Save current settings to a new location
+- Both operations detect the source format automatically
+
+### Editing Multiple Modules
+
+You can edit multiple modules simultaneously:
+
+```python
+from config.manager import ConfigManager
+
+manager = ConfigManager("config")
+config = manager.load()
+
+# Update TTS settings
+config["settings"]["tts"]["voice_choice"] = "elevenlabs"
+
+# Update background settings
+config["settings"]["background"]["background_video"] = "gta"
+
+# Save all changes (only affected modules are written)
+manager.save(config)
+```
+
+### Working with Custom Paths
+
+All tools support custom config locations:
+
+```bash
+# CLI with custom path
+python main.py --config /home/user/mybot/config
+
+# GUI with custom path
+python GUInew_optimized.py --config /home/user/mybot/config
+
+# Migration with custom paths
+python -m config.migrate --config /path/to/config.toml \
+                          --config-dir /path/to/output
+```
+
 ## Examples
 
 ### Example 1: Load and Modify TTS Settings

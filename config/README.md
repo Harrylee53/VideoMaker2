@@ -1,10 +1,12 @@
 # Modular Configuration System
 
-This directory contains the new modular configuration system for the Reddit Video Maker Bot.
+This directory contains the modular configuration system for the Reddit Video Maker Bot.
 
 ## Overview
 
 The modular configuration system splits the monolithic `config.toml` file into separate, logical modules for better organization and maintainability. This system maintains **full backward compatibility** with the existing `config.toml` file.
+
+All tools (CLI, GUI, migration scripts) auto-detect whether to use legacy or modular mode based on the path passed to `--config` or the presence of module files on disk.
 
 ## Module Structure
 
@@ -12,13 +14,13 @@ Configuration is split into the following modules:
 
 ### 1. **App.toml**
 General application settings and directory paths.
-- Settings: allow_nsfw, theme, times_to_run, opacity, storymode, resolution, zoom, channel_name
-- Paths: uploaded_dir
+- **Settings**: allow_nsfw, theme, times_to_run, opacity, storymode, resolution, zoom, channel_name
+- **Paths**: uploaded_dir
 
 ### 2. **VideoGeneratorConfig.toml**
 Playwright browser and GPU encoding settings.
-- Playwright: browser reuse, launch timeout
-- GPU: encoder selection (cpu, nvidia, amd, intel)
+- **Playwright**: browser reuse, launch timeout
+- **GPU**: encoder selection (cpu, nvidia, amd, intel)
 
 ### 3. **TTSConfig.toml**
 All text-to-speech settings and engine-specific configurations.
@@ -28,9 +30,9 @@ All text-to-speech settings and engine-specific configurations.
 
 ### 4. **RedditConfig.toml**
 Reddit API credentials, thread selection, and AI filtering.
-- Credentials: client_id, client_secret, username, password, 2FA
-- Thread settings: subreddit, post selection, comment filtering
-- AI similarity filtering
+- **Credentials**: client_id, client_secret, username, password, 2FA
+- **Thread settings**: subreddit, post selection, comment filtering
+- **AI similarity filtering**: enable/disable, keyword matching
 
 ### 5. **BackgroundConfig.toml**
 Background video and audio settings.
@@ -76,28 +78,91 @@ To use modular configuration:
    python main.py  # Will auto-detect modular files in config/
    ```
 
+3. **Option 3: Use a custom path**
+   ```bash
+   python main.py --config /path/to/your/config
+   ```
+
+4. **Stay on legacy without prompts**
+   ```bash
+   python main.py --no-migration-prompt --config config.toml
+   ```
+
+## Daily Workflow
+
+### CLI
+
+- Auto-detect configuration:
+  ```bash
+  python main.py
+  ```
+- Run with a specific config directory or legacy file:
+  ```bash
+  python main.py --config config         # modular directory
+  python main.py --config config.toml    # legacy file
+  python main.py --config /custom/config # custom directory
+  ```
+- Trigger migration manually:
+  ```bash
+  python main.py --migrate-config
+  ```
+- Copy fresh templates:
+  ```bash
+  cp config/templates/*.toml config/
+  ```
+
+### GUI
+
+- Launch the GUI (auto-detect mode):
+  ```bash
+  python GUInew_optimized.py
+  ```
+- Launch with a specific path:
+  ```bash
+  python GUInew_optimized.py --config config
+  python GUInew_optimized.py --config config.toml
+  ```
+- Migration prompt appears automatically if a legacy file is detected.
+- Each tab saves only the module it manages (for example, the **TTS Models** tab writes `TTSConfig.toml`).
+- Backups (`.toml.backup`) are created on every save to protect your changes.
+- Use **File → Open Config Folder** to inspect or edit module files directly.
+
 ## Migration
 
 ### Automatic Migration
 
-A migration script is provided to convert your existing `config.toml` to modular format:
+The built-in migration utility handles converting legacy `config.toml` to modular files:
+
+```bash
+# Interactive CLI migration
+python main.py --migrate-config
+
+# Or use the migration module directly
+python -m config.migrate
+
+# Non-interactive (for automation)
+python -m config.migrate --non-interactive
+
+# Check if migration is needed
+python -m config.migrate --check-only
+```
+
+See [MIGRATION.md](../MIGRATION.md) for detailed migration instructions and options.
+
+### Programmatic Migration
 
 ```python
-from config.manager import ConfigManager
-from pathlib import Path
-import toml
+from config.migrate import migrate_config, check_needs_migration
 
-# Load existing config
-config = toml.load("config.toml")
-
-# Create manager in modular mode
-manager = ConfigManager("config")
-manager.is_modular = True
-manager.config_dir = Path("config")
-manager.unified_config = config
-
-# Save as modular files
-manager.save(config)
+# Check if migration is needed
+if check_needs_migration("config.toml", "config"):
+    # Perform migration
+    success = migrate_config(
+        legacy_path="config.toml",
+        config_dir="config",
+        interactive=False,
+        verbose=True
+    )
 ```
 
 ### Manual Migration
@@ -136,7 +201,10 @@ manager.save(config)
 
 - `load()` - Load configuration in appropriate mode
 - `save(config)` - Save configuration to appropriate location(s)
-- `get_section(path)` - Get specific configuration section
+- `get_module(key)` - Get individual module data
+- `update_module(key, data)` - Update module in memory
+- `save_module(key, data)` - Persist single module to disk
+- `get_section(path)` - Get specific configuration section by dot path (e.g., "settings.tts")
 - `restore_module_from_backup(module_key)` - Restore a module from backup
 - `create_module_from_template(module_key)` - Create module from template
 
