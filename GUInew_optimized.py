@@ -2076,6 +2076,14 @@ class OptimizedRedditVideoMakerGUI:
             return
         self._migration_offered = True
         
+        # Check if migration is needed
+        try:
+            from config.migrate import check_needs_migration
+            if not check_needs_migration(CONFIG_FILE, str(CONFIG_DIR)):
+                return
+        except Exception:
+            pass  # Continue with dialog
+        
         # Check if user wants to migrate
         response = messagebox.askyesno(
             "Migrate to Modular Configuration?",
@@ -2093,42 +2101,35 @@ class OptimizedRedditVideoMakerGUI:
             self._migrate_to_modular()
             
     def _migrate_to_modular(self):
-        """Migrate current config to modular format."""
+        """Migrate current config to modular format using the migration utility."""
         try:
-            if not self.config_manager:
-                raise Exception("ConfigManager not initialized")
-                
-            # Create config directory
-            CONFIG_DIR.mkdir(parents=True, exist_ok=True)
+            # Import migration utility
+            from config.migrate import migrate_config
             
-            # Switch to modular mode
-            old_mode = self.config_manager.is_modular
-            self.config_manager.is_modular = True
-            self.config_manager.config_dir = CONFIG_DIR
+            # Run migration with non-interactive mode
+            success = migrate_config(
+                legacy_path=CONFIG_FILE,
+                config_dir=str(CONFIG_DIR),
+                interactive=False,
+                verbose=False
+            )
             
-            # Save current config in modular format
-            if self.config_manager.save(self.config):
-                # Backup original
-                backup_path = Path(CONFIG_FILE).with_suffix('.toml.backup')
-                if Path(CONFIG_FILE).exists():
-                    import shutil
-                    shutil.copy2(CONFIG_FILE, backup_path)
-                    
+            if success:
                 messagebox.showinfo(
                     "Migration Successful",
                     f"Configuration migrated to modular format!\n\n"
-                    f"New config location: {CONFIG_DIR}\n"
-                    f"Original backed up to: {backup_path}\n\n"
-                    f"You can now safely delete config.toml if desired."
+                    f"New config location: {CONFIG_DIR}/\n"
+                    f"Original backed up to: {Path(CONFIG_FILE).with_suffix('.toml.backup')}\n\n"
+                    f"Reloading configuration..."
                 )
                 self.add_log("Successfully migrated to modular configuration", level="success")
                 
                 # Reinitialize ConfigManager in modular mode
                 self.config_manager = ConfigManager(str(CONFIG_DIR))
+                # Reload config
+                self.load_config()
             else:
-                # Restore old mode on failure
-                self.config_manager.is_modular = old_mode
-                raise Exception("Failed to save modular configuration")
+                raise Exception("Migration utility returned failure")
                 
         except Exception as e:
             messagebox.showerror("Migration Failed", f"Failed to migrate configuration:\n{e}")

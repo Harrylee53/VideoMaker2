@@ -9,49 +9,12 @@ from subprocess import Popen
 from typing import NoReturn
 import re
 
-from prawcore import ResponseException
-from utils.videos import save_data
-
-from reddit.subreddit import get_subreddit_threads
-from utils import settings
-from utils.cleanup import cleanup
-from utils.console import print_markdown, print_step, print_substep
-from utils.ffmpeg_install import ffmpeg_install
-from utils.id import id
-from utils.version import checkversion
-from video_creation.background import (
-    chop_background,
-    download_background_audio,
-    download_background_video,
-    get_background_config,
-)
-from video_creation.final_video import make_final_video
-from video_creation.screenshot_downloader import get_screenshots_of_reddit_posts
-from video_creation.voices import save_text_to_mp3
+from config.migrate import migrate_config, check_needs_migration
 
 __VERSION__ = "3.3.0"
 
 # Print simple welcome message instead of ASCII art
 print("Reddit Video Maker Bot")
-
-# Safe printing functions to handle encoding errors
-def safe_print_markdown(text):
-    try:
-        print_markdown(text)
-    except UnicodeEncodeError:
-        print(text.replace("#", "").strip())
-
-def safe_print_substep(text, style=""):
-    try:
-        print_substep(text, style=style)
-    except UnicodeEncodeError:
-        clean_text = re.sub(r':\w+:', '', text)
-        print(clean_text)
-
-safe_print_markdown(
-    "### Thanks for using this tool! Feel free to contribute to this project on GitHub! If you have any questions, feel free to join my Discord server or submit a GitHub issue. You can find solutions to many common problems in the documentation: https://reddit-video-maker-bot.netlify.app/        "
-)
-checkversion(__VERSION__)
 
 def main(POST_ID=None) -> None:
     global redditid, reddit_object
@@ -131,9 +94,112 @@ def shutdown() -> NoReturn:
 if __name__ == "__main__":
     # Parse command line arguments
     parser = argparse.ArgumentParser(description="Reddit Video Maker Bot")
-    parser.add_argument("--config", default="config.toml", help="Path to config.toml")
+    parser.add_argument("--config", default="config.toml", help="Path to config.toml or config directory")
     parser.add_argument("--times-to-run", type=int, help="Number of videos to generate")
+    parser.add_argument("--migrate-config", action="store_true", help="Migrate legacy config.toml to modular format")
+    parser.add_argument("--no-migration-prompt", action="store_true", help="Skip migration prompt and use existing config")
     args = parser.parse_args()
+    
+    # Resolve configuration paths
+    directory = Path().absolute()
+    config_input = args.config if args.config else "config.toml"
+    config_path_obj = Path(config_input)
+    if not config_path_obj.is_absolute():
+        config_path_obj = directory / config_path_obj
+    config_dir_obj = config_path_obj.parent / "config" if config_path_obj.suffix == ".toml" else config_path_obj
+    
+    # Handle migration flag
+    if args.migrate_config:
+        success = migrate_config(
+            legacy_path=str(config_path_obj),
+            config_dir=str(config_dir_obj),
+            interactive=True,
+            verbose=True
+        )
+        sys.exit(0 if success else 1)
+    
+    # Check if migration is needed and prompt user (unless disabled)
+    if not args.no_migration_prompt and config_path_obj.suffix == ".toml":
+        if check_needs_migration(str(config_path_obj), str(config_dir_obj)):
+            try:
+                from rich.console import Console
+                from rich.prompt import Confirm
+                console = Console()
+                
+                console.print("\n[bold yellow]⚠ Migration Available[/bold yellow]")
+                console.print("You're using the legacy [cyan]config.toml[/cyan] file.")
+                console.print("A new modular config system is available that offers better organization.\n")
+                
+                if Confirm.ask("Would you like to migrate to the modular config system now?", default=False):
+                    console.print()
+                    success = migrate_config(
+                        legacy_path=str(config_path_obj),
+                        config_dir=str(config_dir_obj),
+                        interactive=False,
+                        verbose=False
+                    )
+                    if success:
+                        console.print("\n[green]Continue running with modular config? (Otherwise uses legacy config)[/green]")
+                        if Confirm.ask("Use modular config now?", default=True):
+                            config_path_obj = config_dir_obj
+                            args.config = str(config_path_obj)
+                else:
+                    console.print("[dim]Tip: You can migrate later with: [cyan]python main.py --migrate-config[/cyan][/dim]")
+            except KeyboardInterrupt:
+                print("\nSkipping migration prompt...")
+            except Exception as e:
+                print(f"Migration prompt error (continuing with legacy config): {e}")
+    
+    # Recompute config directory in case selection changed
+    if config_path_obj.is_dir():
+        config_dir_obj = config_path_obj
+    else:
+        config_dir_obj = config_path_obj.parent / "config"
+    
+    # Now import the rest of the modules after migration logic
+    global ResponseException, save_data, get_subreddit_threads, settings, cleanup
+    global print_markdown, print_step, print_substep, ffmpeg_install, id
+    global checkversion, chop_background, download_background_audio
+    global download_background_video, get_background_config
+    global make_final_video, get_screenshots_of_reddit_posts, save_text_to_mp3
+
+    from prawcore import ResponseException
+    from utils.videos import save_data
+    from reddit.subreddit import get_subreddit_threads
+    from utils import settings
+    from utils.cleanup import cleanup
+    from utils.console import print_markdown, print_step, print_substep
+    from utils.ffmpeg_install import ffmpeg_install
+    from utils.id import id
+    from utils.version import checkversion
+    from video_creation.background import (
+        chop_background,
+        download_background_audio,
+        download_background_video,
+        get_background_config,
+    )
+    from video_creation.final_video import make_final_video
+    from video_creation.screenshot_downloader import get_screenshots_of_reddit_posts
+    from video_creation.voices import save_text_to_mp3
+    
+    # Safe printing functions to handle encoding errors
+    def safe_print_markdown(text):
+        try:
+            print_markdown(text)
+        except UnicodeEncodeError:
+            print(text.replace("#", "").strip())
+
+    def safe_print_substep(text, style=""):
+        try:
+            print_substep(text, style=style)
+        except UnicodeEncodeError:
+            clean_text = re.sub(r':\w+:', '', text)
+            print(clean_text)
+
+    safe_print_markdown(
+        "### Thanks for using this tool! Feel free to contribute to this project on GitHub! If you have any questions, feel free to join my Discord server or submit a GitHub issue. You can find solutions to many common problems in the documentation: https://reddit-video-maker-bot.netlify.app/        "
+    )
+    checkversion(__VERSION__)
 
     if sys.version_info.major != 3 or sys.version_info.minor not in [10, 11]:
         print(
@@ -143,15 +209,11 @@ if __name__ == "__main__":
 
     ffmpeg_install()
 
-    directory = Path().absolute()
-    config_path = args.config if args.config else "config.toml"
-
-    config_file_path = Path(config_path)
-    if not config_file_path.is_absolute():
-        config_file_path = directory / config_path
+    # Use the resolved config path from earlier
+    config_path = str(config_path_obj)
 
     config_loaded = settings.check_toml(
-        f"{directory}/utils/.config.template.toml", str(config_file_path)
+        f"{directory}/utils/.config.template.toml", config_path
     )
     if not config_loaded:
         sys.exit()
