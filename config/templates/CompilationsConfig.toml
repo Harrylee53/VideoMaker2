@@ -1,0 +1,33 @@
+# Compilations Configuration
+# Video compilation settings
+
+enabled = true
+source_dir = "results"
+output_dir = "compilations"
+temp_dir = "compilations/temp"
+video_extensions = ["mp4", "mov", "mkv", "avi", "webm"]
+selection_mode = "manual"  # Options: manual, all
+respect_chronological = true
+max_clips = 0  # 0 = unlimited
+intro_default_path = "assets/intro/default_intro.mp4"
+intro_custom_path = ""
+pause_seconds = 0.2
+target_width = 1080
+target_height = 1920
+target_fps = 30
+letterbox = true
+use_crf = true
+crf = 20
+bitrate = "6M"
+audio_bitrate = "128k"
+compilation_encoder = "cpu"
+fast_ffmpeg = true
+decode_hw = "auto"
+nvenc_preset = "p3"
+nvenc_cq = 20
+nvenc_rc_lookahead = 20
+nvenc_b_frames = 2
+gop = 90
+encoder_preset = "Balanced"
+generate_videos_before_compilation = false
+video_generation_count = 5

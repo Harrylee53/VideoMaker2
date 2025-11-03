@@ -1,6 +1,3 @@
-# Reddit Video Maker Bot Configuration
-# This file was restored from backup and merged with all required sections
-
 [ai]
 ai_similarity_enabled = false
 ai_similarity_keywords = ""
@@ -17,6 +14,50 @@ resolution_w = 1080
 resolution_h = 1920
 zoom = 1
 channel_name = "Scazzer Clips"
+
+[compilations]
+enabled = true
+source_dir = "results"
+output_dir = "compilations"
+temp_dir = "compilations/temp"
+video_extensions = "['mp4', 'mov', 'mkv']"
+selection_mode = "all"
+selected_files = "[]"
+respect_chronological = true
+max_clips = 0
+intro_default_path = "assets/intro/default_intro.mp4"
+intro_custom_path = ""
+pause_seconds = 0.2
+target_width = 1080
+target_height = 1920
+target_fps = 30
+letterbox = true
+use_crf = true
+crf = 18
+bitrate = "8M"
+audio_bitrate = "192k"
+preset = "medium"
+fast_ffmpeg = true
+decode_hw = "cuda"
+nvenc_preset = "p1"
+nvenc_cq = 23
+nvenc_rc_lookahead = 8
+nvenc_b_frames = 2
+gop = 60
+generate_videos_before_compilation = true
+video_format = "tiktok"
+encoder_preset = "Balanced"
+video_generation_count = 2
+default_compilation_size = 2
+transition_type = "tv_color_bars"
+selected_transition_path = ""
+tv_noise_intensity = 30
+tv_beep_frequency = 1000
+tv_beep_duration = 0.2
+tv_transition_duration = 0.5
+
+[paths]
+uploaded_dir = "uploaded"
 
 [settings.background]
 background_video = "coffe-booth"
@@ -70,47 +111,6 @@ min_comment_length = 1
 post_lang = "English"
 min_comments = 20
 
-[compilations]
-enabled = true
-source_dir = "results"
-output_dir = "compilations"
-temp_dir = "compilations/temp"
-video_extensions = "['mp4', 'mov', 'mkv']"
-selection_mode = "all"
-selected_files = "[]"
-respect_chronological = true
-max_clips = 0
-intro_default_path = "assets/intro/default_intro.mp4"
-intro_custom_path = ""
-pause_seconds = 0.2
-target_width = 1080
-target_height = 1920
-target_fps = 30
-letterbox = true
-use_crf = true
-crf = 18
-bitrate = "8M"
-audio_bitrate = "192k"
-preset = "medium"
-fast_ffmpeg = true
-decode_hw = "cuda"
-nvenc_preset = "p1"
-nvenc_cq = 23
-nvenc_rc_lookahead = 8
-nvenc_b_frames = 2
-gop = 60
-generate_videos_before_compilation = true
-video_format = "tiktok"
-encoder_preset = "Balanced"
-video_generation_count = 2
-default_compilation_size = 2
-transition_type = "tv_color_bars"
-selected_transition_path = ""
-tv_noise_intensity = 30
-tv_beep_frequency = 1000
-tv_beep_duration = 0.2
-tv_transition_duration = 0.5
-
 [uploads.tiktok]
 session_id = "e48d90e31b40fb694f495ed117db9b3d"
 profile_dir = "profiles/tiktok"
@@ -118,6 +118,3 @@ default_hashtags = "['reddit', 'redditstories', 'storytime', 'fyp']"
 max_hashtags = 5
 schedule_timezone = "local"
 visibility = "public"
-
-[paths]
-uploaded_dir = "uploaded"

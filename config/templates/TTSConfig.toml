@@ -1,0 +1,34 @@
+# TTS (Text-to-Speech) Configuration
+# All text-to-speech settings and engine-specific configurations
+
+voice_choice = "googletranslate"  # Options: googletranslate, tiktok, elevenlabs, awspolly, streamlabspolly, pyttsx, piper
+random_voice = false
+
+# ElevenLabs settings
+elevenlabs_voice_name = "Adam"
+elevenlabs_api_key = ""
+
+# AWS Polly settings
+aws_polly_voice = "Joey"
+
+# StreamLabs Polly settings
+streamlabs_polly_voice = "Matthew"
+
+# TikTok settings
+tiktok_voice = "en_us_ghostface"
+tiktok_sessionid = ""
+
+# Pyttsx settings
+python_voice = 1
+py_voice_num = 2
+
+# Piper settings
+piper_model = "en_US-ryan-high.onnx"
+piper_executable = "piper"
+
+# Advanced TTS settings
+parallel_synthesis = false  # Enable parallel TTS synthesis (compatible engines only)
+max_workers = 4  # Number of concurrent TTS threads (when parallel_synthesis is true)
+retry_attempts = 3  # Number of retry attempts for failed TTS jobs
+no_emojis = false  # Remove emojis from text before TTS
+silence_duration = 0.5  # Duration of silence between audio clips in seconds

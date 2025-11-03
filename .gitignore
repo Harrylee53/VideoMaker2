@@ -265,3 +265,8 @@ tiktok/
 *.ogg
 *.mpg
 *.mpeg
+
+# Modular config instance files
+config/*.toml
+config/*.toml.backup
+config/*.toml.tmp
