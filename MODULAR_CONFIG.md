@@ -65,7 +65,20 @@ python main.py
 
 ### Automatic Migration
 
-Use the migration script to convert your existing `config.toml`:
+#### Option 1: Built-in CLI Flag
+
+Run the bot with the `--migrate-config` flag to launch the guided migration utility:
+
+```bash
+python main.py --migrate-config
+```
+
+This creates a backup of `config.toml`, splits it into per-module TOML files under `config/`,
+and fills any missing settings from the bundled templates.
+
+#### Option 2: Migration Script Example
+
+If you prefer a standalone script, use the following example:
 
 ```python
 #!/usr/bin/env python3
