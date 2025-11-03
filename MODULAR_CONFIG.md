@@ -1,0 +1,505 @@
+# Modular Configuration System
+
+## Overview
+
+The Reddit Video Maker Bot now supports a modular configuration system that splits the monolithic `config.toml` into separate, logical module files. This improves organization, maintainability, and makes it easier to manage complex configurations.
+
+**Important:** The system maintains **100% backward compatibility**. Your existing `config.toml` continues to work without any changes required.
+
+## Why Modular Configuration?
+
+### Benefits
+
+- **Better Organization**: Related settings are grouped together in dedicated files
+- **Easier Management**: Smaller, focused files are easier to understand and modify
+- **Clear Separation**: Different aspects of configuration (Reddit, TTS, Background, etc.) are cleanly separated
+- **Version Control Friendly**: Smaller files produce cleaner diffs and make collaboration easier
+- **Independent Updates**: Update specific modules without touching unrelated settings
+- **Future-Ready**: Supports plugin architecture and advanced configuration management
+
+## Module Structure
+
+The configuration is split into 7 modules:
+
+| Module | File | Contains |
+|--------|------|----------|
+| **App** | `App.toml` | General settings (theme, resolution, etc.) and paths |
+| **Video Generator** | `VideoGeneratorConfig.toml` | Playwright and GPU settings |
+| **TTS** | `TTSConfig.toml` | All TTS engines and voice settings |
+| **Reddit** | `RedditConfig.toml` | Reddit API credentials and thread settings |
+| **Background** | `BackgroundConfig.toml` | Background video/audio settings |
+| **Compilations** | `CompilationsConfig.toml` | Video compilation settings |
+| **Upload** | `UploadConfig.toml` | Upload platform configurations |
+
+## Quick Start
+
+### Using Legacy Configuration (Default)
+
+Nothing changes! Continue using your `config.toml`:
+
+```bash
+python main.py
+# or explicitly
+python main.py --config config.toml
+```
+
+### Using Modular Configuration
+
+**Option 1: Point to config directory**
+
+```bash
+python main.py --config config
+```
+
+**Option 2: Remove or rename config.toml**
+
+```bash
+# Backup your existing config
+mv config.toml config.toml.backup
+
+# The system will auto-detect modular files
+python main.py
+```
+
+## Migration Guide
+
+### Automatic Migration
+
+Use the migration script to convert your existing `config.toml`:
+
+```python
+#!/usr/bin/env python3
+"""Migrate legacy config.toml to modular format"""
+
+import sys
+import shutil
+from pathlib import Path
+import toml
+from config.manager import ConfigManager
+
+def migrate_config():
+    config_file = Path("config.toml")
+    config_dir = Path("config")
+    
+    if not config_file.exists():
+        print("Error: config.toml not found")
+        return False
+    
+    # Create config directory
+    config_dir.mkdir(exist_ok=True)
+    
+    # Load existing config
+    config = toml.load(config_file)
+    
+    # Create manager in modular mode
+    manager = ConfigManager(str(config_file))
+    manager.is_modular = True
+    manager.config_dir = config_dir
+    manager.unified_config = config
+    
+    # Save as modular files
+    if manager.save(config):
+        print("✓ Configuration migrated successfully!")
+        
+        # Backup original
+        backup = config_file.with_suffix('.toml.backup')
+        shutil.copy2(config_file, backup)
+        print(f"✓ Original backed up to: {backup}")
+        
+        return True
+    else:
+        print("✗ Migration failed")
+        return False
+
+if __name__ == "__main__":
+    sys.exit(0 if migrate_config() else 1)
+```
+
+Save this as `migrate_config.py` and run:
+
+```bash
+python migrate_config.py
+```
+
+### Manual Migration
+
+1. **Copy templates**:
+   ```bash
+   cp config/templates/*.toml config/
+   ```
+
+2. **Fill in your settings**: Edit each file in `config/` with your values
+
+3. **Test the configuration**:
+   ```bash
+   python main.py --config config
+   ```
+
+## Module Details
+
+### App.toml
+
+General application settings:
+
+```toml
+[settings]
+allow_nsfw = false
+theme = "dark"  # Options: dark, light, transparent
+times_to_run = 1
+opacity = 0.9
+storymode = false
+storymodemethod = 1
+storymode_max_length = 1000
+resolution_w = 1080
+resolution_h = 1920
+zoom = 1.0
+channel_name = "Reddit Tales"
+
+[paths]
+uploaded_dir = "uploaded"
+```
+
+### VideoGeneratorConfig.toml
+
+Browser and GPU settings:
+
+```toml
+[playwright]
+reuse_browser = false
+launch_timeout = 30000
+
+[gpu]
+encoder = "cpu"  # Options: cpu, nvidia, amd, intel
+```
+
+### TTSConfig.toml
+
+All TTS engines and settings:
+
+```toml
+voice_choice = "googletranslate"
+random_voice = false
+
+# Engine-specific settings
+elevenlabs_voice_name = "Adam"
+elevenlabs_api_key = ""
+aws_polly_voice = "Joey"
+tiktok_voice = "en_us_ghostface"
+tiktok_sessionid = ""
+
+# Advanced settings
+parallel_synthesis = false
+max_workers = 4
+retry_attempts = 3
+no_emojis = false
+silence_duration = 0.5
+```
+
+### RedditConfig.toml
+
+Reddit API and thread selection:
+
+```toml
+[creds]
+client_id = ""
+client_secret = ""
+username = ""
+password = ""
+2fa = false
+
+[thread]
+random = false
+subreddit = "AskReddit"
+post_id = ""
+max_comment_length = 500
+min_comment_length = 1
+post_lang = ""
+min_comments = 20
+
+[ai]
+ai_similarity_enabled = false
+ai_similarity_keywords = ""
+```
+
+### BackgroundConfig.toml
+
+Background video/audio:
+
+```toml
+background_video = "minecraft"
+background_audio = "lofi"
+background_audio_volume = 0.15
+enable_extra_audio = false
+background_thumbnail = false
+background_thumbnail_font_family = "arial"
+background_thumbnail_font_size = 96
+background_thumbnail_font_color = "255,255,255"
+```
+
+### CompilationsConfig.toml
+
+Video compilation settings:
+
+```toml
+enabled = true
+source_dir = "results"
+output_dir = "compilations"
+temp_dir = "compilations/temp"
+selection_mode = "manual"
+max_clips = 0
+target_width = 1080
+target_height = 1920
+# ... and many more encoding options
+```
+
+### UploadConfig.toml
+
+Platform upload settings:
+
+```toml
+[tiktok]
+profile_dir = "profiles/tiktok"
+visibility = "public"
+max_hashtags = 8
+default_hashtags = ["reddit", "redditstories", "fyp"]
+```
+
+## ConfigManager API
+
+The `ConfigManager` class handles both modes automatically:
+
+```python
+from config.manager import ConfigManager
+
+# Initialize (auto-detects mode)
+manager = ConfigManager("config.toml")  # or "config"
+
+# Check mode
+print(f"Using {'modular' if manager.is_modular else 'legacy'} mode")
+
+# Load configuration
+config = manager.load()
+
+# Access specific sections
+tts_config = manager.get_section("settings.tts")
+reddit_creds = manager.get_section("reddit.creds")
+
+# Save configuration
+manager.unified_config = config
+manager.save(config)
+```
+
+### Key Methods
+
+- **`load()`** - Load configuration (automatically detects mode)
+- **`save(config)`** - Save to appropriate location(s)
+- **`get_section(path)`** - Get specific section (e.g., "settings.tts")
+- **`restore_module_from_backup(module_key)`** - Restore from backup
+- **`create_module_from_template(module_key)`** - Create from template
+
+## Mode Detection
+
+The system automatically detects which mode to use:
+
+1. **If config path is a directory** → Modular Mode
+2. **If config path is an existing file** → Legacy Mode
+3. **If modular files exist in `config/` directory** → Modular Mode
+4. **Otherwise** → Legacy Mode (default)
+
+## Backward Compatibility
+
+The system is designed to be 100% backward compatible:
+
+✅ Existing `config.toml` works without changes  
+✅ All code accessing `settings.config` works unchanged  
+✅ Legacy validation and defaults preserved  
+✅ Atomic writes and backups maintained  
+✅ No breaking changes to existing workflows  
+
+## Backup Strategy
+
+Both modes maintain backups:
+
+### Legacy Mode
+- `config.toml.backup` - Created before each save
+
+### Modular Mode
+- `App.toml.backup`
+- `TTSConfig.toml.backup`
+- `RedditConfig.toml.backup`
+- etc. - Independent backups per module
+
+## Troubleshooting
+
+### Missing Module Files
+
+If a module file is missing in modular mode:
+1. System logs a warning
+2. Uses empty defaults for that module
+3. Continues loading other modules
+
+### Corrupted Module Files
+
+To restore from backup:
+
+```python
+from config.manager import ConfigManager
+
+manager = ConfigManager("config")
+manager.restore_module_from_backup("tts")  # Restore TTSConfig.toml
+```
+
+### Switching Between Modes
+
+**From legacy to modular:**
+```bash
+# Run migration
+python migrate_config.py
+# Then use modular mode
+python main.py --config config
+```
+
+**From modular to legacy:**
+```bash
+# Just use your original config.toml
+python main.py --config config.toml
+```
+
+## Best Practices
+
+### Version Control
+
+The `.gitignore` is configured to exclude instance files:
+
+```gitignore
+# Modular config instance files
+config/*.toml
+config/*.toml.backup
+config/*.toml.tmp
+```
+
+But includes templates:
+
+```bash
+git add config/templates/*.toml
+git commit -m "Add default config templates"
+```
+
+### Sharing Configurations
+
+**Share templates** (without secrets):
+```bash
+# Copy templates without sensitive data
+cp config/templates/*.toml shared_config/
+```
+
+**Share specific modules:**
+```bash
+# Share only non-sensitive modules
+cp config/App.toml shared_config/
+cp config/BackgroundConfig.toml shared_config/
+# Exclude RedditConfig.toml (contains credentials)
+```
+
+### Development Workflow
+
+1. **Development**: Use modular config for easier editing
+2. **Production**: Can use either mode
+3. **CI/CD**: Use environment variables to override specific settings
+4. **Team Collaboration**: Share templates, keep instance files private
+
+## Examples
+
+### Example 1: Load and Modify TTS Settings
+
+```python
+from config.manager import ConfigManager
+
+# Load config
+manager = ConfigManager("config")
+config = manager.load()
+
+# Modify TTS settings
+config["settings"]["tts"]["voice_choice"] = "elevenlabs"
+config["settings"]["tts"]["elevenlabs_api_key"] = "your-key-here"
+
+# Save changes
+manager.save(config)
+```
+
+### Example 2: Create Module from Template
+
+```python
+from config.manager import ConfigManager
+from pathlib import Path
+
+manager = ConfigManager("config")
+
+# Create missing module from template
+if not (Path("config") / "TTSConfig.toml").exists():
+    manager.create_module_from_template("tts")
+```
+
+### Example 3: Validate Specific Module
+
+```python
+from config.manager import ConfigManager
+from config.validation import module_checks_map
+
+manager = ConfigManager("config")
+tts_config = manager.get_section("settings.tts")
+
+# Get validation rules for TTS module
+tts_checks = module_checks_map["tts"]
+
+# Validate (example)
+for key, rules in tts_checks.items():
+    field_name = key.replace("settings.tts.", "")
+    if field_name in tts_config:
+        value = tts_config[field_name]
+        # Perform validation...
+```
+
+## FAQ
+
+**Q: Do I need to migrate immediately?**  
+A: No! Your existing `config.toml` continues to work. Migrate when convenient.
+
+**Q: Can I switch back to legacy mode?**  
+A: Yes! Just point to your `config.toml` file: `python main.py --config config.toml`
+
+**Q: What if I delete a module file?**  
+A: The system will use defaults for that module and continue working. You can recreate it from templates.
+
+**Q: Are there performance differences?**  
+A: Minimal. Modular mode reads multiple files but the total I/O is similar. Startup time difference is negligible.
+
+**Q: Can I mix modes?**  
+A: No. The system uses either legacy OR modular mode, not both simultaneously.
+
+**Q: How do I share configs without exposing credentials?**  
+A: Share template files from `config/templates/` or copy modules excluding `RedditConfig.toml` and `UploadConfig.toml`.
+
+## Contributing
+
+When adding new configuration options:
+
+1. Add to appropriate template in `config/templates/`
+2. Add validation rules to `config/validation.py`
+3. Update module's checks dictionary
+4. Update this documentation
+5. Test with both legacy and modular modes
+6. Submit PR with tests
+
+## Support
+
+For issues or questions:
+
+1. Check this documentation
+2. Review `config/README.md` for technical details
+3. Check GitHub Issues
+4. Submit a new issue with mode details (legacy/modular)
+
+## License
+
+Same as the main project license.

@@ -1,0 +1,9 @@
+# Upload Configuration
+# Upload platform settings
+
+[tiktok]
+# TikTok upload settings
+profile_dir = "profiles/tiktok"
+visibility = "public"
+max_hashtags = 8
+default_hashtags = ["reddit", "redditstories", "fyp"]

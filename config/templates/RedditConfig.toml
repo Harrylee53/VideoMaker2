@@ -1,0 +1,25 @@
+# Reddit Configuration
+# Reddit API credentials, thread selection, and AI filtering settings
+
+[creds]
+# Reddit API credentials (required)
+client_id = ""
+client_secret = ""
+username = ""
+password = ""
+2fa = false
+
+[thread]
+# Thread selection settings
+random = false
+subreddit = "AskReddit"
+post_id = ""
+max_comment_length = 500
+min_comment_length = 1
+post_lang = ""  # Leave empty for English, or use language codes like "es", "fr", etc.
+min_comments = 20
+
+[ai]
+# AI similarity settings for thread filtering
+ai_similarity_enabled = false
+ai_similarity_keywords = ""
