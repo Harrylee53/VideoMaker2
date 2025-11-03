@@ -373,6 +373,137 @@ class ConfigManager:
                 
         return current
         
+    def get_module(self, module_key: str) -> Optional[Dict]:
+        """
+        Get a specific module's configuration data.
+        
+        Args:
+            module_key: Key identifying the module (e.g., 'app', 'tts', 'reddit')
+            
+        Returns:
+            Module configuration dictionary or None if not found.
+        """
+        if self.is_modular:
+            return self.modules.get(module_key, None)
+        else:
+            # In legacy mode, reconstruct module from unified config
+            if module_key == "app":
+                result = {"settings": {}}
+                if "settings" in self.unified_config:
+                    for key in APP_SETTING_KEYS:
+                        if key in self.unified_config["settings"]:
+                            result["settings"][key] = self.unified_config["settings"][key]
+                if "paths" in self.unified_config:
+                    result["paths"] = self.unified_config["paths"]
+                return result if result["settings"] or "paths" in result else None
+            elif module_key == "tts":
+                return self.unified_config.get("settings", {}).get("tts", None)
+            elif module_key == "reddit":
+                result = {}
+                if "reddit" in self.unified_config:
+                    if "creds" in self.unified_config["reddit"]:
+                        result["creds"] = self.unified_config["reddit"]["creds"]
+                    if "thread" in self.unified_config["reddit"]:
+                        result["thread"] = self.unified_config["reddit"]["thread"]
+                if "ai" in self.unified_config:
+                    result["ai"] = self.unified_config["ai"]
+                return result if result else None
+            elif module_key == "background":
+                return self.unified_config.get("settings", {}).get("background", None)
+            elif module_key == "video_generator":
+                result = {}
+                if "settings" in self.unified_config:
+                    if "playwright" in self.unified_config["settings"]:
+                        result["playwright"] = self.unified_config["settings"]["playwright"]
+                    if "gpu" in self.unified_config["settings"]:
+                        result["gpu"] = self.unified_config["settings"]["gpu"]
+                return result if result else None
+            elif module_key == "compilations":
+                return self.unified_config.get("compilations", None)
+            elif module_key == "upload":
+                return self.unified_config.get("uploads", None)
+        return None
+        
+    def update_module(self, module_key: str, module_data: Dict) -> bool:
+        """
+        Update a specific module's configuration in memory.
+        
+        Args:
+            module_key: Key identifying the module.
+            module_data: New configuration data for this module.
+            
+        Returns:
+            True if successful, False otherwise.
+        """
+        if self.is_modular:
+            self.modules[module_key] = module_data
+        
+        # Update unified config based on module
+        if module_key == "app":
+            if "settings" in module_data:
+                for key, value in module_data["settings"].items():
+                    self.unified_config.setdefault("settings", {})[key] = value
+            if "paths" in module_data:
+                self.unified_config["paths"] = module_data["paths"]
+        elif module_key == "tts":
+            self.unified_config.setdefault("settings", {})["tts"] = module_data
+        elif module_key == "reddit":
+            if "creds" in module_data:
+                self.unified_config.setdefault("reddit", {})["creds"] = module_data["creds"]
+            if "thread" in module_data:
+                self.unified_config.setdefault("reddit", {})["thread"] = module_data["thread"]
+            if "ai" in module_data:
+                self.unified_config["ai"] = module_data["ai"]
+        elif module_key == "background":
+            self.unified_config.setdefault("settings", {})["background"] = module_data
+        elif module_key == "video_generator":
+            if "playwright" in module_data:
+                self.unified_config.setdefault("settings", {})["playwright"] = module_data["playwright"]
+            if "gpu" in module_data:
+                self.unified_config.setdefault("settings", {})["gpu"] = module_data["gpu"]
+        elif module_key == "compilations":
+            self.unified_config["compilations"] = module_data
+        elif module_key == "upload":
+            self.unified_config["uploads"] = module_data
+            
+        return True
+        
+    def save_module(self, module_key: str, module_data: Dict) -> bool:
+        """
+        Persist a single module's configuration to disk.
+        
+        Args:
+            module_key: Key identifying the module.
+            module_data: Configuration data for this module.
+            
+        Returns:
+            True if successful, False otherwise.
+        """
+        if not self.is_modular:
+            raise ValueError("save_module is only available in modular mode")
+        
+        self.update_module(module_key, module_data)
+        return self._save_module(module_key, module_data)
+        
+    def save_modules(self, modules: Dict[str, Dict]) -> bool:
+        """
+        Persist multiple modules' configuration to disk.
+        
+        Args:
+            modules: Mapping of module_key to configuration data.
+            
+        Returns:
+            True if all saves succeed, False otherwise.
+        """
+        if not self.is_modular:
+            raise ValueError("save_modules is only available in modular mode")
+        
+        success = True
+        for module_key, module_data in modules.items():
+            self.update_module(module_key, module_data)
+            success &= self._save_module(module_key, module_data)
+        return success
+        
     def restore_module_from_backup(self, module_key: str) -> bool:
         """
         Restore a module from its backup file.

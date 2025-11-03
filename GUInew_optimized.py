@@ -17,6 +17,28 @@ import platform
 import time
 import tkinter.font as tkfont
 import tkinter.simpledialog as simpledialog
+import copy
+
+# Import ConfigManager for modular config support
+try:
+    from config.manager import ConfigManager, APP_SETTING_KEYS
+    CONFIG_MANAGER_AVAILABLE = True
+except ImportError:
+    CONFIG_MANAGER_AVAILABLE = False
+    APP_SETTING_KEYS = [
+        "allow_nsfw",
+        "theme",
+        "times_to_run",
+        "opacity",
+        "storymode",
+        "storymodemethod",
+        "storymode_max_length",
+        "resolution_w",
+        "resolution_h",
+        "zoom",
+        "channel_name",
+    ]
+    print("Warning: ConfigManager not found. Using legacy config loading.")
 
 # Import Piper Voice Manager
 try:
@@ -44,6 +66,7 @@ except ImportError:
 # Constants - centralized for better maintainability
 BASE_DIR = Path(__file__).resolve().parent
 CONFIG_FILE = str(BASE_DIR / "config.toml")
+CONFIG_DIR = BASE_DIR / "config"
 VIDEO_DATA_FILE = str(BASE_DIR / "video_creation" / "data" / "videos.json")
 RESULTS_BASE_DIR = str(BASE_DIR / "results")
 BACKGROUND_VIDEOS_FILE = Path(__file__).resolve().parent / "utils" / "background_videos.json"
@@ -146,6 +169,9 @@ class OptimizedRedditVideoMakerGUI:
         # Configuration data
         self.template_config = {}
         self.config = {}
+        self.config_manager = None
+        self.module_cache = {}
+        self.pending_module_changes = {}  # Track unsaved changes per module
 
         # UI components
         self.input_widgets = {}
@@ -1956,16 +1982,42 @@ class OptimizedRedditVideoMakerGUI:
     # ==================== CORE FUNCTIONALITY METHODS ====================
 
     def load_config(self):
-        """Load configuration from file."""
+        """Load configuration from file using ConfigManager."""
         try:
-            if Path(CONFIG_FILE).exists():
-                self.config = toml.load(CONFIG_FILE)
-                self.add_log("Config loaded successfully", level="info")
-                self.status_bar.config(text="Config loaded")
+            # Initialize ConfigManager
+            if CONFIG_MANAGER_AVAILABLE:
+                self._init_config_manager()
+                
+            if self.config_manager:
+                # Load using ConfigManager
+                self.config = self.config_manager.load()
+                if self.config_manager.is_modular:
+                    self.add_log("Loaded modular configuration", level="info")
+                    self.status_bar.config(text=f"Config loaded (Modular mode)")
+                    # Cache module data
+                    self.module_cache = {
+                        "app": copy.deepcopy(self.config_manager.get_module("app") or {}),
+                        "tts": copy.deepcopy(self.config_manager.get_module("tts") or {}),
+                        "reddit": copy.deepcopy(self.config_manager.get_module("reddit") or {}),
+                        "background": copy.deepcopy(self.config_manager.get_module("background") or {}),
+                        "video_generator": copy.deepcopy(self.config_manager.get_module("video_generator") or {}),
+                        "compilations": copy.deepcopy(self.config_manager.get_module("compilations") or {}),
+                        "upload": copy.deepcopy(self.config_manager.get_module("upload") or {}),
+                    }
+                else:
+                    self.add_log("Loaded legacy configuration", level="info")
+                    self.status_bar.config(text="Config loaded (Legacy mode)")
             else:
-                self.config = {}
-                self.add_log("Config file not found, using defaults", level="warning")
-                self.status_bar.config(text="No config file found")
+                # Fallback to legacy loading
+                if Path(CONFIG_FILE).exists():
+                    self.config = toml.load(CONFIG_FILE)
+                    self.add_log("Config loaded successfully (legacy mode)", level="info")
+                    self.status_bar.config(text="Config loaded")
+                else:
+                    self.config = {}
+                    self.add_log("Config file not found, using defaults", level="warning")
+                    self.status_bar.config(text="No config file found")
+                    
         except Exception as e:
             messagebox.showerror("Error", f"Error loading config: {e}")
             self.add_log(f"Error loading config: {e}", level="error")
@@ -1980,11 +2032,204 @@ class OptimizedRedditVideoMakerGUI:
                 self.add_log("Template config not found. UI may not have all options.", level="warning")
         except Exception as e:
             self.add_log(f"Error loading template config: {e}", level="error")
-            self.config = {}
 
         self.build_config_ui()
         self.refresh_fields()
         self._update_credential_status()
+        
+    def _init_config_manager(self):
+        """Initialize or reinitialize ConfigManager."""
+        try:
+            # Check if modular config exists
+            if CONFIG_DIR.exists() and CONFIG_DIR.is_dir():
+                # Check for at least one modular file
+                has_modular = any((CONFIG_DIR / f).exists() for f in [
+                    "App.toml", "TTSConfig.toml", "RedditConfig.toml",
+                    "BackgroundConfig.toml", "VideoGeneratorConfig.toml",
+                    "CompilationsConfig.toml", "UploadConfig.toml"
+                ])
+                
+                if has_modular:
+                    self.config_manager = ConfigManager(str(CONFIG_DIR))
+                    return
+            
+            # Check for legacy config.toml
+            if Path(CONFIG_FILE).exists():
+                self.config_manager = ConfigManager(CONFIG_FILE)
+                # Offer migration if legacy file exists
+                self._offer_migration()
+            else:
+                # No config found, create default modular setup
+                self.config_manager = ConfigManager(str(CONFIG_DIR))
+                
+        except Exception as e:
+            self.add_log(f"Failed to initialize ConfigManager: {e}", level="error")
+            self.config_manager = None
+            
+    def _offer_migration(self):
+        """Offer to migrate legacy config to modular format."""
+        if not self.config_manager or self.config_manager.is_modular:
+            return
+            
+        # Only offer once per session
+        if hasattr(self, '_migration_offered'):
+            return
+        self._migration_offered = True
+        
+        # Check if user wants to migrate
+        response = messagebox.askyesno(
+            "Migrate to Modular Configuration?",
+            "You are using a legacy config.toml file.\n\n"
+            "Would you like to migrate to the new modular configuration system?\n\n"
+            "Benefits:\n"
+            "• Better organization (separate files per feature)\n"
+            "• Easier version control\n"
+            "• Per-module saves (less conflicts)\n\n"
+            "Your current config.toml will be backed up.",
+            icon='question'
+        )
+        
+        if response:
+            self._migrate_to_modular()
+            
+    def _migrate_to_modular(self):
+        """Migrate current config to modular format."""
+        try:
+            if not self.config_manager:
+                raise Exception("ConfigManager not initialized")
+                
+            # Create config directory
+            CONFIG_DIR.mkdir(parents=True, exist_ok=True)
+            
+            # Switch to modular mode
+            old_mode = self.config_manager.is_modular
+            self.config_manager.is_modular = True
+            self.config_manager.config_dir = CONFIG_DIR
+            
+            # Save current config in modular format
+            if self.config_manager.save(self.config):
+                # Backup original
+                backup_path = Path(CONFIG_FILE).with_suffix('.toml.backup')
+                if Path(CONFIG_FILE).exists():
+                    import shutil
+                    shutil.copy2(CONFIG_FILE, backup_path)
+                    
+                messagebox.showinfo(
+                    "Migration Successful",
+                    f"Configuration migrated to modular format!\n\n"
+                    f"New config location: {CONFIG_DIR}\n"
+                    f"Original backed up to: {backup_path}\n\n"
+                    f"You can now safely delete config.toml if desired."
+                )
+                self.add_log("Successfully migrated to modular configuration", level="success")
+                
+                # Reinitialize ConfigManager in modular mode
+                self.config_manager = ConfigManager(str(CONFIG_DIR))
+            else:
+                # Restore old mode on failure
+                self.config_manager.is_modular = old_mode
+                raise Exception("Failed to save modular configuration")
+                
+        except Exception as e:
+            messagebox.showerror("Migration Failed", f"Failed to migrate configuration:\n{e}")
+            self.add_log(f"Migration failed: {e}", level="error")
+
+    def _refresh_module_cache_from_manager(self):
+        """Refresh cached module data from the ConfigManager."""
+        if not self.config_manager or not self.config_manager.is_modular:
+            self.module_cache = {}
+            return
+        self.module_cache = {
+            "app": copy.deepcopy(self.config_manager.get_module("app") or {}),
+            "tts": copy.deepcopy(self.config_manager.get_module("tts") or {}),
+            "reddit": copy.deepcopy(self.config_manager.get_module("reddit") or {}),
+            "background": copy.deepcopy(self.config_manager.get_module("background") or {}),
+            "video_generator": copy.deepcopy(self.config_manager.get_module("video_generator") or {}),
+            "compilations": copy.deepcopy(self.config_manager.get_module("compilations") or {}),
+            "upload": copy.deepcopy(self.config_manager.get_module("upload") or {}),
+        }
+    
+    def _build_module_payloads(self):
+        """Build module payloads from current unified config."""
+        payloads = {}
+        
+        # App module
+        app_data = {"settings": {}}
+        if "settings" in self.config:
+            for key in APP_SETTING_KEYS:
+                if key in self.config["settings"]:
+                    app_data["settings"][key] = self.config["settings"][key]
+        if "paths" in self.config:
+            app_data["paths"] = self.config["paths"]
+        payloads["app"] = app_data
+        
+        # TTS module
+        if "settings" in self.config and "tts" in self.config["settings"]:
+            payloads["tts"] = copy.deepcopy(self.config["settings"]["tts"])
+        else:
+            payloads["tts"] = {}
+        
+        # Reddit module
+        reddit_data = {}
+        if "reddit" in self.config:
+            if "creds" in self.config["reddit"]:
+                reddit_data["creds"] = self.config["reddit"]["creds"]
+            if "thread" in self.config["reddit"]:
+                reddit_data["thread"] = self.config["reddit"]["thread"]
+        if "ai" in self.config:
+            reddit_data["ai"] = self.config["ai"]
+        payloads["reddit"] = reddit_data
+        
+        # Background module
+        if "settings" in self.config and "background" in self.config["settings"]:
+            payloads["background"] = copy.deepcopy(self.config["settings"]["background"])
+        else:
+            payloads["background"] = {}
+        
+        # Video generator module
+        video_gen_data = {}
+        if "settings" in self.config:
+            if "playwright" in self.config["settings"]:
+                video_gen_data["playwright"] = self.config["settings"]["playwright"]
+            if "gpu" in self.config["settings"]:
+                video_gen_data["gpu"] = self.config["settings"]["gpu"]
+        payloads["video_generator"] = video_gen_data
+        
+        # Compilations module
+        if "compilations" in self.config:
+            payloads["compilations"] = copy.deepcopy(self.config["compilations"])
+        else:
+            payloads["compilations"] = {}
+        
+        # Upload module
+        if "uploads" in self.config:
+            payloads["upload"] = copy.deepcopy(self.config["uploads"])
+        else:
+            payloads["upload"] = {}
+        
+        return payloads
+    
+    def _detect_module_changes(self, new_modules):
+        """Detect which modules have changed compared to cache."""
+        dirty = {}
+        for module_key, new_data in new_modules.items():
+            cached_data = self.module_cache.get(module_key, {})
+            if new_data != cached_data:
+                dirty[module_key] = new_data
+        return dirty
+    
+    def _friendly_module_name(self, module_key):
+        """Convert module key to friendly display name."""
+        names = {
+            "app": "App Settings",
+            "tts": "TTS Config",
+            "reddit": "Reddit Config",
+            "background": "Background Config",
+            "video_generator": "Video Generator Config",
+            "compilations": "Compilations Config",
+            "upload": "Upload Config"
+        }
+        return names.get(module_key, module_key)
 
     def save_config(self, show_message=False):
         """Save configuration to file with backup and validation."""
@@ -1992,18 +2237,7 @@ class OptimizedRedditVideoMakerGUI:
         from pathlib import Path
         
         try:
-            # Create backup before saving
-            config_path = Path(CONFIG_FILE)
-            backup_path = config_path.with_suffix('.toml.backup')
-            
-            if config_path.exists():
-                try:
-                    shutil.copy2(config_path, backup_path)
-                    self.add_log("Config backup created", level="info")
-                except Exception as backup_error:
-                    self.add_log(f"Warning: Failed to create backup: {backup_error}", level="warning")
-            
-            # Collect all config values
+            # Collect all config values from widgets
             for section, entries in self.input_widgets.items():
                 for key, widget in entries.items():
                     if hasattr(widget, 'variable'):
@@ -2016,9 +2250,9 @@ class OptimizedRedditVideoMakerGUI:
                             value = TIKTOK_DISPLAY_TO_CODE.get(raw_value, raw_value)
                         else:
                             value = raw_value
-                        if value.lower() in ["true", "false"]:
+                        if isinstance(value, str) and value.lower() in ["true", "false"]:
                             value = value.lower() == "true"
-                        else:
+                        elif isinstance(value, str):
                             try:
                                 if "." in value and value.replace(".", "").replace("-", "").isdigit():
                                     value = float(value)
@@ -2034,41 +2268,89 @@ class OptimizedRedditVideoMakerGUI:
                         target = target.setdefault(part, {})
                     target[key] = value
             
-            # Write config to temporary file first
-            temp_config_path = config_path.with_suffix('.toml.tmp')
-            try:
-                with open(temp_config_path, "w") as f:
-                    toml.dump(self.config, f)
+            # Use ConfigManager if available
+            if self.config_manager:
+                if self.config_manager.is_modular:
+                    self.config_manager.unified_config = copy.deepcopy(self.config)
+                    module_payloads = self._build_module_payloads()
+                    dirty_modules = self._detect_module_changes(module_payloads)
+                    
+                    if not dirty_modules:
+                        if show_message:
+                            messagebox.showinfo("Saved", "No changes to save")
+                        self.add_log("Save skipped: No module changes detected", level="info")
+                        return
+                    
+                    saved_modules = []
+                    for module_key, module_data in dirty_modules.items():
+                        if self.config_manager.save_module(module_key, module_data):
+                            saved_modules.append(module_key)
+                            self.module_cache[module_key] = copy.deepcopy(module_data)
+                        else:
+                            raise Exception(f"Failed to save module: {module_key}")
+                    
+                    if show_message:
+                        friendly_names = ", ".join(self._friendly_module_name(m) for m in saved_modules)
+                        messagebox.showinfo("Saved", f"Updated modules saved:\n{friendly_names}")
+                    self.add_log(f"Saved modules: {', '.join(saved_modules)}", level="success")
+                    self.status_bar.config(text=f"Config saved ({', '.join(saved_modules)})")
+                else:
+                    if self.config_manager.save(self.config):
+                        if show_message:
+                            messagebox.showinfo("Saved", f"Config saved to {CONFIG_FILE}")
+                        self.add_log("Configuration saved successfully (legacy mode)", level="success")
+                        self.status_bar.config(text="Config saved (legacy)")
+                    else:
+                        raise Exception("ConfigManager failed to save configuration")
+            else:
+                # Fallback to legacy saving
+                config_path = Path(CONFIG_FILE)
+                backup_path = config_path.with_suffix('.toml.backup')
                 
-                # Validate the new config can be parsed
-                try:
-                    toml.load(temp_config_path)
-                    self.add_log("Config validation passed", level="info")
-                except Exception as validation_error:
-                    raise Exception(f"Config validation failed: {validation_error}")
-                
-                # If validation passes, move temp file to actual config
-                shutil.move(temp_config_path, config_path)
-                
-            except Exception as write_error:
-                # If anything failed, restore from backup
-                if backup_path.exists():
+                # Create backup
+                if config_path.exists():
                     try:
-                        shutil.copy2(backup_path, config_path)
-                        self.add_log("Config restored from backup due to save error", level="warning")
-                    except Exception as restore_error:
-                        self.add_log(f"Critical: Failed to restore from backup: {restore_error}", level="error")
+                        shutil.copy2(config_path, backup_path)
+                        self.add_log("Config backup created", level="info")
+                    except Exception as backup_error:
+                        self.add_log(f"Warning: Failed to create backup: {backup_error}", level="warning")
                 
-                # Clean up temp file if it exists
-                if temp_config_path.exists():
-                    temp_config_path.unlink()
+                # Write config to temporary file first
+                temp_config_path = config_path.with_suffix('.toml.tmp')
+                try:
+                    with open(temp_config_path, "w") as f:
+                        toml.dump(self.config, f)
+                    
+                    # Validate the new config can be parsed
+                    try:
+                        toml.load(temp_config_path)
+                        self.add_log("Config validation passed", level="info")
+                    except Exception as validation_error:
+                        raise Exception(f"Config validation failed: {validation_error}")
+                    
+                    # If validation passes, move temp file to actual config
+                    shutil.move(temp_config_path, config_path)
+                    
+                except Exception as write_error:
+                    # If anything failed, restore from backup
+                    if backup_path.exists():
+                        try:
+                            shutil.copy2(backup_path, config_path)
+                            self.add_log("Config restored from backup due to save error", level="warning")
+                        except Exception as restore_error:
+                            self.add_log(f"Critical: Failed to restore from backup: {restore_error}", level="error")
+                    
+                    # Clean up temp file if it exists
+                    if temp_config_path.exists():
+                        temp_config_path.unlink()
+                    
+                    raise write_error
                 
-                raise write_error
+                if show_message:
+                    messagebox.showinfo("Saved", f"Config saved to {CONFIG_FILE}")
+                self.add_log("Configuration saved successfully (legacy mode)", level="success")
+                self.status_bar.config(text="Config saved")
             
-            if show_message:
-                messagebox.showinfo("Saved", f"Config saved to {CONFIG_FILE}")
-            self.add_log("Configuration saved successfully", level="success")
-            self.status_bar.config(text="Config saved")
             self._update_credential_status()
             
         except Exception as e:
@@ -2268,24 +2550,99 @@ class OptimizedRedditVideoMakerGUI:
     # ==================== IMPORT/EXPORT METHODS ====================
 
     def import_config(self):
-        """Import configuration from file."""
-        file_path = filedialog.askopenfilename(
-            title="Import Configuration",
-            filetypes=[("TOML files", "*.toml"), ("All files", "*.*")]
+        """Import configuration from file or directory (modular support)."""
+        choice = messagebox.askquestion(
+            "Import Type",
+            "Import modular configuration directory?\n\n"
+            "Yes = Import from config/ directory\n"
+            "No = Import single TOML file"
         )
-        if file_path:
+        
+        if choice == 'yes':
+            # Import modular config directory
+            import_dir = filedialog.askdirectory(
+                title="Select Configuration Directory"
+            )
+            if not import_dir:
+                return
+                
             try:
-                self.config = toml.load(file_path)
+                # Load config from directory
+                temp_manager = ConfigManager(import_dir)
+                imported_config = temp_manager.load()
+                
+                if not imported_config:
+                    raise Exception("No configuration found in directory")
+                
+                self.config = imported_config
+                
+                # Update config manager if in modular mode
+                if self.config_manager and self.config_manager.is_modular:
+                    self.config_manager.unified_config = copy.deepcopy(imported_config)
+                    self.config_manager.modules = copy.deepcopy(temp_manager.modules)
+                
                 self.build_config_ui()
                 self.refresh_fields()
-                self.add_log(f"Config imported from {file_path}", level="info")
+                self.add_log(f"Modular config imported from {import_dir}", level="info")
                 self._update_credential_status()
+                
             except Exception as e:
-                messagebox.showerror("Error", f"Error importing config: {e}")
-                self.add_log(f"Error importing config: {e}", level="error")
+                messagebox.showerror("Error", f"Error importing modular config: {e}")
+                self.add_log(f"Error importing modular config: {e}", level="error")
+        else:
+            # Import single TOML file
+            file_path = filedialog.askopenfilename(
+                title="Import Configuration",
+                filetypes=[("TOML files", "*.toml"), ("All files", "*.*")]
+            )
+            if file_path:
+                try:
+                    self.config = toml.load(file_path)
+                    self.build_config_ui()
+                    self.refresh_fields()
+                    self.add_log(f"Config imported from {file_path}", level="info")
+                    self._update_credential_status()
+                except Exception as e:
+                    messagebox.showerror("Error", f"Error importing config: {e}")
+                    self.add_log(f"Error importing config: {e}", level="error")
 
     def export_config(self):
-        """Export configuration to file."""
+        """Export configuration to file or directory (modular support)."""
+        if self.config_manager and self.config_manager.is_modular:
+            choice = messagebox.askquestion(
+                "Export Type",
+                "Export as modular configuration directory?\n\n"
+                "Yes = Export to separate module files\n"
+                "No = Export as single TOML file"
+            )
+            
+            if choice == 'yes':
+                # Export modular config
+                export_dir = filedialog.askdirectory(
+                    title="Select Export Directory"
+                )
+                if not export_dir:
+                    return
+                    
+                try:
+                    # Create temporary manager for export
+                    temp_manager = ConfigManager(export_dir)
+                    temp_manager.is_modular = True
+                    temp_manager.config_dir = Path(export_dir)
+                    temp_manager.unified_config = copy.deepcopy(self.config)
+                    
+                    if temp_manager.save(self.config):
+                        self.add_log(f"Modular config exported to {export_dir}", level="info")
+                        messagebox.showinfo("Success", f"Configuration exported to:\n{export_dir}")
+                    else:
+                        raise Exception("Failed to save modular configuration")
+                        
+                except Exception as e:
+                    messagebox.showerror("Error", f"Error exporting modular config: {e}")
+                    self.add_log(f"Error exporting modular config: {e}", level="error")
+                return
+                
+        # Export as single file
         file_path = filedialog.asksaveasfilename(
             title="Export Configuration",
             defaultextension=".toml",
@@ -2296,6 +2653,7 @@ class OptimizedRedditVideoMakerGUI:
                 with open(file_path, "w") as f:
                     toml.dump(self.config, f)
                 self.add_log(f"Config exported to {file_path}", level="info")
+                messagebox.showinfo("Success", f"Configuration exported to:\n{file_path}")
             except Exception as e:
                 messagebox.showerror("Error", f"Error exporting config: {e}")
                 self.add_log(f"Error exporting config: {e}", level="error")
