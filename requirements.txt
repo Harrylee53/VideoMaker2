@@ -59,8 +59,8 @@ sentence-transformers==2.2.2
 # google-cloud-texttospeech==2.14.1
 
 # Development Dependencies (uncomment for development)
-# pytest==7.4.3
-# pytest-cov==4.1.0
+pytest==7.4.3
+pytest-cov==4.1.0
 # black==23.11.0
 # pylint==3.0.3
 # mypy==1.7.1
