@@ -156,10 +156,14 @@ if __name__ == "__main__":
     if not config_loaded:
         sys.exit()
 
+    tts_settings = settings.get_tts_settings()
+    app_settings = settings.get_app_settings()
+    reddit_settings = settings.get_reddit_settings()
+
     if (
-        not settings.config["settings"]["tts"]["tiktok_sessionid"]
-        or settings.config["settings"]["tts"]["tiktok_sessionid"] == ""
-    ) and settings.config["settings"]["tts"]["voice_choice"] == "tiktok":
+        not tts_settings.get("tiktok_sessionid")
+        or tts_settings.get("tiktok_sessionid") == ""
+    ) and tts_settings.get("voice_choice") == "tiktok":
         safe_print_substep(
             "TikTok voice requires a sessionid! Check our documentation on how to obtain one.",
             "bold red",
@@ -167,10 +171,11 @@ if __name__ == "__main__":
         sys.exit()
 
     try:
-        times_to_run = args.times_to_run if args.times_to_run is not None else settings.config["settings"].get("times_to_run", 0)
+        times_to_run = args.times_to_run if args.times_to_run is not None else app_settings.get("times_to_run", 0)
 
-        if settings.config["reddit"]["thread"]["post_id"]:
-            post_ids = settings.config["reddit"]["thread"]["post_id"].split("+")
+        thread_settings = reddit_settings.get("thread", {})
+        if thread_settings.get("post_id"):
+            post_ids = thread_settings.get("post_id").split("+")
             num_posts = len(post_ids)
             print(f"BATCH_START: {num_posts}")
             for index, post_id in enumerate(post_ids):
@@ -205,20 +210,25 @@ if __name__ == "__main__":
         safe_print_markdown("## Please check your credentials in the config.toml file")
         shutdown()
     except Exception as err:
-        settings.config["settings"]["tts"]["tiktok_sessionid"] = "REDACTED"
-        settings.config["settings"]["tts"]["elevenlabs_api_key"] = "REDACTED"
+        # Redact sensitive information for error reporting
+        tts_settings_copy = tts_settings.copy()
+        tts_settings_copy["tiktok_sessionid"] = "REDACTED"
+        tts_settings_copy["elevenlabs_api_key"] = "REDACTED"
+        app_settings_copy = app_settings.copy()
+        app_settings_copy["tts"] = tts_settings_copy
+        
         try:
             print_step(
                 f"Sorry, something went wrong with this version! Try again, and feel free to report this issue at GitHub or the Discord community.\n"
                 f"Version: {__VERSION__} \n"
                 f"Error: {err} \n"
-                f'Config: {settings.config["settings"]}'
+                f'Config: {app_settings_copy}'
             )
         except UnicodeEncodeError:
             print(
                 f"Sorry, something went wrong with this version! Try again, and feel free to report this issue at GitHub or the Discord community.\n"
                 f"Version: {__VERSION__}\n"
                 f"Error: {err}\n"
-                f"Config: {settings.config['settings']}"
+                f"Config: {app_settings_copy}"
             )
         raise err

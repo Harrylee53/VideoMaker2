@@ -14,6 +14,110 @@ config = dict  # autocomplete
 config_manager: Optional[ConfigManager] = None
 
 
+def get_tts_settings() -> Dict:
+    """Get TTS configuration section."""
+    if config_manager and config_manager.unified_config:
+        return config_manager.get_section("settings.tts") or {}
+    return config.get("settings", {}).get("tts", {})
+
+
+def get_reddit_settings() -> Dict:
+    """Get Reddit configuration section."""
+    if config_manager and config_manager.unified_config:
+        reddit_config = {}
+        creds = config_manager.get_section("reddit.creds")
+        thread = config_manager.get_section("reddit.thread")
+        if creds:
+            reddit_config["creds"] = creds
+        if thread:
+            reddit_config["thread"] = thread
+        return reddit_config
+    return config.get("reddit", {})
+
+
+def get_app_settings() -> Dict:
+    """Get general settings configuration."""
+    if config_manager and config_manager.unified_config:
+        return config_manager.get_section("settings") or {}
+    return config.get("settings", {})
+
+
+def get_background_settings() -> Dict:
+    """Get background configuration section."""
+    if config_manager and config_manager.unified_config:
+        return config_manager.get_section("settings.background") or {}
+    return config.get("settings", {}).get("background", {})
+
+
+def get_playwright_settings() -> Dict:
+    """Get Playwright configuration section."""
+    if config_manager and config_manager.unified_config:
+        return config_manager.get_section("settings.playwright") or {}
+    return config.get("settings", {}).get("playwright", {})
+
+
+def get_ai_settings() -> Dict:
+    """Get AI configuration section."""
+    if config_manager and config_manager.unified_config:
+        return config_manager.get_section("ai") or {}
+    return config.get("ai", {})
+
+
+def get_config_manager() -> Optional[ConfigManager]:
+    """Return the active ConfigManager instance."""
+    return config_manager
+
+
+def get_section(section_path: str, default=None):
+    """Retrieve a specific configuration section using dot notation."""
+    manager = get_config_manager()
+    if manager and manager.unified_config:
+        result = manager.get_section(section_path)
+        if result is not None:
+            return result
+    
+    # Fallback to legacy dictionary access
+    parts = section_path.split('.')
+    current = config
+    for part in parts:
+        if isinstance(current, dict) and part in current:
+            current = current[part]
+        else:
+            return default
+    return current
+
+
+def update_config_value(section_path: str, value) -> bool:
+    """
+    Update a configuration value and persist to disk.
+    
+    Args:
+        section_path: Dot-separated path to config value (e.g., "settings.tts.random_voice")
+        value: New value to set
+        
+    Returns:
+        True if successful, False otherwise
+    """
+    manager = get_config_manager()
+    if not manager:
+        return False
+        
+    # Navigate to the right location in the unified config
+    parts = section_path.split('.')
+    current = config
+    for part in parts[:-1]:
+        if part not in current:
+            current[part] = {}
+        current = current[part]
+    
+    # Set the value
+    current[parts[-1]] = value
+    
+    # Save via config manager
+    manager.unified_config = config
+    return manager.save(config)
+
+
 def crawl(obj: dict, func=None, path=None):
     if func is None:
         return

@@ -75,7 +75,8 @@ def name_normalize(name: str) -> str:
     name = re.sub(r"(\w+)\s?\/\s?(\w+)", r"\1 or \2", name)
     name = re.sub(r"\/", r"", name)
 
-    raw_lang = settings.config["reddit"]["thread"]["post_lang"]
+    reddit_settings = settings.get_reddit_settings()
+    raw_lang = reddit_settings.get("thread", {}).get("post_lang", "en")
 
     # Language mapping for filename translation - maps to translator library language names
     lang_map = {
@@ -207,9 +208,10 @@ def create_fancy_thumbnail(image, text, text_color, padding, wrap=35):
     draw = ImageDraw.Draw(image)
 
     username_font = ImageFont.truetype(os.path.join("fonts", "Roboto-Bold.ttf"), 30)
+    channel_name = settings.get_app_settings().get("channel_name", "")
     draw.text(
         (205, 825),
-        settings.config["settings"]["channel_name"],
+        channel_name,
         font=username_font,
         fill=text_color,
         align="left",
@@ -256,7 +258,8 @@ def merge_background_audio(audio: ffmpeg, reddit_id: str):
         audio (ffmpeg): The TTS final audio but without background.
         reddit_id (str): The ID of subreddit
     """
-    background_audio_volume = settings.config["settings"]["background"]["background_audio_volume"]
+    background_settings = settings.get_background_settings()
+    background_audio_volume = background_settings.get("background_audio_volume", 0)
     if background_audio_volume == 0:
         return audio  # Return the original audio
     else:
@@ -284,16 +287,20 @@ def make_final_video(
         background_config (Tuple[str, str, str, Any]): The background config to use.
     """
     # settings values
-    W: Final[int] = int(settings.config["settings"]["resolution_w"])
-    H: Final[int] = int(settings.config["settings"]["resolution_h"])
+    app_settings = settings.get_app_settings()
+    background_settings = settings.get_background_settings()
+    reddit_settings = settings.get_reddit_settings()
+    
+    W: Final[int] = int(app_settings.get("resolution_w", 1080))
+    H: Final[int] = int(app_settings.get("resolution_h", 1920))
 
-    opacity = settings.config["settings"]["opacity"]
+    opacity = app_settings.get("opacity", 0.8)
 
     reddit_id = re.sub(r"[^\w\s-]", "", reddit_obj["thread_id"])
 
     allowOnlyTTSFolder: bool = (
-        settings.config["settings"]["background"]["enable_extra_audio"]
-        and settings.config["settings"]["background"]["background_audio_volume"] != 0
+        background_settings.get("enable_extra_audio", False)
+        and background_settings.get("background_audio_volume", 0) != 0
     )
 
     print_step("Creating the final video 🎥")
@@ -302,16 +309,18 @@ def make_final_video(
 
     # Gather all audio clips
     audio_clips = list()
-    if number_of_clips == 0 and settings.config["settings"]["storymode"] == "false":
+    storymode = app_settings.get("storymode", False)
+    storymodemethod = app_settings.get("storymodemethod", 0)
+    if number_of_clips == 0 and not storymode:
         print(
             "No audio clips to gather. Please use a different TTS or post."
         )  # This is to fix the TypeError: unsupported operand type(s) for +: 'int' and 'NoneType'
         exit()
-    if settings.config["settings"]["storymode"]:
-        if settings.config["settings"]["storymodemethod"] == 0:
+    if storymode:
+        if storymodemethod == 0:
             audio_clips = [ffmpeg.input(f"assets/temp/{reddit_id}/mp3/title.mp3")]
             audio_clips.insert(1, ffmpeg.input(f"assets/temp/{reddit_id}/mp3/postaudio.mp3"))
-        elif settings.config["settings"]["storymodemethod"] == 1:
+        elif storymodemethod == 1:
             # For story mode method 1, number_of_clips already includes the "End of Post" frame
             # We need to collect audio files for the actual content (number_of_clips - 1) plus title
             content_clips = number_of_clips - 1  # Subtract 1 for the "End of Post" frame
@@ -380,9 +389,9 @@ def make_final_video(
     )
 
     current_time = 0
-    if settings.config["settings"]["storymode"]:
+    if storymode:
         # Get audio durations for story mode
-        if settings.config["settings"]["storymodemethod"] == 1:
+        if storymodemethod == 1:
             # For story mode method 1, collect durations for all generated audio files
             audio_clips_durations = []
             # Title audio duration
@@ -417,7 +426,7 @@ def make_final_video(
                 float(ffmpeg.probe(f"assets/temp/{reddit_id}/mp3/title.mp3")["format"]["duration"]),
             )
 
-        if settings.config["settings"]["storymodemethod"] == 0:
+        if storymodemethod == 0:
             image_clips.insert(
                 1,
                 ffmpeg.input(f"assets/temp/{reddit_id}/png/story_content.png").filter(
@@ -431,7 +440,7 @@ def make_final_video(
                 y="(main_h-overlay_h)/2",
             )
             current_time += audio_clips_durations[0]
-        elif settings.config["settings"]["storymodemethod"] == 1:
+        elif storymodemethod == 1:
             # Process all images including the "End of Post" frame
             # number_of_clips already includes the "End of Post" frame count
             for i in track(range(0, number_of_clips), "Collecting the image files..."):
@@ -472,7 +481,7 @@ def make_final_video(
     title_thumb = reddit_obj["thread_title"]
 
     filename = f"{name_normalize(title)[:251]}"
-    subreddit = settings.config["reddit"]["thread"]["subreddit"]
+    subreddit = reddit_settings.get("thread", {}).get("subreddit", "askreddit")
 
     if not exists(f"./results/{subreddit}"):
         print_substep("The 'results' folder could not be found so it was automatically created.")
@@ -483,9 +492,7 @@ def make_final_video(
         os.makedirs(f"./results/{subreddit}/OnlyTTS")
 
     # create a thumbnail for the video
-    settingsbackground = settings.config["settings"]["background"]
-
-    if settingsbackground["background_thumbnail"]:
+    if background_settings.get("background_thumbnail", False):
         if not exists(f"./results/{subreddit}/thumbnails"):
             print_substep(
                 "The 'results/thumbnails' folder could not be found so it was automatically created."
@@ -500,9 +507,9 @@ def make_final_video(
             print_substep("No png files found in assets/backgrounds", "red")
 
         else:
-            font_family = settingsbackground["background_thumbnail_font_family"]
-            font_size = settingsbackground["background_thumbnail_font_size"]
-            font_color = settingsbackground["background_thumbnail_font_color"]
+            font_family = background_settings.get("background_thumbnail_font_family")
+            font_size = background_settings.get("background_thumbnail_font_size")
+            font_color = background_settings.get("background_thumbnail_font_color")
             thumbnail = Image.open(f"assets/backgrounds/{first_image}")
             width, height = thumbnail.size
             thumbnailSave = create_thumbnail(

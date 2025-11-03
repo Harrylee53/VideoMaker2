@@ -15,7 +15,8 @@ def save_text_to_mp3(reddit_obj):
     Returns:
         Tuple[int, int]: The length of the saved audio and the number of comments.
     """
-    voice_choice = settings.config["settings"]["tts"]["voice_choice"]
+    tts_settings = settings.get_tts_settings()
+    voice_choice = tts_settings.get("voice_choice")
     print(f"Debug: Loaded voice_choice: {voice_choice}")  # Debug
 
     tts_classes = {
@@ -34,19 +35,19 @@ def save_text_to_mp3(reddit_obj):
     # Initialize TTS module based on voice choice
     if voice_choice.lower() == "streamlabspolly": # Use lowercase for comparison
         tts_module = tts_class()  # StreamlabsPolly doesn't expect reddit_obj
-        tts_module.voice = settings.config["settings"]["tts"]["streamlabs_polly_voice"]
+        tts_module.voice = tts_settings.get("streamlabs_polly_voice")
     elif voice_choice == "AWSPolly":
         tts_module = tts_class()  # AWSPolly typically doesn't expect reddit_obj
-        tts_module.voice = settings.config["settings"]["tts"]["aws_polly_voice"]
+        tts_module.voice = tts_settings.get("aws_polly_voice")
     elif voice_choice == "TikTok":
         tts_module = tts_class(
-            settings.config["settings"]["tts"]["tiktok_sessionid"],
-            settings.config["settings"]["tts"]["tiktok_voice"],
+            tts_settings.get("tiktok_sessionid"),
+            tts_settings.get("tiktok_voice"),
         )
     elif voice_choice == "ElevenLabs":
         tts_module = tts_class(
-            settings.config["settings"]["tts"]["elevenlabs_api_key"],
-            settings.config["settings"]["tts"]["elevenlabs_voice_name"],
+            tts_settings.get("elevenlabs_api_key"),
+            tts_settings.get("elevenlabs_voice_name"),
         )
     elif voice_choice == "PyTTSX":
         tts_module = tts_class()

@@ -61,7 +61,8 @@ def get_start_and_end_times(video_length: int, length_of_clip: int) -> Tuple[int
 def get_background_config(mode: str):
     """Fetch the background/s configuration"""
     try:
-        choice = str(settings.config["settings"]["background"][f"background_{mode}"]).casefold()
+        bg_config = settings.get_background_settings()
+        choice = str(bg_config.get(f"background_{mode}", "")).casefold()
     except AttributeError:
         print_substep("No background selected. Picking random background'")
         choice = None
@@ -86,9 +87,10 @@ def download_background_video(background_config: Tuple[str, str, str, Any]):
     )
     print_substep("Downloading the backgrounds video... please be patient 🙏 ")
     print_substep(f"Downloading {filename} from {uri}")
+    app_settings = settings.get_app_settings()
     ydl_opts = {
         "outtmpl": f"./assets/backgrounds/video/{credit}-{filename}",
-        "quiet": settings.config["settings"]["theme"] == "debug",
+        "quiet": app_settings.get("theme") == "debug",
         "format": "bestvideo",
         "continuedl": False,
         "no_warnings": True,
@@ -132,10 +134,13 @@ def chop_background(background_config: Dict[str, Tuple], video_length: int, redd
     """
     id = re.sub(r"[^\w\s-]", "", reddit_object["thread_id"])
 
-    if settings.config["settings"]["background"][f"background_audio_volume"] == 0:
+    bg_config = settings.get_background_settings()
+    tts_config = settings.get_tts_settings()
+    
+    if bg_config.get("background_audio_volume", 0) == 0:
         print_step("Volume was set to 0. Skipping background audio creation . . .")
     else:
-        text = "Finding a spot in the backgrounds audio to chop..." + ("" if settings.config["settings"]["tts"]["no_emojis"] else "\u2702\ufe0f")
+        text = "Finding a spot in the backgrounds audio to chop..." + ("" if tts_config.get("no_emojis", False) else "\u2702\ufe0f")
         print_step(text)
         audio_choice = f"{background_config['audio'][2]}-{background_config['audio'][1]}"
         background_audio = AudioFileClip(f"assets/backgrounds/audio/{audio_choice}")
