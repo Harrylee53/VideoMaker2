@@ -8,6 +8,7 @@ from pathlib import Path
 from subprocess import Popen
 from typing import NoReturn
 import re
+import threading
 
 from config.migrate import migrate_config, check_needs_migration
 
@@ -16,8 +17,68 @@ __VERSION__ = "3.3.0"
 # Print simple welcome message instead of ASCII art
 print("Reddit Video Maker Bot")
 
+# Lazy-loaded pipeline modules
+ResponseException = None
+get_subreddit_threads = None
+save_text_to_mp3 = None
+get_screenshots_of_reddit_posts = None
+get_background_config = None
+download_background_video = None
+download_background_audio = None
+chop_background = None
+make_final_video = None
+
+_PIPELINE_IMPORT_LOCK = threading.Lock()
+
+
+def _ensure_video_dependencies_loaded():
+    """Lazy load heavy video generation dependencies on demand."""
+    global ResponseException, get_subreddit_threads
+    global save_text_to_mp3, get_screenshots_of_reddit_posts
+    global get_background_config, download_background_video
+    global download_background_audio, chop_background, make_final_video
+
+    with _PIPELINE_IMPORT_LOCK:
+        if get_subreddit_threads is not None:
+            return
+
+        print("STATUS: Loading Reddit API...")
+        from prawcore import ResponseException as _ResponseException
+        from reddit.subreddit import get_subreddit_threads as _get_subreddit_threads
+        ResponseException = _ResponseException
+        get_subreddit_threads = _get_subreddit_threads
+
+        print("STATUS: Loading TTS engine...")
+        from video_creation.voices import save_text_to_mp3 as _save_text_to_mp3
+        save_text_to_mp3 = _save_text_to_mp3
+
+        print("STATUS: Loading screenshot tools...")
+        from video_creation.screenshot_downloader import get_screenshots_of_reddit_posts as _get_screenshots
+        get_screenshots_of_reddit_posts = _get_screenshots
+
+        print("STATUS: Loading background processor...")
+        from video_creation.background import (
+            get_background_config as _get_background_config,
+            download_background_video as _download_background_video,
+            download_background_audio as _download_background_audio,
+            chop_background as _chop_background,
+        )
+        get_background_config = _get_background_config
+        download_background_video = _download_background_video
+        download_background_audio = _download_background_audio
+        chop_background = _chop_background
+
+        print("STATUS: Loading video composer...")
+        from video_creation.final_video import make_final_video as _make_final_video
+        make_final_video = _make_final_video
+        
+        print("STATUS: Video pipeline ready")
+
+
 def main(POST_ID=None) -> None:
     global redditid, reddit_object
+    # Ensure modules are loaded (may have been preloaded already)
+    _ensure_video_dependencies_loaded()
     print("STATUS: Getting subreddit threads...")
     reddit_object = get_subreddit_threads(POST_ID)
     print("STEP_COMPLETE: GET_THREADS 10")
@@ -156,31 +217,22 @@ if __name__ == "__main__":
     else:
         config_dir_obj = config_path_obj.parent / "config"
     
-    # Now import the rest of the modules after migration logic
-    global ResponseException, save_data, get_subreddit_threads, settings, cleanup
+    # Import critical modules first for fast startup
+    print("STATUS: Initializing core modules...")
+    global save_data, settings, cleanup
     global print_markdown, print_step, print_substep, ffmpeg_install, id
-    global checkversion, chop_background, download_background_audio
-    global download_background_video, get_background_config
-    global make_final_video, get_screenshots_of_reddit_posts, save_text_to_mp3
+    global checkversion
 
-    from prawcore import ResponseException
-    from utils.videos import save_data
-    from reddit.subreddit import get_subreddit_threads
-    from utils import settings
-    from utils.cleanup import cleanup
+    # Core utilities - lightweight, always needed
     from utils.console import print_markdown, print_step, print_substep
-    from utils.ffmpeg_install import ffmpeg_install
+    from utils import settings
     from utils.id import id
     from utils.version import checkversion
-    from video_creation.background import (
-        chop_background,
-        download_background_audio,
-        download_background_video,
-        get_background_config,
-    )
-    from video_creation.final_video import make_final_video
-    from video_creation.screenshot_downloader import get_screenshots_of_reddit_posts
-    from video_creation.voices import save_text_to_mp3
+    from utils.ffmpeg_install import ffmpeg_install
+    from utils.cleanup import cleanup
+    from utils.videos import save_data
+    
+    print("STATUS: Core modules loaded (heavy modules will load on-demand)")
     
     # Safe printing functions to handle encoding errors
     def safe_print_markdown(text):
@@ -221,6 +273,10 @@ if __name__ == "__main__":
     tts_settings = settings.get_tts_settings()
     app_settings = settings.get_app_settings()
     reddit_settings = settings.get_reddit_settings()
+
+    # Preload heavy modules in parallel while we validate settings
+    module_loader_thread = threading.Thread(target=_ensure_video_dependencies_loaded, daemon=True)
+    module_loader_thread.start()
 
     if (
         not tts_settings.get("tiktok_sessionid")
@@ -267,30 +323,31 @@ if __name__ == "__main__":
     except KeyboardInterrupt:
         print("\nReceived interrupt signal (Ctrl+C).")
         shutdown()
-    except ResponseException:
-        safe_print_markdown("## Invalid credentials")
-        safe_print_markdown("## Please check your credentials in the config.toml file")
-        shutdown()
     except Exception as err:
-        # Redact sensitive information for error reporting
-        tts_settings_copy = tts_settings.copy()
-        tts_settings_copy["tiktok_sessionid"] = "REDACTED"
-        tts_settings_copy["elevenlabs_api_key"] = "REDACTED"
-        app_settings_copy = app_settings.copy()
-        app_settings_copy["tts"] = tts_settings_copy
-        
-        try:
-            print_step(
-                f"Sorry, something went wrong with this version! Try again, and feel free to report this issue at GitHub or the Discord community.\n"
-                f"Version: {__VERSION__} \n"
-                f"Error: {err} \n"
-                f'Config: {app_settings_copy}'
-            )
-        except UnicodeEncodeError:
-            print(
-                f"Sorry, something went wrong with this version! Try again, and feel free to report this issue at GitHub or the Discord community.\n"
-                f"Version: {__VERSION__}\n"
-                f"Error: {err}\n"
-                f"Config: {app_settings_copy}"
-            )
-        raise err
+        if ResponseException and isinstance(err, ResponseException):
+            safe_print_markdown("## Invalid credentials")
+            safe_print_markdown("## Please check your credentials in the config.toml file")
+            shutdown()
+        else:
+            # Redact sensitive information for error reporting
+            tts_settings_copy = tts_settings.copy()
+            tts_settings_copy["tiktok_sessionid"] = "REDACTED"
+            tts_settings_copy["elevenlabs_api_key"] = "REDACTED"
+            app_settings_copy = app_settings.copy()
+            app_settings_copy["tts"] = tts_settings_copy
+            
+            try:
+                print_step(
+                    f"Sorry, something went wrong with this version! Try again, and feel free to report this issue at GitHub or the Discord community.\n"
+                    f"Version: {__VERSION__} \n"
+                    f"Error: {err} \n"
+                    f'Config: {app_settings_copy}'
+                )
+            except UnicodeEncodeError:
+                print(
+                    f"Sorry, something went wrong with this version! Try again, and feel free to report this issue at GitHub or the Discord community.\n"
+                    f"Version: {__VERSION__}\n"
+                    f"Error: {err}\n"
+                    f"Config: {app_settings_copy}"
+                )
+            raise err

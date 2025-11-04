@@ -14,6 +14,7 @@ Module Mapping:
 - UploadConfig.toml: Upload platform configurations
 """
 
+import copy
 import shutil
 from pathlib import Path
 from typing import Dict, Optional
@@ -50,6 +51,10 @@ APP_SETTING_KEYS = [
 
 class ConfigManager:
     """Manages modular and legacy configuration loading/saving."""
+    
+    # Class-level cache for loaded modules (shared across instances)
+    _module_cache: Dict[str, Dict] = {}
+    _cache_timestamps: Dict[str, float] = {}
     
     def __init__(self, config_path: str = "config.toml"):
         """
@@ -117,7 +122,8 @@ class ConfigManager:
         try:
             if self.config_path.exists():
                 config = toml.load(self.config_path)
-                console.print(f"[green]Loaded legacy config from {self.config_path}")
+                # Less verbose logging for performance
+                # console.print(f"[green]Loaded legacy config from {self.config_path}")
                 return config
             else:
                 console.print(f"[yellow]Legacy config file {self.config_path} not found, returning empty config")
@@ -207,11 +213,20 @@ class ConfigManager:
         
         try:
             if module_file.exists():
+                cache_key = str(module_file.resolve())
+                mtime = module_file.stat().st_mtime
+                cached_mtime = self._cache_timestamps.get(cache_key)
+                if cached_mtime == mtime and cache_key in self._module_cache:
+                    return copy.deepcopy(self._module_cache[cache_key])
+
                 config = toml.load(module_file)
-                console.print(f"[green]Loaded module: {module_file}")
-                return config
+                self._module_cache[cache_key] = config
+                self._cache_timestamps[cache_key] = mtime
+                return copy.deepcopy(config)
             else:
-                console.print(f"[yellow]Module file {module_file} not found")
+                cache_key = str(module_file.resolve())
+                self._module_cache.pop(cache_key, None)
+                self._cache_timestamps.pop(cache_key, None)
                 return None
         except Exception as e:
             console.print(f"[red]Error loading module {module_file}: {e}")
