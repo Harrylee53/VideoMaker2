@@ -223,14 +223,16 @@ if __name__ == "__main__":
     global print_markdown, print_step, print_substep, ffmpeg_install, id
     global checkversion
 
-    # Core utilities - lightweight, always needed
-    from utils.console import print_markdown, print_step, print_substep
+    # Import settings first (needed by console)
     from utils import settings
     from utils.id import id
     from utils.version import checkversion
     from utils.ffmpeg_install import ffmpeg_install
     from utils.cleanup import cleanup
     from utils.videos import save_data
+    
+    # Now import console after settings is loaded (console depends on settings)
+    from utils.console import print_markdown, print_step, print_substep
     
     print("STATUS: Core modules loaded (heavy modules will load on-demand)")
     
