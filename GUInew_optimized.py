@@ -55,6 +55,9 @@ except ImportError:
     yt_dlp = None
     print("Warning: yt-dlp not found. Background video downloading will not work.")
 
+# Profiling utility
+from utils.startup_profiler import StartupProfiler
+
 # Optimized imports - only import what we need
 try:
     import ffmpeg
@@ -182,6 +185,7 @@ class OptimizedRedditVideoMakerGUI:
         self.process = None
         self.process_queue = queue.Queue()
         self.is_running = False
+        self._startup_profiler = None
 
         # Progress tracking - optimized
         self.completed_count = 0
@@ -2745,12 +2749,22 @@ class OptimizedRedditVideoMakerGUI:
         """Start video generation process."""
         if self.is_running:
             return
-        # Save the current config state from the GUI *before* starting
-        self.save_config()
         
-        # Reload config from disk to ensure we have the latest saved values
-        # This prevents using stale in-memory config if the save updated multiple modules
-        self._reload_config_before_generation()
+        # Update UI to show we're starting
+        profiler = StartupProfiler()
+        self._startup_profiler = profiler
+
+        self.status_var.set("Preparing configuration...")
+        self.status_label.config(text="Status: Preparing configuration...")
+        self.root.update_idletasks()
+        
+        # Save the current config state from the GUI *before* starting
+        with profiler.measure("Save configuration"):
+            self.save_config()
+        
+        # Config was just saved, no need to reload - it's already in memory
+        # and subprocess will read from disk anyway
+        self.add_log("Config reload skipped before video generation (using in-memory configuration)", level="info")
         
         self.is_running = True
         # --- Reset Counter and Update Label ---
@@ -2783,7 +2797,7 @@ class OptimizedRedditVideoMakerGUI:
         self.elapsed_label.config(text="Time Elapsed: 00:00:00")
         # -------------------------------------
         # --- NEW: Reset status label ---
-        self.status_label.config(text="Status: Initializing...")
+        self.status_label.config(text="Status: Starting video generation...")
         # -----------------------------
         # --- END NEW ---
         self.start_btn.config(state="disabled")
@@ -2792,15 +2806,22 @@ class OptimizedRedditVideoMakerGUI:
         # self.progress_bar.config(mode='indeterminate') # Removed
         # self.progress_bar.start() # Removed
         # --- END MODIFIED ---
-        self.status_var.set("Initializing...")
+        self.status_var.set("Starting video generation...")
         self.output_text.delete(1.0, tk.END)
-        self.execution_thread = threading.Thread(target=self.run_main_process)
-        self.execution_thread.daemon = True
-        self.execution_thread.start()
+        with profiler.measure("Launch generator thread"):
+            self.execution_thread = threading.Thread(target=self.run_main_process)
+            self.execution_thread.daemon = True
+            self.execution_thread.start()
         # --- NEW: Schedule periodic GUI updates ---
         self.root.after(1000, self.update_elapsed_time) # Start updating elapsed time every second
         self.root.after(100, self.update_gui_from_queue) # Schedule queue polling for thread-safety
         # ----------------------------------------
+        total_time = profiler.get_total_time()
+        report = profiler.report()
+        self.add_log(f"Startup preparation completed in {total_time:.2f}s", level="info")
+        self.add_log_to_advanced("Startup profiling summary:\n" + report, tag="info")
+        if self.status_bar is not None:
+            self.status_bar.config(text=f"Startup ready in {total_time:.2f}s")
         # Note: monitor_process is removed as logic is in update_gui_from_queue
 
     def update_elapsed_time(self):
