@@ -16,6 +16,7 @@ import logging
 import platform
 import shutil
 from urllib.parse import urljoin
+import requests
 
 logger = logging.getLogger(__name__)
 
@@ -23,6 +24,12 @@ logger = logging.getLogger(__name__)
 PIPER_GITHUB_API = "https://api.github.com/repos/rhasspy/piper/releases/latest"
 PIPER_VOICE_BASE_URL = "https://github.com/rhasspy/piper/releases/download/"
 DEFAULT_MODELS_DIR = Path(__file__).parent / "piper" / "models"
+# Also check in the project root for models directory
+if not (Path(__file__).parent / "piper" / "models").exists():
+    DEFAULT_MODELS_DIR = Path(__file__).parent / "piper" / "models"
+# Also check in the project root for models directory
+if not (Path(__file__).parent / "piper" / "models").exists():
+    DEFAULT_MODELS_DIR = Path(__file__).parent / "models"
 VOICE_MANIFEST_FILE = DEFAULT_MODELS_DIR / "voices_manifest.json"
 
 
@@ -203,20 +210,48 @@ class PiperVoiceManager:
     def _parse_voice_filename(self, filename: str, asset_info: dict) -> Optional[dict]:
         """Parse voice information from filename."""
         try:
-            # Example filename: piper-voices-en_US-lessac-medium.tar.gz
+            # Handle both old and new filename formats
+            # Old format: piper-voices-en_US-lessac-medium.tar.gz
+            # New format: piper_en_US-lessac-medium.tar.gz
+            
             parts = filename.replace('.tar.gz', '').split('-')
             
-            if len(parts) < 4 or 'voices' not in parts:
+            # Check for old format with 'voices' keyword
+            if 'voices' in parts:
+                voices_idx = parts.index('voices')
+                if voices_idx + 2 >= len(parts):
+                    return None
+                
+                language = parts[voices_idx + 1]
+                speaker = parts[voices_idx + 2]
+                quality = parts[voices_idx + 3] if voices_idx + 3 < len(parts) else 'medium'
+            # Check for new format without 'voices' keyword
+            elif len(parts) >= 3:
+                language = parts[0]
+                speaker = parts[1]
+                quality = parts[2] if len(parts) > 2 else 'medium'
+            else:
                 return None
             
-            # Find the 'voices' index
-            voices_idx = parts.index('voices')
-            if voices_idx + 2 >= len(parts):
-                return None
+            # Determine display name
+            display_name = f"{speaker.replace('_', ' ').title()} ({language})"
             
-            language = parts[voices_idx + 1]
-            speaker = parts[voices_idx + 2]
-            quality = parts[voices_idx + 3] if voices_idx + 3 < len(parts) else 'medium'
+            # Get file size
+            size_bytes = asset_info.get('size', 0)
+            size_mb = round(size_bytes / (1024 * 1024), 1)
+            
+            return {
+                'id': f"{language}-{speaker}-{quality}",
+                'filename': filename,
+                'language': language,
+                'speaker': speaker,
+                'quality': quality,
+                'display_name': display_name,
+                'download_url': asset_info.get('browser_download_url', ''),
+                'size_bytes': size_bytes,
+                'size_mb': size_mb,
+                'installed': self._is_voice_installed(f"{language}-{speaker}-{quality}")
+            }
             
             # Determine display name
             display_name = f"{speaker.replace('_', ' ').title()} ({language})"

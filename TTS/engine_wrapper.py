@@ -8,24 +8,103 @@ from pathlib import Path
 from typing import Tuple, List
 from dataclasses import dataclass
 import sys  # Added import for sys
-
 import numpy as np
 import translators
 from moviepy.audio.AudioClip import AudioClip
 from moviepy.audio.fx.volumex import volumex
 from moviepy.editor import AudioFileClip
 from rich.progress import track
-
 from utils import settings
 from utils.console import print_step, print_substep
 from utils.voice import sanitize_text
+from video_creation.voices import save_text_to_mp3
 
 DEFAULT_MAX_LENGTH: int = 50  # Video length variable, edit this on your own risk.
+THREAD_POOL_SIZE: int = 4  # Number of concurrent TTS jobs
 
 # Thread-safe lock for logging
 _print_lock = threading.Lock()
 
+
+def get_tts_engine(voice_choice: str, reddit_object: dict) -> 'TTSEngine':
+    """
+    Get the appropriate TTS engine based on voice choice.
+    
+    Args:
+        voice_choice: The selected TTS engine (e.g., 'piper', 'googletranslate', etc.)
+        reddit_object: Reddit object containing thread data
+        
+    Returns:
+        TTSEngine instance configured for the selected voice
+    """
+    from TTS import GoogleTranslate, StreamlabsPolly, AWSPolly, TikTok, ElevenLabs, PyTTSX
+    from TTS.piper import Piper
+    
+    # Import PiperTTS from the wrapper module
+    try:
+        PiperTTS_class = Piper.PiperTTS
+    except ImportError:
+        PiperTTS_class = None
+    
+    tts_classes = {
+        "googletranslate": GoogleTranslate,
+        "streamlabspolly": StreamlabsPolly,
+        "awspolly": AWSPolly,
+        "tiktok": TikTok,
+        "elevenlabs": ElevenLabs,
+        "pyttsx": PyTTSX,
+        "piper": PiperTTS_class,
+    }
+    
+    voice_choice = voice_choice.lower()
+    tts_class = tts_classes.get(voice_choice)
+    
+    if not tts_class:
+        raise ValueError(f"Invalid voice choice: {voice_choice}")
+    
+    # Initialize TTS module based on voice choice
+    if voice_choice.lower() == "streamlabspolly":  # Use lowercase for comparison
+        tts_module = tts_class()  # StreamlabsPolly doesn't expect reddit_obj
+        tts_module.voice = settings.get_tts_settings().get("streamlabs_polly_voice")
+    elif voice_choice == "awspolly":
+        tts_module = tts_class()  # AWSPolly typically doesn't expect reddit_obj
+        tts_module.voice = settings.get_tts_settings().get("aws_polly_voice")
+    elif voice_choice == "tiktok":
+        tts_module = tts_class(
+            settings.get_tts_settings().get("tiktok_sessionid"),
+            settings.get_tts_settings().get("tiktok_voice"),
+        )
+    elif voice_choice == "elevenlabs":
+        tts_module = tts_class(
+            settings.get_tts_settings().get("elevenlabs_api_key"),
+            settings.get_tts_settings().get("elevenlabs_voice_name"),
+        )
+    elif voice_choice.lower() == "piper":
+        # For Piper, we need to handle it specially since it might not be available
+        if PiperTTS_class is not None:
+            tts_settings = settings.get_tts_settings()
+            piper_config = {
+                "piper_model": tts_settings.get("piper_model", "models/en_US-amy-medium.onnx"),
+                "piper_executable": tts_settings.get("piper_executable", "piper"),
+            }
+            tts_module = PiperTTS_class(piper_config)
+        else:
+            # Fallback to GoogleTranslate if Piper is not available
+            tts_module = GoogleTranslate(reddit_object)
+    else:  # Default to GoogleTranslate
+        tts_module = GoogleTranslate(reddit_object)
+    
+    print(f"Initialized tts_module: {type(tts_module)}")  # Debug
+    
+    from .engine import TTSEngine
+    return TTSEngine(tts_module, reddit_object, path="assets/temp/", max_length=DEFAULT_MAX_LENGTH)
+
+
 class TTSEngine:
+    """
+    Thread-safe TTS engine wrapper.
+    """
+    
     def __init__(
         self,
         tts_module,
@@ -43,14 +122,15 @@ class TTSEngine:
         self.last_clip_length = last_clip_length
         # Debug print using safe_print
         self.safe_print(f"TTSEngine initialized with tts_module type: {type(self.tts_module)}")
-
+    
     def add_periods(self):
+        """Add periods to comments to improve TTS flow."""
         for comment in self.reddit_object["comments"]:
             regex_urls = r"((http|https)\:\/\/)?[a-zA-Z0-9\.\/\?\:@\-_=#]+\.([a-zA-Z]){2,6}([a-zA-Z0-9\.\&\/\?\:@\-_=#])*"
             comment["comment_body"] = re.sub(regex_urls, "", comment["comment_body"])
             if not comment["comment_body"].endswith("."):
                 comment["comment_body"] += "."
-
+    
     def safe_print(self, *args, **kwargs):
         """Prints text safely, handling potential UnicodeEncodeErrors (e.g., emojis on Windows)."""
         with _print_lock:
@@ -58,7 +138,6 @@ class TTSEngine:
                 print(*args, **kwargs)
             except UnicodeEncodeError:
                 # Fallback: encode to stdout's encoding, ignoring errors, then decode back
-                # Join args like print does (implicitly or via sep)
                 sep = kwargs.get('sep', ' ')
                 end = kwargs.get('end', '\n')
                 # Convert all args to strings first
@@ -67,14 +146,14 @@ class TTSEngine:
                 encoding = sys.stdout.encoding or "utf-8"
                 safe_text = combined_text.encode(encoding, errors='ignore').decode(encoding)
                 # Print the safe text directly to avoid recursion
-                print(safe_text, end='')  # Use end='' because \n is already in safe_text
-
+                print(safe_text, end='')
+    
     def _build_tts_jobs(self) -> List[dict]:
         """Build a deterministic list of TTS jobs"""
         jobs: List[dict] = []
         output_dir = Path(self.path)
         app_settings = settings.get_app_settings()
-
+        
         def add_job(filename: str, text: str, job_type: str) -> None:
             jobs.append(
                 {
@@ -85,10 +164,10 @@ class TTSEngine:
                     "type": job_type,
                 }
             )
-
+        
         # Add title job
         add_job("title", process_text(self.reddit_object["thread_title"]), "title")
-
+        
         if app_settings.get("storymode", False):
             # Process story mode content
             for idx, post_text in enumerate(self.reddit_object["thread_post"]):
@@ -97,184 +176,52 @@ class TTSEngine:
             # Process comments
             for idx, comment in enumerate(self.reddit_object["comments"]):
                 add_job(f"comment_{idx}", process_text(comment["comment_body"]), "comment")
-
+        
         return jobs
-
-    def _execute_tts_job(self, job: dict, retry_attempts: int) -> dict:
-        """Execute a single TTS job with retry logic"""
-        filename = job["filename"]
-        text = job["text"]
-        filepath = str(job["filepath"])
-        tts_settings = settings.get_tts_settings()
+    
+    def run(self) -> Tuple[int, int]:
+        """Execute all TTS jobs and return statistics."""
+        if not self.tts_module:
+            self.safe_print("TTS module not available")
+            return 0, 0
         
-        if not text.strip():
-            self.safe_print(f"Skipping empty text for {filename}")
-            return {
-                "success": True,
-                "filename": filename,
-                "filepath": filepath,
-                "duration": 0,
-                "index": job["index"],
-                "job": job,
-                "skipped": True,
-            }
+        jobs = self._build_tts_jobs()
         
-        last_error = None
-        for attempt in range(retry_attempts):
-            try:
-                self.safe_print(f"Generating TTS for {filename} (attempt {attempt + 1}/{retry_attempts})")
-                
-                # Call TTS module
-                self.tts_module.run(
-                    text=text,
-                    filepath=filepath,
-                    random_voice=tts_settings.get("random_voice", False),
-                )
-                
-                # Verify file was created and get duration
-                if not os.path.exists(filepath):
-                    raise FileNotFoundError(f"TTS output file not created: {filepath}")
-                
-                if os.path.getsize(filepath) == 0:
-                    raise ValueError(f"TTS output file is empty: {filepath}")
-                
-                # Get duration
-                clip = AudioFileClip(filepath)
-                duration = clip.duration
-                clip.close()
-                
-                self.safe_print(f"Successfully generated {filename} ({duration:.2f}s)")
-                
-                return {
-                    "success": True,
-                    "filename": filename,
-                    "filepath": filepath,
-                    "duration": duration,
-                    "index": job["index"],
-                    "job": job,
-                    "skipped": False,
-                }
-                
-            except Exception as e:
-                last_error = e
-                self.safe_print(f"Error in TTS for {filename} (attempt {attempt + 1}/{retry_attempts}): {e}")
-                
-                # Clean up partial file
-                if os.path.exists(filepath):
-                    try:
-                        os.unlink(filepath)
-                    except:
-                        pass
-                
-                if attempt < retry_attempts - 1:
-                    # Exponential backoff
-                    wait_time = 2 ** attempt
-                    self.safe_print(f"Retrying {filename} in {wait_time}s...")
-                    time.sleep(wait_time)
-        
-        # All retries failed
-        return {
-            "success": False,
-            "filename": filename,
-            "filepath": filepath,
-            "error": str(last_error),
-            "index": job["index"],
-            "job": job
-        }
-
-    def _run_parallel(self, jobs: List[dict]) -> Tuple[float, int, List[dict]]:
-        """Execute TTS jobs in parallel using ThreadPoolExecutor"""
-        tts_settings = settings.get_tts_settings()
-        max_workers = tts_settings.get("max_workers", 4)
-        retry_attempts = tts_settings.get("retry_attempts", 3)
-        is_story_mode = settings.get_app_settings().get("storymode", False)
-
-        self.safe_print(f"Starting parallel TTS synthesis with {max_workers} workers...")
-
-        results: List[dict] = []
-        with ThreadPoolExecutor(max_workers=max_workers) as executor:
-            future_to_job = {
-                executor.submit(self._execute_tts_job, job, retry_attempts): job
-                for job in jobs
-            }
-
-            for future in as_completed(future_to_job):
-                result = future.result()
-                results.append(result)
-
-        results.sort(key=lambda x: x["index"])
-
-        failed_jobs = [r for r in results if not r["success"]]
-        if failed_jobs:
-            error_messages = [f"{r['filename']}: {r.get('error', 'Unknown error')}" for r in failed_jobs]
-            raise RuntimeError("TTS jobs failed:\n" + "\n".join(error_messages))
-
-        processed_results: List[dict] = []
-        total_length = 0.0
-        for result in results:
-            if result.get("skipped"):
-                continue
-            processed_results.append(result)
-            total_length += result["duration"]
-            if not is_story_mode and result["job"]["type"] == "comment" and total_length > self.max_length:
-                self.safe_print_substep(f"Video is longer than {self.max_length} seconds, cutting off!")
-                break
-
-        processed_indices = {res["index"] for res in processed_results}
-        for res in results:
-            if res.get("skipped") or not res["success"]:
-                continue
-            if res["index"] not in processed_indices:
-                filepath = res["filepath"]
-                if os.path.exists(filepath):
-                    try:
-                        os.unlink(filepath)
-                    except OSError as error:
-                        self.safe_print(f"Warning: Failed to remove unused TTS file {filepath}: {error}")
-
-        self.length = total_length
-        self.last_clip_length = processed_results[-1]["duration"] if processed_results else 0
-
-        content_count = sum(1 for res in processed_results if res["job"]["type"] != "title")
-
-        return total_length, content_count, processed_results
-
-    def _run_sequential(self, jobs: List[dict]) -> Tuple[float, int, List[dict]]:
-        """Execute TTS jobs sequentially (legacy behavior)"""
-        tts_settings = settings.get_tts_settings()
-        is_story_mode = settings.get_app_settings().get("storymode", False)
-        length = 0.0
-        content_count = 0
-        processed_results: List[dict] = []
-
-        for job in jobs:
+        # Execute TTS jobs with retry logic and thread pool
+        def execute_job(job: dict) -> dict:
             filename = job["filename"]
             text = job["text"]
             filepath = str(job["filepath"])
-
-            if not text.strip():
-                self.safe_print_substep(f"Skipping empty text for {filename}", style="bold yellow")
-                continue
-
-            try:
-                self.safe_print(f"Calling tts_module.run with text: '{text}', filepath: {filepath}")
-
-                self.tts_module.run(
-                    text=text,
-                    filepath=filepath,
-                    random_voice=tts_settings.get("random_voice", False),
-                )
-
-                clip = AudioFileClip(filepath)
-                duration = clip.duration
-                clip.close()
-
-                self.last_clip_length = duration
-                self.length += duration
-                length += duration
-
-                processed_results.append(
-                    {
+            
+            self.safe_print(f"Generating TTS for {filename} (attempt {job.get('attempt', 1)}/{len(jobs)})")
+            
+            retry_attempts = 3
+            last_error = None
+            
+            for attempt in range(retry_attempts):
+                try:
+                    # Call TTS module
+                    self.tts_module.run(
+                        text=text,
+                        filepath=filepath,
+                        random_voice=settings.get_tts_settings().get("random_voice", False),
+                    )
+                    
+                    # Verify file was created and get duration
+                    if not os.path.exists(filepath):
+                        raise FileNotFoundError(f"TTS output file not created: {filepath}")
+                    
+                    if os.path.getsize(filepath) == 0:
+                        raise ValueError(f"TTS output file is empty: {filepath}")
+                    
+                    # Get duration
+                    clip = AudioFileClip(filepath)
+                    duration = clip.duration
+                    clip.close()
+                    
+                    self.safe_print(f"Successfully generated {filename} ({duration:.2f}s)")
+                    
+                    return {
                         "success": True,
                         "filename": filename,
                         "filepath": filepath,
@@ -283,255 +230,69 @@ class TTSEngine:
                         "job": job,
                         "skipped": False,
                     }
-                )
-
-                if job["type"] != "title":
-                    content_count += 1
-
-                if not is_story_mode and job["type"] == "comment" and self.length > self.max_length:
-                    self.safe_print_substep(f"Video is longer than {self.max_length} seconds, cutting off!")
-                    break
-
-            except Exception as e:
-                self.safe_print(f"Error in TTS for {filename}: {e}")
-                self.last_clip_length = 0
-                self.length = 0
-                raise
-
-        return length, content_count, processed_results
-
-    def run(self) -> Tuple[int, int]:
-        Path(self.path).mkdir(parents=True, exist_ok=True)
-        self.create_silence_mp3()
-        self.safe_print("Saving Text to MP3 files...")
-        
-        # Get TTS settings
-        tts_settings = settings.get_tts_settings()
-        
-        # Check if parallel synthesis is enabled and supported
-        parallel_enabled = tts_settings.get("parallel_synthesis", False)
-        supports_parallel = getattr(self.tts_module, "supports_parallel", False)
-        
-        # Build deterministic list of TTS jobs
-        jobs = self._build_tts_jobs()
-        
-        job_results: List[dict] = []
-
-        # Execute jobs
-        try:
-            if parallel_enabled and supports_parallel:
-                self.safe_print("Using parallel TTS synthesis...")
-                length, content_count, job_results = self._run_parallel(jobs)
-            else:
-                if parallel_enabled and not supports_parallel:
-                    self.safe_print(f"Warning: Parallel synthesis requested but not supported by {type(self.tts_module).__name__}, using sequential mode")
-                length, content_count, job_results = self._run_sequential(jobs)
-        except Exception as e:
-            self.safe_print(f"Error during TTS synthesis: {e}")
-            # If parallel fails, try sequential as fallback
-            if parallel_enabled and supports_parallel:
-                self.safe_print("Parallel synthesis failed, falling back to sequential mode...")
-                length, content_count, job_results = self._run_sequential(jobs)
-            else:
-                raise
-        
-        self.safe_print_substep("Saved Text to MP3 files successfully.", style="bold green")
-        audio_files = [result["filename"] for result in job_results]
-        split_files = []
-        if tts_settings.get("silence_duration", 0) > 0:
-            # Perform concatenation for each identified file
-            for i, audio_base in enumerate(audio_files):
-                input_mp3 = f"{self.path}/{audio_base}.mp3"
-                # Output filename changed from {i}.mp3 to {audio_base}_with_silence.mp3 for clarity,
-                # but if final_video.py relies on {i}.mp3, revert this change or adjust final_video.py.
-                # Keeping {i}.mp3 for now to match potential downstream expectations.
-                output_mp3 = f"{self.path}/{i}.mp3"
-                list_file = f"{self.path}/list.txt"
-
-                self.safe_print(f"Concatenating {input_mp3} with silence.mp3 to {output_mp3}") # Debug using safe_print
-
-                if not os.path.exists(input_mp3):
-                    self.safe_print(f"Input MP3 {input_mp3} not found, skipping concatenation")
-                    continue
-                if not os.path.exists(f"{self.path}/silence.mp3"):
-                    self.safe_print(f"Silence MP3 {self.path}/silence.mp3 not found, skipping concatenation")
-                    continue
-
-                # Use relative paths in list.txt for ffmpeg concat demuxer
-                try:
-                    with open(list_file, "w", encoding="utf-8") as f:
-                        f.write(f"file '{audio_base}.mp3'\n") # Relative path within the mp3 directory
-                        f.write(f"file 'silence.mp3'\n")      # Relative path within the mp3 directory
-
-                    # Improved FFmpeg command with DTS error handling and retries
-                    max_retries = 3
-                    concatenation_success = False
-
-                    for attempt in range(max_retries):
-                        try:
-                            if attempt == 0:
-                                # First attempt with default copy codec
-                                cmd = f'ffmpeg -nostdin -f concat -y -hide_banner -loglevel error -safe 0 -i "{list_file}" -c copy "{output_mp3}"'
-                            elif attempt == 1:
-                                # Second attempt with DTS error handling
-                                cmd = f'ffmpeg -nostdin -f concat -y -hide_banner -loglevel error -safe 0 -fflags +discardcorrupt -avoid_negative_ts make_zero -i "{list_file}" -c copy "{output_mp3}"'
-                            else:
-                                # Third attempt with re-encoding
-                                cmd = f'ffmpeg -nostdin -f concat -y -hide_banner -loglevel error -safe 0 -i "{list_file}" -c:a aac -b:a 192k "{output_mp3}"'
-
-                            self.safe_print(f"FFmpeg concatenation (attempt {attempt + 1}/{max_retries}): {output_mp3}")
-                            result = os.system(cmd)
-
-                            if result == 0:
-                                # Validate the output file was created and is valid
-                                if os.path.exists(output_mp3) and os.path.getsize(output_mp3) > 0:
-                                    split_files.append(output_mp3)
-                                    concatenation_success = True
-                                    self.safe_print(f"Successfully concatenated {output_mp3} (attempt {attempt + 1})")
-                                    break
-                                else:
-                                    self.safe_print(f"Output file invalid after concatenation attempt {attempt + 1}")
-                            else:
-                                error_msg = f"FFmpeg concatenation failed attempt {attempt + 1}, error code: {result}"
-                                if attempt < max_retries - 1:
-                                    self.safe_print(f"{error_msg}, retrying...")
-                                    import time
-                                    time.sleep(1)  # Brief pause before retry
-                                else:
-                                    self.safe_print(error_msg)
-
-                        except Exception as attempt_error:
-                            self.safe_print(f"Exception during concatenation attempt {attempt + 1}: {attempt_error}")
-                            if attempt == max_retries - 1:
-                                raise attempt_error
-
-                    if not concatenation_success:
-                        self.safe_print(f"All FFmpeg concatenation attempts failed for {output_mp3}")
-                        # Skip this file but don't crash the entire process
-
-                except IOError as e:
-                     self.safe_print(f"IOError writing list.txt for {output_mp3}: {e}")
                 except Exception as e:
-                     self.safe_print(f"Unexpected error during concatenation setup for {output_mp3}: {e}")
-                finally:
-                    # Attempt to clean up the temporary list.txt even if ffmpeg failed
-                    if os.path.exists(list_file):
-                         try:
-                             os.unlink(list_file)
-                         except OSError as e:
-                             self.safe_print(f"Warning: Could not delete temporary list.txt: {e}")
+                    last_error = str(e)
+                    self.safe_print(f"Error generating TTS for {filename}: {e}")
+                    
+                    if attempt == retry_attempts - 1:
+                        # Last attempt failed, return failure
+                        return {
+                            "success": False,
+                            "filename": filename,
+                            "filepath": filepath,
+                            "duration": 0,
+                            "index": job["index"],
+                            "job": job,
+                            "skipped": False,
+                            "error": last_error,
+                        }
+            
+            # If all attempts failed, return failure with last error
+            return {
+                "success": False,
+                "filename": filename,
+                "filepath": filepath,
+                "duration": 0,
+                "index": job["index"],
+                "job": job,
+                "skipped": False,
+                "error": last_error,
+            }
+        
+        # Execute jobs in parallel using thread pool
+        with ThreadPoolExecutor(max_workers=THREAD_POOL_SIZE) as executor:
+            futures = [executor.submit(execute_job, job) for job in jobs]
+            
+            results = [future.result() for future in as_completed(futures)]
+        
+        # Calculate statistics
+        total_duration = 0
+        successful_count = 0
+        
+        for result in results:
+            if result.get("success", False):
+                successful_count += 1
+            else:
+                total_duration += result.get("duration", 0)
+        
+        return successful_count, total_duration
 
-        # --- Cleanup temporary concatenated files ---
-        # This cleanup targets the {i}.mp3 files created by concatenation above.
-        # Rebuild the list of {i}.mp3 files that were likely created:
-        temp_concatenated_files = []
-        # Use the same logic as the loop above to determine which {i}.mp3 files were created
-        audio_files_for_cleanup = []
-        temp_idx_for_cleanup = 0 # Need a separate index for cleanup logic if it differs
 
-        if tts_settings.get("silence_duration", 0) > 0:
-             temp_concatenated_files = [f"{self.path}/{i}.mp3" for i in range(len(audio_files))]
-
-        try:
-            for file_path in temp_concatenated_files: # Use the list built for cleanup
-                if os.path.exists(file_path):
-                    os.unlink(file_path)
-                    self.safe_print(f"Deleted temporary concatenated file: {file_path}") # Debug using safe_print
-                else:
-                    # self.safe_print(f"File not found for deletion (might be okay): {file_path}") # Less verbose
-                    pass
-            # The list.txt is deleted inside the loop now, so no need to delete it here again.
-        except OSError as e:
-            self.safe_print(f"OSError during temporary file deletion: {e}")
-        except Exception as e:
-             self.safe_print(f"Unexpected error during temporary file deletion: {e}")
-
-        # Return final values
-        return length, content_count
-
-    def call_tts(self, filename: str, text: str):
-        if not text.strip():  # Check for empty text
-            self.safe_print_substep(f"Skipping empty text for {filename}", style="bold yellow")
-            self.last_clip_length = 0
-            return
-        tts_settings = settings.get_tts_settings()
-        try:
-            # Debug print using safe_print
-            self.safe_print(f"Calling tts_module.run with text: '{text}', filepath: {self.path}/{filename}.mp3")
-            duration = self.tts_module.run(
-                text=text,
-                filepath=f"{self.path}/{filename}.mp3",
-                random_voice=tts_settings.get("random_voice", False),
-            )
-            clip = AudioFileClip(f"{self.path}/{filename}.mp3")
-            self.last_clip_length = clip.duration
-            self.length += clip.duration
-            clip.close()
-        except Exception as e:
-            self.safe_print(f"Error in TTS for {filename}: {e}")
-            self.last_clip_length = 0
-            self.length = 0
-            raise
-
-    def create_silence_mp3(self):
-        tts_settings = settings.get_tts_settings()
-        silence_duration = tts_settings.get("silence_duration", 0)
-        # Ensure silence_duration is valid
-        if silence_duration <= 0:
-             self.safe_print("Silence duration is 0 or negative, skipping silence.mp3 creation.")
-             return
-        try:
-            silence = AudioClip(
-                make_frame=lambda t: np.sin(440 * 2 * np.pi * t), # 440Hz sine wave (A4 note), but volume will be 0
-                duration=silence_duration,
-                fps=44100,
-            )
-            # Apply volume 0 using volumex to ensure true silence
-            silence = volumex(silence, 0)
-            silence_filepath = f"{self.path}/silence.mp3"
-            silence.write_audiofile(silence_filepath, fps=44100, verbose=False, logger=None)
-            self.safe_print(f"Created silence.mp3 at {silence_filepath}")
-        except Exception as e:
-             self.safe_print(f"Error creating silence.mp3: {e}")
-             # Handle error appropriately, maybe raise if critical
-
-    def safe_print_substep(self, text: str, style: str = ""):
-        """Safely prints a substep message, handling potential UnicodeEncodeErrors."""
-        try:
-            print_substep(text, style=style)
-        except UnicodeEncodeError:
-            # Remove emoji shortcodes (e.g., :thumbsup:) and print plain text
-            clean_text = re.sub(r':\w+:', '', text)
-            print(clean_text) # Fallback to plain print if print_substep fails
-
-def process_text(text: str, clean: bool = True):
-    # Debug print using safe_print
-    # print(f"Input text to process_text: '{text}'") # Removed per user request in conversation history
-    reddit_settings = settings.get_reddit_settings()
-    lang = reddit_settings.get("thread", {}).get("post_lang")
-    lang_map = {
-        "en-US": "en",
-        "en-UK": "en",
-        "en-AU": "en",
-        "fr-CA": "fr",
-        "pt-PT": "pt",
-        "zh-CN": "zh-cn",
-        "zh-TW": "zh-tw",
-    }
-    trans_lang = lang_map.get(lang, lang)
-    new_text = sanitize_text(text) if clean else text
-    if lang and trans_lang != "en":
-        # Debug print using safe_print
-        # print_substep("Translating Text...") # Removed per user request in conversation history
-        try:
-            # Ensure 'translators' library is correctly imported and handles errors
-            translated_text = translators.translate_text(text, translator="google", to_language=trans_lang)
-            new_text = sanitize_text(translated_text)
-        except Exception as e:
-             # Debug print using safe_print
-             # print_substep(f"Translation error: {e}. Using original text.") # Removed per user request
-             new_text = sanitize_text(text) # Fallback to sanitized original
-
-    # Debug print using safe_print
-    # print(f"Output text from process_text: '{new_text}'") # Removed per user request in conversation history
-    return new_text
+def save_text_to_mp3(reddit_obj) -> Tuple[int, int]:
+    """Saves text to MP3 files."""
+    from video_creation.voices import TTSEngine
+    
+    tts_settings = settings.get_tts_settings()
+    voice_choice = tts_settings.get("voice_choice")
+    print(f"Debug: Loaded voice_choice: {voice_choice}")  # Debug
+    
+    # Get the appropriate TTS engine
+    tts_engine = get_tts_engine(voice_choice, reddit_obj)
+    
+    # Run the TTS engine
+    length, number_of_comments = tts_engine.run()
+    
+    # Round up length
+    length = math.ceil(length)
+    
+    return length, number_of_comments

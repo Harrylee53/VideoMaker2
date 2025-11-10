@@ -51,7 +51,7 @@ def save_text_to_mp3(reddit_obj):
         )
     elif voice_choice == "PyTTSX":
         tts_module = tts_class()
-    elif voice_choice.lower() == "PiperTTS".lower():
+    elif voice_choice.lower() == "pipertts":
         tts_module = tts_class()  # PiperTTS doesn't expect reddit_obj
     else:  # GoogleTranslate
         tts_module = tts_class(reddit_obj)  # GoogleTranslate expects reddit_obj
