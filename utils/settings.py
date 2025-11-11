@@ -63,6 +63,91 @@ def get_ai_settings() -> Dict:
     return config.get("ai", {})
 
 
+def get_upload_settings() -> Dict:
+    """Get upload configuration with per-platform defaults."""
+    if config_manager and config_manager.unified_config:
+        upload_config = config_manager.get_module("upload") or {}
+    else:
+        # Use legacy "uploads" key for backward compatibility with legacy config
+        if isinstance(config, dict):
+            upload_config = config.get("uploads", {})
+        else:
+            upload_config = {}
+    
+    # Ensure platform sections exist with defaults
+    platforms = {
+        "youtube": {
+            "enabled": False,
+            "api_key_path": "secrets/youtube_api_key.txt",
+            "client_id": "",
+            "client_secret": "",
+            "refresh_token_path": "secrets/youtube_refresh_token.txt",
+            "output_profile": "youtube_1080p",
+            "visibility": "private",
+            "schedule_offset_minutes": 0,
+            "retry_limit": 3,
+            "playlist_id": "",
+            "tags": ["reddit", "stories"],
+            "category": "Entertainment",
+        },
+        "tiktok": {
+            "enabled": False,
+            "session_id_path": "secrets/tiktok_session.txt",
+            "username": "",
+            "password": "",
+            "profile_dir": "profiles/tiktok",
+            "output_profile": "tiktok_1080x1920",
+            "visibility": "public",
+            "schedule_offset_minutes": 0,
+            "retry_limit": 3,
+            "max_hashtags": 8,
+            "default_hashtags": ["reddit", "redditstories", "fyp"],
+            "auto_captions": True,
+            "duet_enabled": False,
+            "stitch_enabled": False,
+        },
+        "instagram": {
+            "enabled": False,
+            "username": "",
+            "password": "",
+            "auth_token_path": "secrets/instagram_auth_token.txt",
+            "output_profile": "instagram_1080x1350",
+            "visibility": "public",
+            "schedule_offset_minutes": 0,
+            "retry_limit": 3,
+            "caption_hashtags": ["reddit", "stories", "redditstories"],
+            "use_stories": False,
+            "carousel_enabled": False,
+            "enable_comments": True,
+            "enable_likes": True,
+        },
+        "facebook": {
+            "enabled": False,
+            "app_id": "",
+            "app_secret": "",
+            "access_token_path": "secrets/facebook_access_token.txt",
+            "page_id": "",
+            "output_profile": "facebook_1080x1920",
+            "visibility": "EVERYONE",
+            "schedule_offset_minutes": 0,
+            "retry_limit": 3,
+            "post_type": "video",
+            "enable_comments": True,
+            "enable_shares": True,
+            "allow_unknown_users": True,
+        },
+    }
+    
+    # Merge with actual config, preserving user settings
+    result = {}
+    for platform, defaults in platforms.items():
+        result[platform] = {**defaults}
+        if platform in upload_config:
+            result[platform].update(upload_config[platform])
+    
+    return result
+
+
 def get_config_manager() -> Optional[ConfigManager]:
     """Return the active ConfigManager instance."""
     return config_manager

@@ -270,3 +270,7 @@ tiktok/
 config/*.toml
 config/*.toml.backup
 config/*.toml.tmp
+
+# Secrets and credentials
+secrets/
+secrets/*

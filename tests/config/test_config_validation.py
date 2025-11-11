@@ -14,7 +14,7 @@ import pytest
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent.parent))
 
-from config.validation import app_checks, background_checks, tts_checks, video_generator_checks, reddit_checks, module_checks_map
+from config.validation import app_checks, background_checks, tts_checks, video_generator_checks, reddit_checks, upload_checks, module_checks_map
 
 
 class TestValidationRules:
