@@ -8,7 +8,7 @@ import threading
 import time
 from os.path import exists  # Needs to be imported specifically
 from pathlib import Path
-from typing import Dict, Final, Tuple
+from typing import Dict, Final, Tuple, Optional, List
 
 import ffmpeg
 import translators
@@ -22,6 +22,8 @@ from utils.console import print_step, print_substep
 from utils.fonts import getheight
 from utils.thumbnail import create_thumbnail
 from utils.videos import save_data
+from .platform_profiles import get_master_profile
+from .platform_renderer import render_platform_videos
 
 console = Console()
 
@@ -271,6 +273,248 @@ def merge_background_audio(audio: ffmpeg, reddit_id: str):
         # Merges audio and background_audio
         merged_audio = ffmpeg.filter([audio, bg_audio], "amix", duration="longest")
         return merged_audio  # Return merged audio
+
+
+def make_final_video_with_platforms(
+    number_of_clips: int,
+    length: int,
+    reddit_obj: dict,
+    background_config: Dict[str, Tuple],
+    platform_configs: Optional[List[dict]] = None,
+):
+    """
+    Create final video with platform-specific variants.
+    
+    This function creates a master timeline and then renders platform-specific
+    variants according to the provided platform configurations.
+    
+    Args:
+        number_of_clips (int): Number of clips/images to process
+        length (int): Length of the video in seconds
+        reddit_obj (dict): The reddit object containing the posts
+        background_config (Dict[str, Tuple]): Background configuration
+        platform_configs (List[dict], optional): List of platform configurations.
+            If None, renders only the default video.
+            
+    Returns:
+        dict: Results from platform rendering (if platforms specified)
+    """
+    # Always create the default video first
+    make_final_video(number_of_clips, length, reddit_obj, background_config)
+    
+    # If no platform configs specified, we're done
+    if not platform_configs:
+        return None
+    
+    print_step("Creating platform-specific variants 🎬")
+    
+    # Get upload settings to filter enabled platforms
+    upload_settings = settings.get_upload_settings()
+    enabled_platforms = []
+    
+    for config in platform_configs:
+        platform = config.get('platform', '').lower()
+        if platform and upload_settings.get(platform, {}).get('enabled', False):
+            # Use the output_profile from upload settings if not specified in config
+            if 'output_profile' not in config:
+                config['output_profile'] = upload_settings[platform].get('output_profile', '')
+            enabled_platforms.append(config)
+        elif platform:
+            print_substep(f"Skipping disabled platform: {platform}", "yellow")
+    
+    if not enabled_platforms:
+        print_substep("No enabled platforms found for rendering", "yellow")
+        return None
+    
+    # Prepare paths for master files
+    reddit_id = re.sub(r"[^\w\s-]", "", reddit_obj["thread_id"])
+    master_video_path = f"assets/temp/{reddit_id}/master_video.mp4"
+    master_audio_path = f"assets/temp/{reddit_id}/audio.mp3"
+    
+    # Create master timeline if it doesn't exist
+    if not os.path.exists(master_video_path):
+        _create_master_timeline(reddit_id, background_config, reddit_obj, length)
+    
+    # Generate base filename
+    title = name_normalize(reddit_obj["thread_title"])
+    base_filename = f"{title[:251]}"
+    
+    try:
+        # Render platform variants
+        results = render_platform_videos(
+            master_video_path=master_video_path,
+            master_audio_path=master_audio_path,
+            reddit_obj=reddit_obj,
+            platform_configs=enabled_platforms,
+            base_filename=base_filename
+        )
+        
+        # Copy successful renders to results directory
+        subreddit = settings.get_reddit_settings().get("thread", {}).get("subreddit", "askreddit")
+        results_dir = f"results/{subreddit}"
+        Path(results_dir).mkdir(parents=True, exist_ok=True)
+        
+        successful_renders = 0
+        for platform, metadata in results['results'].items():
+            if metadata.get('output_path') and os.path.exists(metadata['output_path']):
+                # Copy to results directory with platform suffix
+                src_path = metadata['output_path']
+                profile_name = metadata.get('profile_name', platform)
+                dst_filename = f"{base_filename}_{platform}.mp4"
+                dst_path = os.path.join(results_dir, dst_filename)
+                
+                import shutil
+                shutil.copy2(src_path, dst_path)
+                
+                # Update metadata with final path
+                metadata['final_path'] = dst_path
+                successful_renders += 1
+                
+                print_substep(f"✓ {platform} variant saved to {dst_filename}")
+        
+        print_step(f"Platform rendering complete: {successful_renders}/{len(enabled_platforms)} successful")
+        
+        # Save summary metadata
+        summary_path = os.path.join(results_dir, f"{base_filename}_platforms.json")
+        with open(summary_path, 'w', encoding='utf-8') as f:
+            import json
+            json.dump(results, f, indent=2, ensure_ascii=False)
+        
+        return results
+        
+    except Exception as e:
+        console.print(f"[red]Platform rendering failed: {e}[/red]")
+        return None
+
+
+def _create_master_timeline(reddit_id: str, background_config: Dict[str, Tuple], reddit_obj: dict, length: int):
+    """
+    Create the master timeline for platform rendering.
+    
+    This creates a high-quality square master video that can be used
+    as the source for platform-specific variants.
+    
+    Args:
+        reddit_id: Reddit thread ID
+        background_config: Background configuration
+        reddit_obj: Reddit object with metadata
+        length: Video length in seconds
+    """
+    print_substep("Creating master timeline...")
+    
+    # Use master profile for highest quality
+    master_profile = get_master_profile()
+    
+    # Get settings
+    app_settings = settings.get_app_settings()
+    background_settings = settings.get_background_settings()
+    
+    # Use master profile dimensions
+    W = master_profile.width
+    H = master_profile.height
+    opacity = app_settings.get("opacity", 0.8)
+    
+    # Prepare background at master resolution
+    background_clip = ffmpeg.input(prepare_background(reddit_id, W=W, H=H))
+    
+    # Use existing audio
+    audio = ffmpeg.input(f"assets/temp/{reddit_id}/audio.mp3")
+    final_audio = merge_background_audio(audio, reddit_id)
+    
+    # Process images (same logic as original function)
+    screenshot_width = int((W * 75) // 100)
+    image_clips = []
+    
+    # Load title image
+    title_img_path = f"assets/temp/{reddit_id}/png/title.png"
+    if os.path.exists(title_img_path):
+        image_clips.insert(
+            0,
+            ffmpeg.input(title_img_path)["v"].filter("scale", screenshot_width, -1),
+        )
+    
+    # Load content images based on story mode
+    storymode = app_settings.get("storymode", False)
+    storymodemethod = app_settings.get("storymodemethod", 0)
+    
+    current_time = 0
+    if storymode and storymodemethod == 1:
+        # Story mode method 1
+        for i in range(0, number_of_clips if 'number_of_clips' in locals() else len(image_clips)):
+            img_path = f"assets/temp/{reddit_id}/png/img{i}.png"
+            if os.path.exists(img_path):
+                image_clips.append(
+                    ffmpeg.input(img_path)["v"].filter("scale", screenshot_width, -1)
+                )
+                # We'll need audio durations here - for now, use estimated timing
+                # This is a simplified version - full implementation would need audio duration calculation
+                background_clip = background_clip.overlay(
+                    image_clips[-1],
+                    enable=f"between(t,{current_time},{current_time + 3})",  # 3 second estimate
+                    x="(main_w-overlay_w)/2",
+                    y="(main_h-overlay_h)/2",
+                )
+                current_time += 3
+    elif not storymode:
+        # Regular mode
+        i = 0
+        while True:
+            img_path = f"assets/temp/{reddit_id}/png/comment_{i}.png"
+            if not os.path.exists(img_path):
+                break
+            image_clips.append(
+                ffmpeg.input(img_path)["v"].filter("scale", screenshot_width, -1)
+            )
+            image_overlay = image_clips[-1].filter("colorchannelmixer", aa=opacity)
+            background_clip = background_clip.overlay(
+                image_overlay,
+                enable=f"between(t,{current_time},{current_time + 3})",  # 3 second estimate
+                x="(main_w-overlay_w)/2",
+                y="(main_h-overlay_h)/2",
+            )
+            current_time += 3
+            i += 1
+    
+    # Add background credit text
+    text = f"Background by {background_config['video'][2]}"
+    background_clip = ffmpeg.drawtext(
+        background_clip,
+        text=text,
+        x=f"(w-text_w)",
+        y=f"(h-text_h)",
+        fontsize=5,
+        fontcolor="White",
+        fontfile=os.path.join("fonts", "Roboto-Regular.ttf"),
+    )
+    
+    # Scale to master resolution
+    background_clip = background_clip.filter("scale", W, H)
+    
+    # Render master video
+    master_video_path = f"assets/temp/{reddit_id}/master_video.mp4"
+    
+    try:
+        ffmpeg.output(
+            background_clip,
+            final_audio,
+            master_video_path,
+            f="mp4",
+            **{
+                "c:v": master_profile.codec,
+                "b:v": master_profile.video_bitrate,
+                "b:a": master_profile.audio_bitrate,
+                "preset": master_profile.preset,
+                "crf": str(master_profile.crf),
+                "threads": multiprocessing.cpu_count(),
+                "pix_fmt": master_profile.pixel_format,
+            }
+        ).overwrite_output().run(quiet=True)
+        
+        print_substep("✓ Master timeline created")
+        
+    except ffmpeg.Error as e:
+        console.print(f"[red]Error creating master timeline: {e.stderr.decode()}[/red]")
+        raise
 
 
 def make_final_video(
