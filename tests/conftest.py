@@ -116,10 +116,64 @@ def legacy_config_sample() -> Dict:
         },
         "uploads": {
             "youtube": {
-                "enabled": False
+                "enabled": False,
+                "api_key_path": "secrets/youtube_api_key.txt",
+                "client_id": "",
+                "client_secret": "",
+                "refresh_token_path": "secrets/youtube_refresh_token.txt",
+                "output_profile": "youtube_1080p",
+                "visibility": "private",
+                "schedule_offset_minutes": 0,
+                "retry_limit": 3,
+                "playlist_id": "",
+                "tags": ["reddit", "stories"],
+                "category": "Entertainment"
             },
             "tiktok": {
-                "enabled": False
+                "enabled": False,
+                "session_id_path": "secrets/tiktok_session.txt",
+                "username": "",
+                "password": "",
+                "profile_dir": "profiles/tiktok",
+                "output_profile": "tiktok_1080x1920",
+                "visibility": "public",
+                "schedule_offset_minutes": 0,
+                "retry_limit": 3,
+                "max_hashtags": 8,
+                "default_hashtags": ["reddit", "redditstories", "fyp"],
+                "auto_captions": True,
+                "duet_enabled": False,
+                "stitch_enabled": False
+            },
+            "instagram": {
+                "enabled": False,
+                "username": "",
+                "password": "",
+                "auth_token_path": "secrets/instagram_auth_token.txt",
+                "output_profile": "instagram_1080x1350",
+                "visibility": "public",
+                "schedule_offset_minutes": 0,
+                "retry_limit": 3,
+                "caption_hashtags": ["reddit", "stories", "redditstories"],
+                "use_stories": False,
+                "carousel_enabled": False,
+                "enable_comments": True,
+                "enable_likes": True
+            },
+            "facebook": {
+                "enabled": False,
+                "app_id": "",
+                "app_secret": "",
+                "access_token_path": "secrets/facebook_access_token.txt",
+                "page_id": "",
+                "output_profile": "facebook_1080x1920",
+                "visibility": "EVERYONE",
+                "schedule_offset_minutes": 0,
+                "retry_limit": 3,
+                "post_type": "video",
+                "enable_comments": True,
+                "enable_shares": True,
+                "allow_unknown_users": True
             }
         }
     }
@@ -218,10 +272,64 @@ def modular_config_sample() -> Dict[str, Dict]:
         },
         "upload": {
             "youtube": {
-                "enabled": False
+                "enabled": False,
+                "api_key_path": "secrets/youtube_api_key.txt",
+                "client_id": "",
+                "client_secret": "",
+                "refresh_token_path": "secrets/youtube_refresh_token.txt",
+                "output_profile": "youtube_1080p",
+                "visibility": "private",
+                "schedule_offset_minutes": 0,
+                "retry_limit": 3,
+                "playlist_id": "",
+                "tags": ["reddit", "stories"],
+                "category": "Entertainment"
             },
             "tiktok": {
-                "enabled": False
+                "enabled": False,
+                "session_id_path": "secrets/tiktok_session.txt",
+                "username": "",
+                "password": "",
+                "profile_dir": "profiles/tiktok",
+                "output_profile": "tiktok_1080x1920",
+                "visibility": "public",
+                "schedule_offset_minutes": 0,
+                "retry_limit": 3,
+                "max_hashtags": 8,
+                "default_hashtags": ["reddit", "redditstories", "fyp"],
+                "auto_captions": True,
+                "duet_enabled": False,
+                "stitch_enabled": False
+            },
+            "instagram": {
+                "enabled": False,
+                "username": "",
+                "password": "",
+                "auth_token_path": "secrets/instagram_auth_token.txt",
+                "output_profile": "instagram_1080x1350",
+                "visibility": "public",
+                "schedule_offset_minutes": 0,
+                "retry_limit": 3,
+                "caption_hashtags": ["reddit", "stories", "redditstories"],
+                "use_stories": False,
+                "carousel_enabled": False,
+                "enable_comments": True,
+                "enable_likes": True
+            },
+            "facebook": {
+                "enabled": False,
+                "app_id": "",
+                "app_secret": "",
+                "access_token_path": "secrets/facebook_access_token.txt",
+                "page_id": "",
+                "output_profile": "facebook_1080x1920",
+                "visibility": "EVERYONE",
+                "schedule_offset_minutes": 0,
+                "retry_limit": 3,
+                "post_type": "video",
+                "enable_comments": True,
+                "enable_shares": True,
+                "allow_unknown_users": True
             }
         }
     }

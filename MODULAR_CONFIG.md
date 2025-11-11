@@ -267,14 +267,68 @@ target_height = 1920
 
 ### UploadConfig.toml
 
-Platform upload settings:
+Multi-platform upload configuration for YouTube, TikTok, Instagram, and Facebook:
 
 ```toml
+[youtube]
+enabled = false
+api_key_path = "secrets/youtube_api_key.txt"
+client_id = ""
+client_secret = ""
+refresh_token_path = "secrets/youtube_refresh_token.txt"
+output_profile = "youtube_1080p"
+visibility = "private"  # Options: private, unlisted, public
+schedule_offset_minutes = 0
+retry_limit = 3
+playlist_id = ""
+tags = ["reddit", "stories"]
+category = "Entertainment"
+
 [tiktok]
+enabled = false
+session_id_path = "secrets/tiktok_session.txt"
+username = ""
+password = ""
 profile_dir = "profiles/tiktok"
-visibility = "public"
+output_profile = "tiktok_1080x1920"
+visibility = "public"  # Options: public, friends, private
+schedule_offset_minutes = 0
+retry_limit = 3
 max_hashtags = 8
 default_hashtags = ["reddit", "redditstories", "fyp"]
+auto_captions = true
+duet_enabled = false
+stitch_enabled = false
+
+[instagram]
+enabled = false
+username = ""
+password = ""
+auth_token_path = "secrets/instagram_auth_token.txt"
+output_profile = "instagram_1080x1350"
+visibility = "public"  # Options: public, private
+schedule_offset_minutes = 0
+retry_limit = 3
+caption_hashtags = ["reddit", "stories", "redditstories"]
+use_stories = false
+carousel_enabled = false
+enable_comments = true
+enable_likes = true
+
+[facebook]
+enabled = false
+app_id = ""
+app_secret = ""
+access_token_path = "secrets/facebook_access_token.txt"
+page_id = ""
+output_profile = "facebook_1080x1920"
+visibility = "EVERYONE"  # Options: EVERYONE, FRIENDS, SELF, CUSTOM
+schedule_offset_minutes = 0
+retry_limit = 3
+post_type = "video"  # Options: video, stories, reels
+enable_comments = true
+enable_shares = true
+allow_unknown_users = true
 ```
 
 ## ConfigManager API
@@ -341,6 +395,111 @@ Both modes maintain backups:
 - `TTSConfig.toml.backup`
 - `RedditConfig.toml.backup`
 - etc. - Independent backups per module
+
+## Secrets Handling
+
+The upload configuration includes support for storing API credentials and tokens securely:
+
+### Credential Storage Best Practices
+
+**Never commit secrets to version control!** The `.gitignore` is configured to exclude sensitive files:
+
+```gitignore
+# Configuration files with credentials
+config/*.toml
+config/*.toml.backup
+config/*.toml.tmp
+
+# Secrets directory
+secrets/
+secrets/*
+```
+
+### Using Token Files
+
+Instead of storing credentials directly in config files, use token file paths:
+
+```toml
+[youtube]
+# Store your API key in a separate file
+api_key_path = "secrets/youtube_api_key.txt"
+
+[tiktok]
+# Store session ID in a separate file
+session_id_path = "secrets/tiktok_session.txt"
+
+[instagram]
+# Store auth token in a separate file
+auth_token_path = "secrets/instagram_auth_token.txt"
+
+[facebook]
+# Store access token in a separate file
+access_token_path = "secrets/facebook_access_token.txt"
+```
+
+### Setting Up Secrets Directory
+
+1. Create a `secrets/` directory in your project root:
+   ```bash
+   mkdir -p secrets
+   chmod 700 secrets
+   ```
+
+2. Add `secrets/` to `.gitignore` (already configured)
+
+3. Store credentials in separate files:
+   ```bash
+   # Create files with proper permissions
+   echo "your_youtube_api_key" > secrets/youtube_api_key.txt
+   chmod 600 secrets/youtube_api_key.txt
+   
+   echo "your_tiktok_session" > secrets/tiktok_session.txt
+   chmod 600 secrets/tiktok_session.txt
+   ```
+
+### Multi-Platform Credentials
+
+Each platform can use its own credential storage method:
+
+- **YouTube**: OAuth tokens in `secrets/youtube_refresh_token.txt` + API key file
+- **TikTok**: Session ID in `secrets/tiktok_session.txt` or inline username/password
+- **Instagram**: Auth token in `secrets/instagram_auth_token.txt` or inline credentials
+- **Facebook**: Access token in `secrets/facebook_access_token.txt` + App ID/Secret
+
+### Environment Variable Override
+
+For CI/CD environments, override sensitive values with environment variables:
+
+```bash
+# Export before running
+export REDDIT_CLIENT_ID="your_client_id"
+export REDDIT_CLIENT_SECRET="your_secret"
+export YOUTUBE_API_KEY="your_api_key"
+
+python main.py --config config
+```
+
+### Sharing Configurations Safely
+
+When sharing configurations with team members:
+
+1. **Share templates only** (no sensitive data):
+   ```bash
+   cp config/templates/*.toml team_configs/
+   ```
+
+2. **Keep credentials private**:
+   ```bash
+   # Don't share these
+   # - RedditConfig.toml (if it has credentials)
+   # - UploadConfig.toml (has credential paths)
+   # - secrets/ directory
+   ```
+
+3. **Share instructions separately**:
+   - Create a `SETUP.md` documenting which APIs to obtain credentials for
+   - Include credential acquisition steps
+   - Reference the template files
 
 ## Troubleshooting
 
