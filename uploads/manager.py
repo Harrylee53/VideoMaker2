@@ -1,0 +1,448 @@
+"""
+Upload manager for coordinating multi-platform video uploads.
+"""
+
+import json
+import uuid
+from datetime import datetime
+from pathlib import Path
+from typing import Dict, List, Optional, Callable, Any
+from queue import Queue
+from threading import Thread, Lock
+
+from uploads.models import UploadJob, UploadStatus, UploadEvent, ErrorCategory
+from uploads.exceptions import UploadException
+from uploads.youtube import YouTubeAdapter
+from uploads.tiktok import TikTokAdapter
+from uploads.instagram import InstagramAdapter
+from uploads.facebook import FacebookAdapter
+
+
+class UploadManager:
+    """
+    Manages video uploads across multiple platforms.
+    
+    Features:
+    - Queue-based job management
+    - Multi-threaded uploads
+    - Status tracking and history
+    - Event emission for UI/CLI updates
+    - Persistent job storage
+    """
+    
+    ADAPTERS = {
+        "youtube": YouTubeAdapter,
+        "tiktok": TikTokAdapter,
+        "instagram": InstagramAdapter,
+        "facebook": FacebookAdapter
+    }
+    
+    def __init__(self, config: Dict[str, Any], storage_path: str = "data/upload_history.json"):
+        """
+        Initialize upload manager.
+        
+        Args:
+            config: Upload configuration (from UploadConfig)
+            storage_path: Path to store upload history
+        """
+        self.config = config
+        self.storage_path = Path(storage_path)
+        self.storage_path.parent.mkdir(parents=True, exist_ok=True)
+        
+        # Job management
+        self.jobs: Dict[str, UploadJob] = {}
+        self.job_queue: Queue = Queue()
+        self.lock = Lock()
+        
+        # Event callbacks
+        self.event_callbacks: List[Callable] = []
+        
+        # Workers
+        self.workers: List[Thread] = []
+        self.running = False
+        
+        # Load history
+        self._load_history()
+    
+    def add_event_callback(self, callback: Callable[[UploadEvent], None]):
+        """
+        Add event callback for upload events.
+        
+        Args:
+            callback: Function to call on events
+        """
+        self.event_callbacks.append(callback)
+    
+    def _emit_event(self, event: UploadEvent):
+        """Emit event to all registered callbacks."""
+        for callback in self.event_callbacks:
+            try:
+                callback(event)
+            except Exception:
+                pass  # Don't let callback errors break the manager
+    
+    def create_job(self, platform: str, video_path: str, title: str, 
+                  description: str, tags: Optional[List[str]] = None,
+                  visibility: Optional[str] = None, 
+                  metadata: Optional[Dict] = None) -> UploadJob:
+        """
+        Create a new upload job.
+        
+        Args:
+            platform: Target platform (youtube, tiktok, instagram, facebook)
+            video_path: Path to video file
+            title: Video title
+            description: Video description
+            tags: Optional list of tags
+            visibility: Optional visibility setting (uses platform default if not provided)
+            metadata: Optional additional metadata
+            
+        Returns:
+            Created UploadJob
+            
+        Raises:
+            ValueError: If platform is not supported or not enabled
+        """
+        # Validate platform
+        if platform not in self.ADAPTERS:
+            raise ValueError(f"Unsupported platform: {platform}")
+        
+        platform_config = self.config.get(platform, {})
+        if not platform_config.get("enabled", False):
+            raise ValueError(f"Platform {platform} is not enabled in configuration")
+        
+        # Create job
+        job_id = str(uuid.uuid4())
+        
+        # Use platform defaults if not specified
+        if visibility is None:
+            visibility = platform_config.get("visibility", "private")
+        
+        if tags is None:
+            tags = []
+        
+        max_retries = platform_config.get("retry_limit", 3)
+        
+        job = UploadJob(
+            job_id=job_id,
+            platform=platform,
+            video_path=video_path,
+            title=title,
+            description=description,
+            tags=tags,
+            visibility=visibility,
+            metadata=metadata or {},
+            max_retries=max_retries
+        )
+        
+        with self.lock:
+            self.jobs[job_id] = job
+        
+        return job
+    
+    def queue_job(self, job: UploadJob):
+        """
+        Add job to upload queue.
+        
+        Args:
+            job: Upload job to queue
+        """
+        self.job_queue.put(job.job_id)
+        self._emit_event(UploadEvent(
+            event_type="job_queued",
+            job_id=job.job_id,
+            platform=job.platform,
+            data={"position": self.job_queue.qsize()}
+        ))
+    
+    def get_job(self, job_id: str) -> Optional[UploadJob]:
+        """
+        Get job by ID.
+        
+        Args:
+            job_id: Job ID
+            
+        Returns:
+            UploadJob or None if not found
+        """
+        with self.lock:
+            return self.jobs.get(job_id)
+    
+    def get_all_jobs(self) -> List[UploadJob]:
+        """
+        Get all jobs.
+        
+        Returns:
+            List of all UploadJob instances
+        """
+        with self.lock:
+            return list(self.jobs.values())
+    
+    def get_jobs_by_status(self, status: UploadStatus) -> List[UploadJob]:
+        """
+        Get jobs by status.
+        
+        Args:
+            status: Job status to filter by
+            
+        Returns:
+            List of matching jobs
+        """
+        with self.lock:
+            return [job for job in self.jobs.values() if job.status == status]
+    
+    def get_jobs_by_platform(self, platform: str) -> List[UploadJob]:
+        """
+        Get jobs by platform.
+        
+        Args:
+            platform: Platform name
+            
+        Returns:
+            List of matching jobs
+        """
+        with self.lock:
+            return [job for job in self.jobs.values() if job.platform == platform]
+    
+    def start_workers(self, num_workers: int = 1):
+        """
+        Start worker threads to process upload queue.
+        
+        Args:
+            num_workers: Number of worker threads
+        """
+        if self.running:
+            return
+        
+        self.running = True
+        
+        for i in range(num_workers):
+            worker = Thread(target=self._worker, name=f"UploadWorker-{i}", daemon=True)
+            worker.start()
+            self.workers.append(worker)
+    
+    def stop_workers(self):
+        """Stop all worker threads."""
+        self.running = False
+        
+        # Wait for workers to finish
+        for worker in self.workers:
+            worker.join(timeout=5)
+        
+        self.workers.clear()
+    
+    def _worker(self):
+        """Worker thread that processes upload queue."""
+        while self.running:
+            try:
+                # Get job from queue (with timeout to check running flag)
+                if self.job_queue.empty():
+                    continue
+                
+                job_id = self.job_queue.get(timeout=1)
+                
+                with self.lock:
+                    job = self.jobs.get(job_id)
+                
+                if not job:
+                    continue
+                
+                # Process job
+                self._process_job(job)
+                
+                # Save history after each job
+                self._save_history()
+                
+                self.job_queue.task_done()
+                
+            except Exception as e:
+                # Worker should never crash
+                pass
+    
+    def _process_job(self, job: UploadJob):
+        """
+        Process a single upload job.
+        
+        Args:
+            job: Job to process
+        """
+        try:
+            # Get platform configuration
+            platform_config = self.config.get(job.platform, {})
+            
+            # Create adapter
+            adapter_class = self.ADAPTERS[job.platform]
+            adapter = adapter_class(
+                config=platform_config,
+                event_callback=self._emit_event
+            )
+            
+            # Upload with retry
+            result = adapter.upload_with_retry(job)
+            
+            # Mark as completed
+            job.mark_completed(
+                platform_id=result["platform_id"],
+                platform_url=result["platform_url"]
+            )
+            
+            self._emit_event(UploadEvent(
+                event_type="job_completed",
+                job_id=job.job_id,
+                platform=job.platform,
+                data=result
+            ))
+            
+        except UploadException as e:
+            # Mark as failed
+            job.mark_failed(str(e), e.category)
+            
+            self._emit_event(UploadEvent(
+                event_type="job_failed",
+                job_id=job.job_id,
+                platform=job.platform,
+                data={
+                    "error": str(e),
+                    "category": e.category.value
+                }
+            ))
+            
+        except Exception as e:
+            # Unexpected error
+            job.mark_failed(str(e), ErrorCategory.UNKNOWN)
+            
+            self._emit_event(UploadEvent(
+                event_type="job_failed",
+                job_id=job.job_id,
+                platform=job.platform,
+                data={
+                    "error": str(e),
+                    "category": ErrorCategory.UNKNOWN.value
+                }
+            ))
+    
+    def upload_sync(self, job: UploadJob) -> bool:
+        """
+        Upload synchronously without using queue.
+        
+        Args:
+            job: Job to upload
+            
+        Returns:
+            True if successful, False otherwise
+        """
+        self._process_job(job)
+        self._save_history()
+        return job.status == UploadStatus.COMPLETED
+    
+    def _load_history(self):
+        """Load upload history from disk."""
+        if not self.storage_path.exists():
+            return
+        
+        try:
+            with open(self.storage_path, "r") as f:
+                data = json.load(f)
+            
+            # Reconstruct jobs
+            for job_data in data.get("jobs", []):
+                job = self._job_from_dict(job_data)
+                if job:
+                    self.jobs[job.job_id] = job
+                    
+        except Exception:
+            pass  # If history is corrupted, start fresh
+    
+    def _save_history(self):
+        """Save upload history to disk."""
+        try:
+            data = {
+                "last_updated": datetime.now().isoformat(),
+                "jobs": [job.to_dict() for job in self.jobs.values()]
+            }
+            
+            with open(self.storage_path, "w") as f:
+                json.dump(data, f, indent=2)
+                
+        except Exception:
+            pass  # Non-critical error
+    
+    def _job_from_dict(self, data: Dict) -> Optional[UploadJob]:
+        """Reconstruct UploadJob from dictionary."""
+        try:
+            from uploads.models import UploadProgress
+            
+            job = UploadJob(
+                job_id=data["job_id"],
+                platform=data["platform"],
+                video_path=data["video_path"],
+                title=data["title"],
+                description=data["description"],
+                tags=data.get("tags", []),
+                visibility=data.get("visibility", "private"),
+                metadata=data.get("metadata", {}),
+                max_retries=data.get("max_retries", 3)
+            )
+            
+            job.status = UploadStatus(data["status"])
+            job.retry_count = data.get("retry_count", 0)
+            job.error_message = data.get("error_message")
+            
+            if data.get("error_category"):
+                job.error_category = ErrorCategory(data["error_category"])
+            
+            # Restore progress
+            progress_data = data.get("progress", {})
+            job.progress.bytes_uploaded = progress_data.get("bytes_uploaded", 0)
+            job.progress.bytes_total = progress_data.get("bytes_total", 0)
+            job.progress.percentage = progress_data.get("percentage", 0)
+            job.progress.status_message = progress_data.get("status_message", "")
+            
+            # Restore timestamps
+            if data.get("created_at"):
+                job.created_at = datetime.fromisoformat(data["created_at"])
+            if data.get("updated_at"):
+                job.updated_at = datetime.fromisoformat(data["updated_at"])
+            if data.get("completed_at"):
+                job.completed_at = datetime.fromisoformat(data["completed_at"])
+            
+            job.platform_id = data.get("platform_id")
+            job.platform_url = data.get("platform_url")
+            
+            return job
+            
+        except Exception:
+            return None
+    
+    def get_statistics(self) -> Dict[str, Any]:
+        """
+        Get upload statistics.
+        
+        Returns:
+            Dictionary with statistics
+        """
+        with self.lock:
+            total = len(self.jobs)
+            completed = len([j for j in self.jobs.values() if j.status == UploadStatus.COMPLETED])
+            failed = len([j for j in self.jobs.values() if j.status == UploadStatus.FAILED])
+            pending = len([j for j in self.jobs.values() if j.status == UploadStatus.PENDING])
+            uploading = len([j for j in self.jobs.values() if j.status == UploadStatus.UPLOADING])
+            
+            by_platform = {}
+            for platform in self.ADAPTERS.keys():
+                platform_jobs = [j for j in self.jobs.values() if j.platform == platform]
+                by_platform[platform] = {
+                    "total": len(platform_jobs),
+                    "completed": len([j for j in platform_jobs if j.status == UploadStatus.COMPLETED]),
+                    "failed": len([j for j in platform_jobs if j.status == UploadStatus.FAILED])
+                }
+            
+            return {
+                "total_jobs": total,
+                "completed": completed,
+                "failed": failed,
+                "pending": pending,
+                "uploading": uploading,
+                "by_platform": by_platform,
+                "queue_size": self.job_queue.qsize()
+            }
