@@ -27,6 +27,7 @@ download_background_video = None
 download_background_audio = None
 chop_background = None
 make_final_video = None
+make_final_video_with_platforms = None
 
 _PIPELINE_IMPORT_LOCK = threading.Lock()
 
@@ -36,7 +37,7 @@ def _ensure_video_dependencies_loaded():
     global ResponseException, get_subreddit_threads
     global save_text_to_mp3, get_screenshots_of_reddit_posts
     global get_background_config, download_background_video
-    global download_background_audio, chop_background, make_final_video
+    global download_background_audio, chop_background, make_final_video, make_final_video_with_platforms
 
     with _PIPELINE_IMPORT_LOCK:
         if get_subreddit_threads is not None:
@@ -69,8 +70,9 @@ def _ensure_video_dependencies_loaded():
         chop_background = _chop_background
 
         print("STATUS: Loading video composer...")
-        from video_creation.final_video import make_final_video as _make_final_video
+        from video_creation.final_video import make_final_video as _make_final_video, make_final_video_with_platforms as _make_final_video_with_platforms
         make_final_video = _make_final_video
+        make_final_video_with_platforms = _make_final_video_with_platforms
         
         print("STATUS: Video pipeline ready")
 
@@ -106,7 +108,32 @@ def main(POST_ID=None) -> None:
     print("STEP_COMPLETE: BACKGROUND 70")
 
     # Use the actual screenshot count for final video creation
-    make_final_video(actual_screenshot_count, length, reddit_object, bg_config)
+    # Check if platform rendering is enabled
+    upload_settings = None
+    platform_configs = []
+    
+    try:
+        from utils import settings
+        upload_settings = settings.get_upload_settings()
+        
+        # Build platform configs for enabled platforms
+        for platform, config in upload_settings.items():
+            if config.get('enabled', False):
+                platform_configs.append({
+                    'platform': platform,
+                    'output_profile': config.get('output_profile', '')
+                })
+    except Exception as e:
+        print(f"Warning: Could not load upload settings for platform rendering: {e}")
+        platform_configs = []
+    
+    if platform_configs:
+        # Use platform-aware rendering
+        print(f"STATUS: Creating platform variants for {len(platform_configs)} platforms...")
+        make_final_video_with_platforms(actual_screenshot_count, length, reddit_object, bg_config, platform_configs)
+    else:
+        # Use standard rendering
+        make_final_video(actual_screenshot_count, length, reddit_object, bg_config)
 
 def run_many(times) -> None:
     try:
