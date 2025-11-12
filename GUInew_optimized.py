@@ -18,6 +18,7 @@ import time
 import tkinter.font as tkfont
 import tkinter.simpledialog as simpledialog
 import copy
+from functools import partial
 
 # Import ConfigManager for modular config support
 try:
@@ -57,6 +58,10 @@ except ImportError:
 
 # Profiling utility
 from utils.startup_profiler import StartupProfiler
+from utils.settings import get_upload_settings
+
+from uploads.manager import UploadManager
+from uploads.models import UploadStatus, UploadEvent
 
 # Optimized imports - only import what we need
 try:
@@ -158,6 +163,20 @@ TIKTOK_DISPLAY_TO_CODE = {
 }
 TIKTOK_CODE_TO_DISPLAY = {v: k for k, v in TIKTOK_DISPLAY_TO_CODE.items()}
 
+UPLOAD_PLATFORM_ORDER = [
+    "youtube",
+    "tiktok",
+    "instagram",
+    "facebook",
+]
+
+UPLOAD_PLATFORM_DISPLAY = {
+    "youtube": "YouTube",
+    "tiktok": "TikTok",
+    "instagram": "Instagram",
+    "facebook": "Facebook",
+}
+
 
 class OptimizedRedditVideoMakerGUI:
     """Optimized version of the Reddit Video Maker GUI with improved performance and maintainability."""
@@ -197,6 +216,25 @@ class OptimizedRedditVideoMakerGUI:
         # Video data caching for performance
         self.video_data = []
         self.column_sort_states = {}
+
+        # Upload manager integration
+        self.upload_manager = None
+        self.upload_event_queue = queue.Queue()
+        self._upload_event_after_id = None
+        self.upload_queue_tree = None
+        self.upload_queue_groups = {}
+        self.upload_job_rows = {}
+        self.upload_platform_vars = {}
+        self.upload_status_vars = {}
+        self.upload_progress_vars = {}
+        self.upload_progress_bars = {}
+        self.upload_badge_vars = {}
+        self.upload_badge_widgets = {}
+        self.upload_history_log = []
+        self.upload_override_vars = {}
+        self.upload_worker_count_var = tk.IntVar(value=1)
+        self.upload_log_window = None
+        self.upload_log_text_widget = None
 
         # Background management
         self.encoder_presets = {
@@ -263,7 +301,9 @@ class OptimizedRedditVideoMakerGUI:
     def _load_initial_data(self):
         """Load initial configuration and data."""
         self.load_config()
+        self._initialize_upload_manager()
         self._update_credential_status()
+        self._refresh_platform_status()
 
     # ==================== CONFIGURATION TAB ====================
 
@@ -1856,85 +1896,1002 @@ class OptimizedRedditVideoMakerGUI:
         uploads = ttk.Frame(self.notebook)
         self.notebook.add(uploads, text="Uploads")
 
-        # Top controls: Pick source folder and files
-        top = ttk.Frame(uploads)
-        top.pack(fill=tk.X, padx=8, pady=8)
+        uploads.columnconfigure(0, weight=1)
+        uploads.rowconfigure(2, weight=1)
+
+        # Source selection
         self.upload_source_var = tk.StringVar(value=str((BASE_DIR / "results").resolve()))
-        ttk.Label(top, text="Source:").pack(side=tk.LEFT)
-        ttk.Entry(top, textvariable=self.upload_source_var, width=50).pack(side=tk.LEFT, padx=5)
-        ttk.Button(top, text="Browse", command=self._browse_upload_source).pack(side=tk.LEFT)
-        ttk.Button(top, text="Scan", command=self._scan_upload_source).pack(side=tk.LEFT, padx=6)
+        source_frame = ttk.Frame(uploads, padding=(8, 10, 8, 6))
+        source_frame.grid(row=0, column=0, sticky="ew")
+        source_frame.columnconfigure(1, weight=1)
 
-        # File list and queue
-        mid = ttk.Frame(uploads)
-        mid.pack(fill=tk.BOTH, expand=True, padx=8)
-        left = ttk.Labelframe(mid, text="Available")
-        left.pack(side=tk.LEFT, fill=tk.BOTH, expand=True, padx=(0,6), pady=(0,8))
-        right = ttk.Labelframe(mid, text="Queue")
-        right.pack(side=tk.LEFT, fill=tk.BOTH, expand=True, padx=(6,0), pady=(0,8))
+        ttk.Label(source_frame, text="Source folder:", underline=0).grid(row=0, column=0, sticky="w", padx=(0, 8))
+        source_entry = ttk.Entry(source_frame, textvariable=self.upload_source_var)
+        source_entry.grid(row=0, column=1, sticky="ew")
+        ttk.Button(source_frame, text="Browse…", command=self._browse_upload_source).grid(row=0, column=2, padx=(8, 0))
+        ttk.Button(source_frame, text="Rescan", command=self._scan_upload_source).grid(row=0, column=3, padx=(6, 0))
+        source_entry.bind("<Return>", lambda _event: self._scan_upload_source())
 
-        self.upload_available = tk.Listbox(left, selectmode=tk.EXTENDED)
-        self.upload_available.pack(side=tk.LEFT, fill=tk.BOTH, expand=True)
-        ttk.Scrollbar(left, orient=tk.VERTICAL, command=self.upload_available.yview).pack(side=tk.RIGHT, fill=tk.Y)
+        # Platform credentials section
+        platform_section = ttk.LabelFrame(uploads, text="Platforms & Credentials", padding=10)
+        platform_section.grid(row=1, column=0, sticky="ew", padx=8, pady=(0, 8))
+        platform_section.columnconfigure(0, weight=1)
+        self._build_platform_controls(platform_section)
 
-        self.upload_queue = ttk.Treeview(right, columns=("file", "status"), show="headings", height=12)
-        self.upload_queue.heading("file", text="File")
-        self.upload_queue.heading("status", text="Status")
-        self.upload_queue.column("file", width=360, anchor='w')
-        self.upload_queue.column("status", width=120, anchor='center')
-        self.upload_queue.pack(fill=tk.BOTH, expand=True)
+        # Main content area
+        content_frame = ttk.Frame(uploads, padding=(8, 0, 8, 0))
+        content_frame.grid(row=2, column=0, sticky="nsew")
+        content_frame.columnconfigure(0, weight=1, minsize=220)
+        content_frame.columnconfigure(1, weight=2, minsize=320)
+        content_frame.columnconfigure(2, weight=3, minsize=420)
+        content_frame.rowconfigure(0, weight=1)
 
-        # Controls under list
-        actions = ttk.Frame(uploads)
-        actions.pack(fill=tk.X, padx=8, pady=(0,8))
-        ttk.Button(actions, text="→ Add to Queue", command=self._add_to_upload_queue).pack(side=tk.LEFT)
-        ttk.Button(actions, text="Remove from Queue", command=self._remove_from_upload_queue).pack(side=tk.LEFT, padx=6)
+        # Available list
+        available_frame = ttk.LabelFrame(content_frame, text="Available Videos", padding=6)
+        available_frame.grid(row=0, column=0, sticky="nsew", padx=(0, 8))
+        available_frame.columnconfigure(0, weight=1)
+        available_frame.rowconfigure(0, weight=1)
 
-        # Caption / hashtags / schedule
-        form = ttk.Labelframe(uploads, text="Details")
-        form.pack(fill=tk.X, padx=8, pady=(0,8))
+        self.upload_available = tk.Listbox(available_frame, selectmode=tk.EXTENDED, exportselection=False)
+        self.upload_available.grid(row=0, column=0, sticky="nsew")
+        available_scroll = ttk.Scrollbar(available_frame, orient=tk.VERTICAL, command=self.upload_available.yview)
+        available_scroll.grid(row=0, column=1, sticky="ns")
+        self.upload_available.configure(yscrollcommand=available_scroll.set)
+
+        ttk.Button(
+            available_frame,
+            text="Select All",
+            command=lambda: self._select_all(self.upload_available)
+        ).grid(row=1, column=0, sticky="w", pady=(6, 0))
+
+        # Metadata & scheduling panel
+        details_frame = ttk.LabelFrame(content_frame, text="Metadata & Scheduling", padding=10)
+        details_frame.grid(row=0, column=1, sticky="nsew", padx=(0, 8))
+        details_frame.columnconfigure(1, weight=1)
+        details_frame.rowconfigure(6, weight=1)
+
         self.caption_var = tk.StringVar()
-        ttk.Label(form, text="Caption").grid(row=0, column=0, sticky="e", padx=5, pady=4)
-        ttk.Entry(form, textvariable=self.caption_var, width=70).grid(row=0, column=1, columnspan=4, sticky="we", padx=5, pady=4)
-        # Caption template
+        ttk.Label(details_frame, text="Caption").grid(row=0, column=0, sticky="e", padx=(0, 6), pady=4)
+        caption_entry = ttk.Entry(details_frame, textvariable=self.caption_var)
+        caption_entry.grid(row=0, column=1, sticky="ew", pady=4)
+        caption_entry.configure(takefocus=True)
+
         self.caption_template_var = tk.StringVar(value="{title} {hashtags}")
-        ttk.Label(form, text="Caption Template").grid(row=1, column=0, sticky="e", padx=5, pady=4)
-        ttk.Entry(form, textvariable=self.caption_template_var, width=70).grid(row=1, column=1, columnspan=3, sticky="we", padx=5, pady=4)
-        ttk.Button(form, text="Use template", command=self._generate_caption_from_template).grid(row=1, column=4, sticky="w", padx=5)
+        ttk.Label(details_frame, text="Template").grid(row=1, column=0, sticky="e", padx=(0, 6), pady=4)
+        template_entry = ttk.Entry(details_frame, textvariable=self.caption_template_var)
+        template_entry.grid(row=1, column=1, sticky="ew", pady=4)
+        ttk.Button(details_frame, text="Apply Template", command=self._generate_caption_from_template).grid(
+            row=1, column=2, sticky="w", padx=(6, 0)
+        )
+
         self.hashtags_var = tk.StringVar()
-        ttk.Label(form, text="Hashtags").grid(row=2, column=0, sticky="e", padx=5, pady=4)
-        ttk.Entry(form, textvariable=self.hashtags_var, width=70).grid(row=2, column=1, columnspan=3, sticky="we", padx=5, pady=4)
-        ttk.Button(form, text="Auto-generate", command=self._auto_generate_hashtags).grid(row=2, column=4, sticky="w", padx=5)
+        ttk.Label(details_frame, text="Hashtags").grid(row=2, column=0, sticky="e", padx=(0, 6), pady=4)
+        hashtags_entry = ttk.Entry(details_frame, textvariable=self.hashtags_var)
+        hashtags_entry.grid(row=2, column=1, sticky="ew", pady=4)
+        ttk.Button(details_frame, text="Auto", command=self._auto_generate_hashtags).grid(
+            row=2, column=2, sticky="w", padx=(6, 0)
+        )
 
-        self.schedule_var = tk.BooleanVar(value=True)
-        ttk.Checkbutton(form, text="Schedule", variable=self.schedule_var).grid(row=3, column=0, sticky="w", padx=5)
-        self.schedule_date = ttk.Entry(form, width=12)
-        self.schedule_time = ttk.Entry(form, width=8)
-        ttk.Label(form, text="Date (YYYY-MM-DD)").grid(row=3, column=1, sticky="e", padx=5)
-        self.schedule_date.grid(row=3, column=2, sticky="w")
-        ttk.Label(form, text="Time (HH:MM)").grid(row=3, column=3, sticky="e", padx=5)
-        self.schedule_time.grid(row=3, column=4, sticky="w")
+        self.schedule_offset_var = tk.IntVar(value=0)
+        ttk.Label(details_frame, text="Schedule offset (minutes)").grid(row=3, column=0, sticky="e", padx=(0, 6), pady=4)
+        base_schedule_spin = ttk.Spinbox(details_frame, from_=0, to=10080, textvariable=self.schedule_offset_var, width=6)
+        base_schedule_spin.grid(row=3, column=1, sticky="w", pady=4)
+        ttk.Label(details_frame, text="0 = upload immediately").grid(row=3, column=2, sticky="w", padx=(6, 0))
 
-        # Session status and control buttons
-        run = ttk.Frame(uploads)
-        run.pack(fill=tk.X, padx=8, pady=(0,8))
+        ttk.Separator(details_frame).grid(row=4, column=0, columnspan=3, sticky="ew", pady=(10, 8))
 
-        # Session status indicator
-        self.tiktok_session_status = ttk.Label(run, text="Session: Checking...", foreground="#666")
-        self.tiktok_session_status.pack(side=tk.LEFT, padx=(0,10))
+        ttk.Label(details_frame, text="Per-platform overrides", font=("TkDefaultFont", 10, "bold")).grid(
+            row=5, column=0, columnspan=3, sticky="w", pady=(0, 6)
+        )
 
-        # Buttons
-        button_frame = ttk.Frame(run)
-        button_frame.pack(side=tk.RIGHT)
+        override_notebook = ttk.Notebook(details_frame)
+        override_notebook.grid(row=6, column=0, columnspan=3, sticky="nsew")
+        self._build_override_tabs(override_notebook)
 
-        self.login_btn = ttk.Button(button_frame, text="Login to TikTok", command=self._login_tiktok)
-        self.login_btn.pack(side=tk.LEFT)
+        # Queue panel
+        queue_frame = ttk.LabelFrame(content_frame, text="Upload Queue", padding=6)
+        queue_frame.grid(row=0, column=2, sticky="nsew")
+        queue_frame.columnconfigure(0, weight=1)
+        queue_frame.rowconfigure(0, weight=1)
 
-        self.upload_btn = ttk.Button(button_frame, text="Start Upload", command=self._start_uploads, state="disabled")
-        self.upload_btn.pack(side=tk.LEFT, padx=6)
+        columns = ("platforms", "next_action", "retry", "progress")
+        self.upload_queue_tree = ttk.Treeview(
+            queue_frame,
+            columns=columns,
+            show="tree headings",
+            selectmode="extended"
+        )
+        self.upload_queue_tree.heading("#0", text="Video")
+        self.upload_queue_tree.heading("platforms", text="Targets")
+        self.upload_queue_tree.heading("next_action", text="Next action")
+        self.upload_queue_tree.heading("retry", text="Retries")
+        self.upload_queue_tree.heading("progress", text="Progress")
+        self.upload_queue_tree.column("#0", width=220, stretch=True)
+        self.upload_queue_tree.column("platforms", width=140, stretch=False)
+        self.upload_queue_tree.column("next_action", width=160, stretch=True)
+        self.upload_queue_tree.column("retry", width=80, anchor="center")
+        self.upload_queue_tree.column("progress", width=140, anchor="center")
+        self.upload_queue_tree.grid(row=0, column=0, sticky="nsew")
 
-        self.stop_btn = ttk.Button(button_frame, text="Stop", command=self._stop_uploads, state="disabled")
-        self.stop_btn.pack(side=tk.LEFT)
+        queue_scroll_y = ttk.Scrollbar(queue_frame, orient=tk.VERTICAL, command=self.upload_queue_tree.yview)
+        queue_scroll_y.grid(row=0, column=1, sticky="ns")
+        queue_scroll_x = ttk.Scrollbar(queue_frame, orient=tk.HORIZONTAL, command=self.upload_queue_tree.xview)
+        queue_scroll_x.grid(row=1, column=0, sticky="ew")
+
+        self.upload_queue_tree.configure(yscrollcommand=queue_scroll_y.set, xscrollcommand=queue_scroll_x.set)
+        self.upload_queue_tree.tag_configure("completed", foreground="#2e7d32")
+        self.upload_queue_tree.tag_configure("failed", foreground="#c62828")
+        self.upload_queue_tree.tag_configure("running", foreground="#1a73e8")
+        self.upload_queue_tree.bind("<<TreeviewSelect>>", self._on_upload_queue_select)
+
+        # Action buttons
+        actions_frame = ttk.Frame(uploads, padding=(8, 6, 8, 10))
+        actions_frame.grid(row=3, column=0, sticky="ew")
+        actions_frame.columnconfigure(7, weight=1)
+
+        self.add_to_queue_btn = ttk.Button(actions_frame, text="Add selection to queue", command=self._enqueue_selected_videos)
+        self.add_to_queue_btn.grid(row=0, column=0, padx=(0, 6))
+
+        self.remove_from_queue_btn = ttk.Button(
+            actions_frame,
+            text="Remove selected",
+            command=self._remove_selected_queue_items,
+            state=tk.DISABLED
+        )
+        self.remove_from_queue_btn.grid(row=0, column=1, padx=(0, 6))
+
+        ttk.Label(actions_frame, text="Workers:").grid(row=0, column=2, padx=(12, 4))
+        worker_spin = ttk.Spinbox(
+            actions_frame,
+            from_=1,
+            to=4,
+            textvariable=self.upload_worker_count_var,
+            width=4
+        )
+        worker_spin.grid(row=0, column=3, sticky="w")
+
+        self.upload_start_btn = ttk.Button(actions_frame, text="Start uploads", command=self._start_upload_pipeline)
+        self.upload_start_btn.grid(row=0, column=4, padx=(12, 6))
+
+        self.upload_stop_btn = ttk.Button(actions_frame, text="Stop", command=self._stop_upload_pipeline, state=tk.DISABLED)
+        self.upload_stop_btn.grid(row=0, column=5, padx=(0, 6))
+
+        self.view_upload_logs_btn = ttk.Button(actions_frame, text="View logs", command=self._open_upload_log_window)
+        self.view_upload_logs_btn.grid(row=0, column=6, padx=(0, 6))
+
+        self.clear_history_btn = ttk.Button(actions_frame, text="Clear history", command=self._clear_upload_history)
+        self.clear_history_btn.grid(row=0, column=7, sticky="e")
+
+    def _build_platform_controls(self, parent):
+        """Create per-platform selectors, status indicators, and controls."""
+        style = ttk.Style(parent)
+        style.configure("UploadBadge.TLabel", padding=(6, 2))
+
+        for row_index, platform in enumerate(UPLOAD_PLATFORM_ORDER):
+            frame = ttk.Frame(parent)
+            frame.grid(row=row_index, column=0, sticky="ew", pady=4)
+            frame.columnconfigure(1, weight=1)
+            frame.columnconfigure(2, weight=1)
+
+            var = self.upload_platform_vars.get(platform)
+            if var is None:
+                var = tk.BooleanVar(value=False)
+                self.upload_platform_vars[platform] = var
+            ttk.Checkbutton(
+                frame,
+                text=UPLOAD_PLATFORM_DISPLAY[platform],
+                variable=var,
+                takefocus=True
+            ).grid(row=0, column=0, sticky="w")
+
+            status_var = self.upload_status_vars.get(platform)
+            if status_var is None:
+                status_var = tk.StringVar(value="Status: Unknown")
+                self.upload_status_vars[platform] = status_var
+            ttk.Label(frame, textvariable=status_var).grid(row=0, column=1, sticky="w")
+
+            badge_var = self.upload_badge_vars.get(platform)
+            if badge_var is None:
+                badge_var = tk.StringVar(value="")
+                self.upload_badge_vars[platform] = badge_var
+            badge_label = ttk.Label(
+                frame,
+                textvariable=badge_var,
+                style="UploadBadge.TLabel",
+                width=18,
+                anchor="center"
+            )
+            badge_label.grid(row=0, column=2, sticky="e", padx=(8, 0))
+            self.upload_badge_widgets[platform] = badge_label
+
+            progress_var = self.upload_progress_vars.get(platform)
+            if progress_var is None:
+                progress_var = tk.DoubleVar(value=0.0)
+                self.upload_progress_vars[platform] = progress_var
+            progress_bar = ttk.Progressbar(
+                frame,
+                variable=progress_var,
+                maximum=100,
+                mode="determinate"
+            )
+            progress_bar.grid(row=1, column=0, columnspan=3, sticky="ew", pady=(4, 0))
+            self.upload_progress_bars[platform] = progress_bar
+
+            button_row = ttk.Frame(frame)
+            button_row.grid(row=2, column=0, columnspan=3, sticky="w", pady=(4, 0))
+
+            ttk.Button(
+                button_row,
+                text="Manage credentials…",
+                command=partial(self._open_credentials_dialog, platform)
+            ).grid(row=0, column=0, padx=(0, 6))
+
+            ttk.Button(
+                button_row,
+                text="Connect / OAuth…",
+                command=partial(self._handle_platform_connect, platform)
+            ).grid(row=0, column=1, padx=(0, 6))
+
+            ttk.Button(
+                button_row,
+                text="Test status",
+                command=partial(self._refresh_single_platform_status, platform)
+            ).grid(row=0, column=2, padx=(0, 6))
+
+    def _refresh_single_platform_status(self, platform):
+        """Refresh the status display for a single platform."""
+        self._refresh_platform_status(target_platform=platform)
+
+    def _build_override_tabs(self, notebook):
+        """Create per-platform override forms for metadata."""
+        for platform in UPLOAD_PLATFORM_ORDER:
+            tab = ttk.Frame(notebook)
+            notebook.add(tab, text=UPLOAD_PLATFORM_DISPLAY[platform])
+            tab.columnconfigure(1, weight=1)
+
+            override = self.upload_override_vars.get(platform)
+            if override is None:
+                override = {
+                    "use_custom": tk.BooleanVar(value=False),
+                    "caption": tk.StringVar(),
+                    "hashtags": tk.StringVar(),
+                    "schedule": tk.IntVar(value=0),
+                    "error": tk.StringVar(),
+                    "widgets": [],
+                }
+                self.upload_override_vars[platform] = override
+
+            ttk.Checkbutton(
+                tab,
+                text="Use custom settings",
+                variable=override["use_custom"],
+                command=partial(self._on_override_toggle, platform),
+                takefocus=True
+            ).grid(row=0, column=0, columnspan=2, sticky="w", pady=(4, 8))
+
+            ttk.Label(tab, text="Caption").grid(row=1, column=0, sticky="e", padx=(0, 6), pady=2)
+            caption_entry = ttk.Entry(tab, textvariable=override["caption"])
+            caption_entry.grid(row=1, column=1, sticky="ew", pady=2)
+
+            ttk.Label(tab, text="Hashtags").grid(row=2, column=0, sticky="e", padx=(0, 6), pady=2)
+            hashtags_entry = ttk.Entry(tab, textvariable=override["hashtags"])
+            hashtags_entry.grid(row=2, column=1, sticky="ew", pady=2)
+
+            ttk.Label(tab, text="Schedule offset (minutes)").grid(row=3, column=0, sticky="e", padx=(0, 6), pady=2)
+            schedule_spin = ttk.Spinbox(
+                tab,
+                from_=0,
+                to=10080,
+                textvariable=override["schedule"],
+                width=6,
+                command=partial(self._validate_override, platform)
+            )
+            schedule_spin.grid(row=3, column=1, sticky="w", pady=2)
+
+            error_label = ttk.Label(tab, textvariable=override["error"], foreground="#c62828")
+            error_label.grid(row=4, column=0, columnspan=2, sticky="w", pady=(4, 0))
+
+            override["widgets"] = [caption_entry, hashtags_entry, schedule_spin]
+            self._on_override_toggle(platform)
+
+    def _on_override_toggle(self, platform):
+        """Enable or disable override widgets when toggled."""
+        override = self.upload_override_vars.get(platform)
+        if not override:
+            return
+        state = "normal" if override["use_custom"].get() else "disabled"
+        for widget in override.get("widgets", []):
+            widget.configure(state=state)
+        if override["use_custom"].get():
+            self._validate_override(platform)
+        else:
+            override["error"].set("")
+
+    def _validate_override(self, platform):
+        """Validate per-platform scheduling overrides."""
+        override = self.upload_override_vars.get(platform)
+        if not override or not override["use_custom"].get():
+            return True
+        try:
+            offset = int(override["schedule"].get())
+        except (TypeError, ValueError):
+            override["error"].set("Offset must be an integer between 0 and 10080.")
+            return False
+        if offset < 0 or offset > 10080:
+            override["error"].set("Offset must be between 0 and 10080.")
+            return False
+        override["error"].set("")
+        return True
+
+    def _get_platform_credential_fields(self, platform):
+        """Return credential field metadata for a platform."""
+        return {
+            "youtube": [
+                {"key": "client_id", "label": "Client ID", "type": "text"},
+                {"key": "client_secret", "label": "Client secret", "type": "text"},
+                {"key": "refresh_token_path", "label": "Refresh token file", "type": "file"},
+                {"key": "api_key_path", "label": "API key file", "type": "file"},
+            ],
+            "tiktok": [
+                {"key": "session_id_path", "label": "Session ID file", "type": "file"},
+                {"key": "username", "label": "Username", "type": "text"},
+                {"key": "password", "label": "Password", "type": "text", "show": "*"},
+                {"key": "profile_dir", "label": "Profile directory", "type": "directory"},
+            ],
+            "instagram": [
+                {"key": "username", "label": "Username", "type": "text"},
+                {"key": "password", "label": "Password", "type": "text", "show": "*"},
+                {"key": "auth_token_path", "label": "Auth token file", "type": "file"},
+            ],
+            "facebook": [
+                {"key": "app_id", "label": "App ID", "type": "text"},
+                {"key": "app_secret", "label": "App secret", "type": "text"},
+                {"key": "access_token_path", "label": "Access token file", "type": "file"},
+                {"key": "page_id", "label": "Page ID", "type": "text"},
+            ],
+        }.get(platform, [])
+
+    def _browse_secret_path(self, variable, select_directory=False):
+        """Prompt the user to select a file or directory and update the provided variable."""
+        if select_directory:
+            path = filedialog.askdirectory(initialdir=str(BASE_DIR))
+        else:
+            path = filedialog.askopenfilename(initialdir=str(BASE_DIR))
+        if path:
+            try:
+                variable.set(str(Path(path).resolve()))
+            except Exception:
+                variable.set(path)
+
+    def _open_credentials_dialog(self, platform):
+        """Display a modal dialog for editing platform credentials."""
+        fields = self._get_platform_credential_fields(platform)
+        if not fields:
+            messagebox.showinfo("Credentials", f"{UPLOAD_PLATFORM_DISPLAY[platform]} does not require additional credentials.")
+            return
+
+        settings = self._get_upload_settings_for_ui().get(platform, {})
+
+        dialog = tk.Toplevel(self.root)
+        dialog.title(f"{UPLOAD_PLATFORM_DISPLAY[platform]} credentials")
+        dialog.transient(self.root)
+        dialog.grab_set()
+        dialog.columnconfigure(1, weight=1)
+
+        entry_vars = {}
+        for row_index, field in enumerate(fields):
+            ttk.Label(dialog, text=field["label"]).grid(row=row_index, column=0, sticky="e", padx=(12, 6), pady=4)
+            var = tk.StringVar(value=settings.get(field["key"], ""))
+            entry = ttk.Entry(dialog, textvariable=var, width=42)
+            if field.get("show"):
+                entry.configure(show=field["show"])
+            entry.grid(row=row_index, column=1, sticky="ew", pady=4)
+            entry_vars[field["key"]] = var
+            if field["type"] in {"file", "directory"}:
+                ttk.Button(
+                    dialog,
+                    text="Browse",
+                    command=partial(self._browse_secret_path, var, field["type"] == "directory")
+                ).grid(row=row_index, column=2, padx=(6, 12), pady=4)
+        status_var = tk.StringVar(value="")
+        ttk.Label(dialog, textvariable=status_var, foreground="#c62828").grid(
+            row=len(fields), column=0, columnspan=3, sticky="w", padx=12, pady=(4, 0)
+        )
+
+        button_row = ttk.Frame(dialog, padding=(12, 10))
+        button_row.grid(row=len(fields) + 1, column=0, columnspan=3, sticky="ew")
+
+        def _save_and_close():
+            payload = {key: var.get().strip() for key, var in entry_vars.items()}
+            if self._persist_upload_config(platform, payload):
+                status_var.set("")
+                self._refresh_platform_status(target_platform=platform)
+                dialog.destroy()
+            else:
+                status_var.set("Failed to save credentials. See logs for details.")
+
+        ttk.Button(button_row, text="Cancel", command=dialog.destroy).pack(side=tk.RIGHT, padx=(6, 0))
+        ttk.Button(button_row, text="Save", command=_save_and_close).pack(side=tk.RIGHT)
+
+        dialog.wait_window(dialog)
+
+    def _handle_platform_connect(self, platform):
+        """Provide guidance for initiating OAuth or credential refresh."""
+        instructions = {
+            "youtube": (
+                "YouTube uploads use OAuth2 refresh tokens. Ensure client credentials are set and run the\n"
+                "command-line uploader once to generate refresh tokens.",
+                "https://developers.google.com/youtube/v3/guides/uploading_a_video"
+            ),
+            "tiktok": (
+                "TikTok session IDs can be exported from an authenticated browser session. The bot reads the\n"
+                "session ID from the configured secrets file.",
+                "https://github.com/yt-dlp/yt-dlp/wiki/TikTok"
+            ),
+            "instagram": (
+                "Instagram uploads use the Graph API. Generate a valid user token and store it in the configured file.",
+                "https://developers.facebook.com/docs/instagram-api/guides/content-publishing"
+            ),
+            "facebook": (
+                "Facebook uploads require a page access token with publishing permissions. Refresh tokens regularly.",
+                "https://developers.facebook.com/docs/video-api/guides/publishing/"
+            ),
+        }
+        message, url = instructions.get(platform, ("No interactive connect flow is required for this platform.", None))
+        messagebox.showinfo(f"Connect to {UPLOAD_PLATFORM_DISPLAY[platform]}", message)
+        if url and messagebox.askyesno("Open documentation", "Open the official setup guide in your browser?"):
+            try:
+                webbrowser.open(url)
+            except Exception as exc:
+                self.add_log(f"Failed to open browser for {platform}: {exc}", level="warning")
+
+    def _set_platform_badge(self, platform, text, color="#1a73e8"):
+        """Update the badge text and color for a platform."""
+        badge_var = self.upload_badge_vars.get(platform)
+        badge_widget = self.upload_badge_widgets.get(platform)
+        if badge_var:
+            badge_var.set(text)
+        if badge_widget:
+            try:
+                badge_widget.configure(foreground=color)
+            except tk.TclError:
+                pass
+
+    def _update_platform_progress(self, platform, percentage, message=None):
+        """Update platform progress bar and optional status message."""
+        progress_var = self.upload_progress_vars.get(platform)
+        if progress_var is not None:
+            try:
+                progress_var.set(max(0.0, min(100.0, float(percentage))))
+            except (TypeError, ValueError):
+                progress_var.set(0.0)
+        if message:
+            status_var = self.upload_status_vars.get(platform)
+            if status_var:
+                status_var.set(message)
+
+    def _on_upload_queue_select(self, _event=None):
+        """Enable or disable queue controls based on selection."""
+        has_selection = bool(self.upload_queue_tree.selection())
+        self.remove_from_queue_btn.config(state=tk.NORMAL if has_selection else tk.DISABLED)
+
+    def _enqueue_selected_videos(self):
+        """Create upload jobs for the selected files and platforms."""
+        if not self.upload_manager:
+            messagebox.showerror(
+                "Upload Manager",
+                "Upload manager is not available. Reload the configuration and try again."
+            )
+            return
+
+        selection = self.upload_available.curselection()
+        if not selection:
+            messagebox.showinfo("Uploads", "Select one or more videos to queue.")
+            return
+
+        selected_platforms = [platform for platform, var in self.upload_platform_vars.items() if var.get()]
+        if not selected_platforms:
+            messagebox.showinfo("Uploads", "Select at least one target platform.")
+            return
+
+        for platform in selected_platforms:
+            if not self._validate_override(platform):
+                messagebox.showerror(
+                    "Invalid override",
+                    f"Fix the override settings for {UPLOAD_PLATFORM_DISPLAY[platform]} before queuing."
+                )
+                return
+
+        upload_settings = self._get_upload_settings_for_ui()
+        queued = 0
+        errors = []
+
+        for index in selection:
+            file_path = self.upload_available.get(index)
+            try:
+                self._queue_video_for_platforms(file_path, selected_platforms, upload_settings)
+                queued += 1
+            except Exception as exc:  # pylint: disable=broad-except
+                self.add_log(f"Failed to queue {file_path}: {exc}", level="error")
+                errors.append(f"{Path(file_path).name}: {exc}")
+
+        if queued:
+            self.status_bar.config(text=f"Queued {queued} video(s) for upload.")
+        if errors:
+            messagebox.showerror("Queue errors", "\n".join(errors))
+
+    def _queue_video_for_platforms(self, file_path, platforms, upload_settings):
+        """Create UI rows and UploadManager jobs for a video."""
+        resolved_path = Path(file_path).expanduser().resolve()
+        if not resolved_path.exists():
+            raise FileNotFoundError(f"File not found: {resolved_path}")
+
+        title, subreddit, is_compilation = self._extract_metadata_for_path(str(resolved_path))
+        base_caption = self.caption_var.get().strip() or title
+        base_tags = self._parse_hashtags(self.hashtags_var.get())
+        base_offset = self.schedule_offset_var.get()
+
+        parent_id = self.upload_queue_tree.insert(
+            "",
+            tk.END,
+            text=resolved_path.name,
+            values=(
+                ", ".join(UPLOAD_PLATFORM_DISPLAY[p] for p in platforms),
+                "Queued",
+                "0",
+                "0%",
+            )
+        )
+        self.upload_queue_groups[parent_id] = {
+            "file": str(resolved_path),
+            "platforms": {},
+        }
+
+        for platform in platforms:
+            override = self.upload_override_vars.get(platform, {})
+            caption = base_caption
+            tags = list(base_tags)
+            offset = base_offset
+            if override and override.get("use_custom") and override["use_custom"].get():
+                custom_caption = override["caption"].get().strip()
+                if custom_caption:
+                    caption = custom_caption
+                override_tags = self._parse_hashtags(override["hashtags"].get())
+                if override_tags:
+                    tags = override_tags
+                offset = override["schedule"].get()
+
+            platform_config = upload_settings.get(platform, {})
+            job = self.upload_manager.create_job(
+                platform=platform,
+                video_path=str(resolved_path),
+                title=self._build_job_title(title, platform),
+                description=caption,
+                tags=tags,
+                visibility=platform_config.get("visibility"),
+                metadata={
+                    "schedule_offset_minutes": offset,
+                    "subreddit": subreddit,
+                    "is_compilation": is_compilation,
+                }
+            )
+            child_id = self.upload_queue_tree.insert(
+                parent_id,
+                tk.END,
+                text=f"→ {UPLOAD_PLATFORM_DISPLAY[platform]}",
+                values=(
+                    "",
+                    "Queued",
+                    f"0/{job.max_retries}",
+                    "0%",
+                )
+            )
+            self.upload_queue_groups[parent_id]["platforms"][platform] = {
+                "job_id": job.job_id,
+                "item": child_id,
+            }
+            self.upload_job_rows[job.job_id] = {
+                "parent": parent_id,
+                "item": child_id,
+                "platform": platform,
+            }
+
+            self.upload_manager.queue_job(job)
+
+        self._update_parent_summary(parent_id)
+
+    def _build_job_title(self, base_title, platform):
+        """Return a platform-appropriate title string."""
+        title = (base_title or "").strip() or "Untitled Upload"
+        limits = {
+            "youtube": 100,
+            "tiktok": 150,
+            "instagram": 150,
+            "facebook": 200,
+        }
+        limit = limits.get(platform, 120)
+        if len(title) > limit:
+            title = title[: limit - 1].rstrip() + "…"
+        return title
+
+    def _parse_hashtags(self, value):
+        """Convert a hashtag string into a list of tag values."""
+        if not value:
+            return []
+        tags = []
+        for token in value.replace(",", " ").split():
+            token = token.lstrip("#").strip()
+            if token:
+                tags.append(token)
+        return tags
+
+    def _update_parent_summary(self, parent_id):
+        """Update the aggregated values for a parent queue row."""
+        children = self.upload_queue_tree.get_children(parent_id)
+        platforms = []
+        next_actions = []
+        retries = []
+        progresses = []
+        for child in children:
+            text = self.upload_queue_tree.item(child, "text")
+            if text.startswith("→"):
+                platforms.append(text.replace("→", "").strip())
+            values = self.upload_queue_tree.item(child, "values")
+            if len(values) >= 4:
+                next_actions.append(values[1] or "Queued")
+                retries.append(values[2])
+                progresses.append(values[3])
+        summary_next = ", ".join(dict.fromkeys(next_actions)) if next_actions else "Queued"
+        summary_retry = ", ".join(dict.fromkeys(retries)) if retries else "0"
+        summary_progress = ", ".join(dict.fromkeys(progresses)) if progresses else "0%"
+        self.upload_queue_tree.item(
+            parent_id,
+            values=(
+                ", ".join(platforms),
+                summary_next,
+                summary_retry,
+                summary_progress,
+            )
+        )
+
+    def _remove_selected_queue_items(self):
+        """Remove selected queue entries and cancel their jobs."""
+        selection = self.upload_queue_tree.selection()
+        if not selection:
+            return
+
+        for item_id in selection:
+            if item_id in self.upload_queue_groups:
+                group = self.upload_queue_groups.pop(item_id)
+                for platform_data in group.get("platforms", {}).values():
+                    self._cancel_job_by_id(platform_data.get("job_id"))
+                self.upload_queue_tree.delete(item_id)
+            else:
+                job_id = None
+                parent_id = None
+                platform = None
+                for known_job_id, info in list(self.upload_job_rows.items()):
+                    if info["item"] == item_id:
+                        job_id = known_job_id
+                        parent_id = info["parent"]
+                        platform = info["platform"]
+                        break
+                if job_id:
+                    self._cancel_job_by_id(job_id)
+                    self.upload_queue_tree.delete(item_id)
+                    self.upload_job_rows.pop(job_id, None)
+                    group = self.upload_queue_groups.get(parent_id)
+                    if group:
+                        group["platforms"].pop(platform, None)
+                        if not group["platforms"]:
+                            self.upload_queue_groups.pop(parent_id, None)
+                            self.upload_queue_tree.delete(parent_id)
+                        else:
+                            self._update_parent_summary(parent_id)
+        self.remove_from_queue_btn.config(state=tk.DISABLED)
+
+    def _cancel_job_by_id(self, job_id):
+        """Cancel a queued job via the upload manager, if supported."""
+        if not job_id or not self.upload_manager:
+            return
+        try:
+            cancel_method = getattr(self.upload_manager, "cancel_job", None)
+            if cancel_method:
+                cancel_method(job_id)
+        except Exception as exc:  # pylint: disable=broad-except
+            self.add_log(f"Failed to cancel job {job_id}: {exc}", level="warning")
+
+    def _start_upload_pipeline(self):
+        """Start upload worker threads."""
+        if not self.upload_manager:
+            messagebox.showerror("Upload Manager", "Upload manager is not available.")
+            return
+        try:
+            workers = int(self.upload_worker_count_var.get() or 1)
+        except (TypeError, ValueError):
+            workers = 1
+        workers = max(1, min(4, workers))
+        self.upload_manager.start_workers(num_workers=workers)
+        self.upload_start_btn.config(state=tk.DISABLED)
+        self.upload_stop_btn.config(state=tk.NORMAL)
+        self.status_bar.config(text=f"Upload workers running ({workers})")
+
+    def _stop_upload_pipeline(self):
+        """Stop upload worker threads."""
+        if self.upload_manager:
+            try:
+                self.upload_manager.stop_workers()
+            except Exception as exc:  # pylint: disable=broad-except
+                self.add_log(f"Failed to stop upload workers: {exc}", level="warning")
+        self.upload_start_btn.config(state=tk.NORMAL)
+        self.upload_stop_btn.config(state=tk.DISABLED)
+        self.status_bar.config(text="Uploads paused")
+
+    def _open_upload_log_window(self):
+        """Show a simple log viewer for upload events."""
+        if self.upload_log_window and self.upload_log_window.winfo_exists():
+            self.upload_log_window.lift()
+            return
+
+        window = tk.Toplevel(self.root)
+        window.title("Upload logs")
+        window.geometry("640x400")
+        window.transient(self.root)
+
+        text_widget = scrolledtext.ScrolledText(window, wrap=tk.WORD, state="normal")
+        text_widget.pack(fill=tk.BOTH, expand=True)
+        for line in self.upload_history_log:
+            text_widget.insert(tk.END, line + "\n")
+        text_widget.configure(state="disabled")
+
+        def _on_close():
+            self.upload_log_window = None
+            self.upload_log_text_widget = None
+            window.destroy()
+
+        window.protocol("WM_DELETE_WINDOW", _on_close)
+        self.upload_log_window = window
+        self.upload_log_text_widget = text_widget
+
+    def _append_upload_log(self, message):
+        """Append a line to the upload log viewer."""
+        timestamp = datetime.datetime.now().strftime("%H:%M:%S")
+        line = f"[{timestamp}] {message}"
+        self.upload_history_log.append(line)
+        if self.upload_log_text_widget and self.upload_log_text_widget.winfo_exists():
+            self.upload_log_text_widget.configure(state="normal")
+            self.upload_log_text_widget.insert(tk.END, line + "\n")
+            self.upload_log_text_widget.see(tk.END)
+            self.upload_log_text_widget.configure(state="disabled")
+
+    def _clear_upload_history(self):
+        """Remove upload history and reset UI state."""
+        if not messagebox.askyesno("Clear history", "Clear the upload queue and history?"):
+            return
+        if self.upload_manager and hasattr(self.upload_manager, "clear_history"):
+            try:
+                self.upload_manager.clear_history()
+            except Exception as exc:  # pylint: disable=broad-except
+                self.add_log(f"Failed to clear upload history: {exc}", level="warning")
+        for item in self.upload_queue_tree.get_children():
+            self.upload_queue_tree.delete(item)
+        self.upload_queue_groups.clear()
+        self.upload_job_rows.clear()
+        self.upload_history_log.clear()
+        for platform in UPLOAD_PLATFORM_ORDER:
+            self._update_platform_progress(platform, 0)
+            self._set_platform_badge(platform, "")
+        self.status_bar.config(text="Upload history cleared")
+
+    def _sync_settings_module(self):
+        """Ensure utils.settings reflects the current configuration."""
+        try:
+            from utils import settings as settings_mod
+            cfg = self.config or {}
+            if getattr(settings_mod, "config", None) is dict or not isinstance(getattr(settings_mod, "config", None), dict):
+                settings_mod.config = dict(cfg)
+            else:
+                settings_mod.config.clear()
+                settings_mod.config.update(cfg)
+            settings_mod.config_manager = self.config_manager
+        except Exception as exc:  # pylint: disable=broad-except
+            self.add_log(f"Failed to sync settings module: {exc}", level="debug")
+
+    def _get_upload_settings_for_ui(self):
+        """Return upload configuration merged with defaults for the UI."""
+        try:
+            self._sync_settings_module()
+            return get_upload_settings() or {}
+        except Exception as exc:  # pylint: disable=broad-except
+            self.add_log(f"Failed to load upload settings: {exc}", level="warning")
+            return {}
+
+    def _initialize_upload_manager(self):
+        """Instantiate the upload manager and attach callbacks."""
+        try:
+            upload_settings = self._get_upload_settings_for_ui()
+            storage_path = BASE_DIR / "data" / "upload_history.json"
+            storage_path.parent.mkdir(parents=True, exist_ok=True)
+            self.upload_manager = UploadManager(upload_settings, storage_path=str(storage_path))
+            self.upload_manager.add_event_callback(self._on_upload_event)
+            self.add_log("Upload manager initialized", level="info")
+        except Exception as exc:  # pylint: disable=broad-except
+            self.upload_manager = None
+            self.add_log(f"Failed to initialize UploadManager: {exc}", level="error")
+            messagebox.showerror("Upload Manager", f"Failed to initialize UploadManager:\n{exc}")
+
+    def _refresh_platform_status(self, target_platform=None):
+        """Refresh credential status indicators."""
+        upload_settings = self._get_upload_settings_for_ui()
+        platforms = [target_platform] if target_platform else UPLOAD_PLATFORM_ORDER
+        for platform in platforms:
+            config = upload_settings.get(platform, {})
+            var = self.upload_platform_vars.get(platform)
+            if var is not None and "enabled" in config:
+                var.set(bool(config.get("enabled", False)))
+            status_var = self.upload_status_vars.get(platform)
+            if status_var is not None:
+                status_var.set(self._format_platform_status(platform, config))
+
+    def _format_platform_status(self, platform, config):
+        """Generate a human-readable status string for a platform."""
+        enabled = config.get("enabled", False)
+        base_status = "Enabled" if enabled else "Disabled"
+        token_paths = {
+            "youtube": "refresh_token_path",
+            "tiktok": "session_id_path",
+            "instagram": "auth_token_path",
+            "facebook": "access_token_path",
+        }
+        path_key = token_paths.get(platform)
+        if not enabled:
+            return "Status: Disabled"
+        if not path_key:
+            return f"Status: {base_status}"
+        token_path = config.get(path_key)
+        if not token_path:
+            return f"Status: {base_status} (missing {path_key})"
+        resolved = self._resolve_secret_path(token_path)
+        if resolved and resolved.exists() and resolved.stat().st_size > 0:
+            return f"Status: {base_status} (credentials found)"
+        return f"Status: {base_status} (credentials missing)"
+
+    def _resolve_secret_path(self, path_value):
+        """Resolve a credential path relative to the project."""
+        if not path_value:
+            return None
+        path = Path(path_value).expanduser()
+        if not path.is_absolute():
+            path = (BASE_DIR / path).resolve()
+        return path
+
+    def _persist_upload_config(self, platform, updates):
+        """Persist updated credential values and refresh settings."""
+        try:
+            target_key = "upload" if "upload" in self.config else "uploads"
+            upload_section = self.config.setdefault(target_key, {})
+            platform_data = upload_section.setdefault(platform, {})
+            platform_data.update(updates)
+            self.save_config(show_message=False)
+            return True
+        except Exception as exc:  # pylint: disable=broad-except
+            self.add_log(f"Failed to persist credentials for {platform}: {exc}", level="error")
+            return False
+
+    def _on_upload_event(self, event):
+        """Handle UploadManager events emitted from worker threads."""
+        self.upload_event_queue.put(event)
+        if self._upload_event_after_id is None:
+            self._upload_event_after_id = self.root.after(50, self._process_upload_event_queue)
+
+    def _process_upload_event_queue(self):
+        """Process queued upload events on the Tk main thread."""
+        while not self.upload_event_queue.empty():
+            event = self.upload_event_queue.get()
+            self._handle_upload_event(event)
+        self._upload_event_after_id = None
+
+    def _handle_upload_event(self, event):
+        """Update UI components based on an upload event."""
+        platform = event.platform
+        platform_name = UPLOAD_PLATFORM_DISPLAY.get(platform, platform.title())
+        job_info = self.upload_job_rows.get(event.job_id)
+        job = self.upload_manager.get_job(event.job_id) if self.upload_manager else None
+        event_type = event.event_type
+
+        if event_type == "job_queued":
+            self._update_queue_child(event.job_id, next_action="Queued")
+            self._set_platform_badge(platform, "Queued", "#1a73e8")
+            self._append_upload_log(f"{platform_name}: job queued")
+            return
+
+        if not job_info:
+            self._append_upload_log(f"{platform_name}: {event_type}")
+            return
+
+        message = None
+        if event_type == "auth_start":
+            self._set_platform_badge(platform, "Authenticating…", "#1a73e8")
+            self._update_platform_progress(platform, 0, f"Status: Authenticating")
+            self._update_queue_child(event.job_id, next_action="Authenticating", tag="running")
+            message = "Authentication started"
+        elif event_type == "auth_success":
+            self._set_platform_badge(platform, "Authenticated", "#2e7d32")
+            self._update_platform_progress(platform, 0, "Status: Authenticated")
+            message = "Authentication succeeded"
+        elif event_type == "preparing":
+            self._update_queue_child(event.job_id, next_action="Preparing", tag="running")
+            self._update_platform_progress(platform, 0, "Status: Preparing")
+            message = "Preparing upload"
+        elif event_type == "upload_start":
+            self._set_platform_badge(platform, "Uploading", "#1a73e8")
+            self._update_queue_child(event.job_id, next_action="Uploading", tag="running")
+            self._update_platform_progress(platform, 1, "Status: Uploading")
+            message = "Upload started"
+        elif event_type == "progress":
+            percentage = event.data.get("percentage")
+            if percentage is None and job:
+                percentage = job.progress.percentage
+            if percentage is None:
+                percentage = 0.0
+            self._update_queue_child(event.job_id, progress=f"{percentage:.1f}%", next_action="Uploading", tag="running")
+            self._update_platform_progress(platform, percentage, f"Status: {percentage:.1f}% uploaded")
+            message = f"Progress {percentage:.1f}%"
+        elif event_type == "processing":
+            note = event.data.get("message", "Processing")
+            self._update_queue_child(event.job_id, next_action=note, tag="running")
+            self._update_platform_progress(platform, 100, f"Status: {note}")
+            message = note
+        elif event_type == "retry":
+            retry_count = event.data.get("retry_count") or (job.retry_count if job else 0)
+            max_retries = event.data.get("max_retries") or (job.max_retries if job else "?")
+            self._set_platform_badge(platform, "Retrying", "#f9a825")
+            self._update_queue_child(event.job_id, next_action="Retrying", retry=f"{retry_count}/{max_retries}", tag="running")
+            message = f"Retry {retry_count}/{max_retries}"
+        elif event_type in {"job_completed", "upload_complete"}:
+            self._set_platform_badge(platform, "Completed", "#2e7d32")
+            self._update_queue_child(event.job_id, next_action="Completed", progress="100%", tag="completed")
+            self._update_platform_progress(platform, 100, "Status: Completed")
+            message = "Upload completed"
+        elif event_type in {"job_failed", "quota_exceeded"}:
+            error_text = event.data.get("error") or "Upload failed"
+            self._set_platform_badge(platform, "Failed", "#c62828")
+            self._update_queue_child(event.job_id, next_action=f"Failed: {error_text}", tag="failed")
+            self._update_platform_progress(platform, 0, f"Status: Failed")
+            message = error_text
+        elif event_type == "job_cancelled":
+            self._set_platform_badge(platform, "Cancelled", "#757575")
+            self._update_queue_child(event.job_id, next_action="Cancelled", tag="failed")
+            self._update_platform_progress(platform, 0, "Status: Cancelled")
+            message = "Upload cancelled"
+        else:
+            message = event_type.replace("_", " ").title()
+            self._append_upload_log(f"{platform_name}: {message}")
+            return
+
+        if message:
+            self._append_upload_log(f"{platform_name}: {message}")
+            self.status_bar.config(text=f"{platform_name}: {message}")
+
+    def _update_queue_child(self, job_id, next_action=None, retry=None, progress=None, tag=None):
+        """Update a child queue row and recompute its parent summary."""
+        info = self.upload_job_rows.get(job_id)
+        if not info:
+            return
+        item_id = info["item"]
+        values = list(self.upload_queue_tree.item(item_id, "values"))
+        while len(values) < 4:
+            values.append("")
+        if next_action is not None:
+            values[1] = next_action
+        if retry is not None:
+            values[2] = retry
+        if progress is not None:
+            values[3] = progress
+        self.upload_queue_tree.item(item_id, values=values)
+        if tag:
+            self.upload_queue_tree.item(item_id, tags=(tag,))
+        self._update_parent_summary(info["parent"])
 
     # ==================== DIAGNOSTICS TAB ====================
 
@@ -4871,45 +5828,46 @@ class OptimizedRedditVideoMakerGUI:
             for p in folder.rglob("*.mp4"):
                 self.upload_available.insert(tk.END, str(p))
 
-    def _add_to_upload_queue(self):
-        """Add selected videos to upload queue."""
-        for idx in self.upload_available.curselection():
-            fp = self.upload_available.get(idx)
-            self.upload_queue.insert("", tk.END, values=(fp, "Queued"))
-
-    def _remove_from_upload_queue(self):
-        """Remove selected items from upload queue."""
-        for item in self.upload_queue.selection():
-            self.upload_queue.delete(item)
-
     def _auto_generate_hashtags(self):
         """Auto-generate hashtags for upload."""
-        defaults = self.config.get("uploads", {}).get("tiktok", {}).get("default_hashtags", ["reddit", "redditstories", "fyp"]) if hasattr(self, "config") else ["reddit", "redditstories", "fyp"]
-        # Basic topic extraction from filename
-        try:
-            indices = self.upload_available.curselection()
+        upload_settings = self._get_upload_settings_for_ui()
+        defaults = upload_settings.get("tiktok", {}).get("default_hashtags", ["reddit", "redditstories", "fyp"])
+        max_hashtags = upload_settings.get("tiktok", {}).get("max_hashtags", 8)
+
+        selected_paths = []
+        indices = self.upload_available.curselection()
+        if indices:
             if not isinstance(indices, tuple):
                 indices = tuple(indices)
-
-            topic_tags = []
             for idx in indices:
-                try:
-                    fp = self.upload_available.get(idx)
-                    name = Path(fp).stem
-                    words = [w.lower() for w in re.split(r"[^a-zA-Z0-9]+", name) if len(w) > 2]
-                    # pick top nouns-ish words by simple heuristic
-                    for w in words[:4]:
-                        topic_tags.append(w)
-                    # compilation hint
-                    if name.lower().startswith("compiled_") or "compilation" in name.lower():
-                        topic_tags.append("compilation")
-                except:
-                    continue
-        except:
-            topic_tags = []
+                selected_paths.append(self.upload_available.get(idx))
+        else:
+            queue_selection = self.upload_queue_tree.selection()
+            if queue_selection:
+                item_id = queue_selection[0]
+                if item_id in self.upload_queue_groups:
+                    selected_paths.append(self.upload_queue_groups[item_id]["file"])
+                else:
+                    for group_id, group in self.upload_queue_groups.items():
+                        for data in group.get("platforms", {}).values():
+                            if data.get("item") == item_id:
+                                selected_paths.append(group["file"])
+                                break
 
-        tags = list(dict.fromkeys(defaults + topic_tags))[: self.config.get("uploads", {}).get("tiktok", {}).get("max_hashtags", 8)]
-        self.hashtags_var.set(" ".join(["#"+t for t in tags]))
+        topic_tags = []
+        for path in selected_paths:
+            try:
+                name = Path(path).stem
+                words = [w.lower() for w in re.split(r"[^a-zA-Z0-9]+", name) if len(w) > 2]
+                for word in words[:4]:
+                    topic_tags.append(word)
+                if name.lower().startswith("compiled_") or "compilation" in name.lower():
+                    topic_tags.append("compilation")
+            except Exception:  # pylint: disable=broad-except
+                continue
+
+        tags = list(dict.fromkeys(defaults + topic_tags))[:max_hashtags]
+        self.hashtags_var.set(" ".join(f"#{tag}" for tag in tags))
 
     def _extract_metadata_for_path(self, file_path):
         """Extract metadata for upload caption generation."""
@@ -4935,12 +5893,30 @@ class OptimizedRedditVideoMakerGUI:
         return title, subreddit, is_compilation
 
     def _generate_caption_from_template(self):
-        """Generate caption from template."""
-        sel = self.upload_queue.selection()
-        if not sel:
+        """Generate caption from template using selected video metadata."""
+        file_path = None
+        indices = self.upload_available.curselection()
+        if indices:
+            file_path = self.upload_available.get(indices[0])
+        else:
+            selection = self.upload_queue_tree.selection()
+            if selection:
+                item_id = selection[0]
+                if item_id in self.upload_queue_groups:
+                    file_path = self.upload_queue_groups[item_id]["file"]
+                else:
+                    for group_id, group in self.upload_queue_groups.items():
+                        for data in group.get("platforms", {}).values():
+                            if data.get("item") == item_id:
+                                file_path = group["file"]
+                                break
+                        if file_path:
+                            break
+        if not file_path:
+            messagebox.showinfo("Caption Template", "Select a video from the Available list or queue.")
             return
-        fp = self.upload_queue.item(sel[0], 'values')[0]
-        title, subreddit, is_compilation = self._extract_metadata_for_path(fp)
+
+        title, subreddit, is_compilation = self._extract_metadata_for_path(file_path)
         hashtags = (self.hashtags_var.get() or "").strip()
         if not hashtags:
             self._auto_generate_hashtags()
@@ -4949,622 +5925,16 @@ class OptimizedRedditVideoMakerGUI:
         caption = template.replace("{title}", title).replace("{subreddit}", subreddit).replace("{hashtags}", hashtags).replace("{is_compilation}", str(is_compilation))
         self.caption_var.set(caption[:2200])
 
-    def _update_session_status(self):
-        """Update the TikTok session status indicator with quick file check first."""
-        # Run session validation in a background thread with timeout
-        def update_status():
-            try:
-                # Phase 1: Quick file-based check (should complete in <1 second)
-                self.root.after(0, lambda: self.tiktok_session_status.config(text="Session: Checking files...", foreground="#666"))
-
-                quick_check = self._quick_session_check()
-                is_valid = False
-
-                if quick_check == "valid":
-                    # Files look good, do full validation
-                    self.root.after(0, lambda: self.tiktok_session_status.config(text="Session: Verifying...", foreground="#666"))
-                    try:
-                        # Add timeout to full validation
-                        import threading
-                        validation_result = [None]
-                        validation_thread = threading.Thread(target=lambda: validation_result.__setitem__(0, self._validate_tiktok_session()))
-                        validation_thread.start()
-                        validation_thread.join(timeout=30)  # 30 second timeout
-
-                        if validation_thread.is_alive():
-                            # Validation timed out
-                            validation_result[0] = False
-                            self.add_log("Session validation timed out", level="warning")
-
-                        is_valid = validation_result[0]
-                    except Exception as e:
-                        self.add_log(f"Session validation error: {e}", level="error")
-                        is_valid = False
-
-                elif quick_check == "expired":
-                    # Files are too old, definitely invalid
-                    self.add_log("Session files are too old", level="info")
-                    is_valid = False
-                elif quick_check == "none":
-                    # No session files found
-                    self.add_log("No TikTok session files found", level="info")
-                    is_valid = False
-                else:
-                    # Quick check inconclusive, do full validation
-                    self.root.after(0, lambda: self.tiktok_session_status.config(text="Session: Checking...", foreground="#666"))
-                    try:
-                        # Add timeout to full validation
-                        validation_result = [None]
-                        validation_thread = threading.Thread(target=lambda: validation_result.__setitem__(0, self._validate_tiktok_session()))
-                        validation_thread.start()
-                        validation_thread.join(timeout=30)  # 30 second timeout
-
-                        if validation_thread.is_alive():
-                            # Validation timed out
-                            validation_result[0] = False
-                            self.add_log("Session validation timed out (inconclusive quick check)", level="warning")
-
-                        is_valid = validation_result[0]
-                    except Exception as e:
-                        self.add_log(f"Session validation error (inconclusive quick check): {e}", level="error")
-                        is_valid = False
-
-                # Update final status based on validation results
-                if is_valid:
-                    status_text = "Session: Valid"
-                    status_color = "#2e7d32"  # Green
-                    button_state = "normal"
-                    self.add_log("TikTok session validated successfully", level="success")
-                else:
-                    status_text = "Session: Invalid"
-                    status_color = "#c62828"  # Red
-                    button_state = "disabled"
-                    if quick_check == "none":
-                        status_text = "Session: No data found"
-                        self.add_log("No TikTok session data found - try logging in first", level="info")
-                    else:
-                        self.add_log("TikTok session appears invalid or expired", level="warning")
-
-                # Update GUI on main thread
-                self.root.after(0, lambda: self.tiktok_session_status.config(text=status_text, foreground=status_color))
-                self.root.after(0, lambda: self.upload_btn.config(state=button_state))
-
-            except Exception as e:
-                error_msg = f"Session status check failed: {str(e)}"
-                self.add_log(error_msg, level="error")
-                self.root.after(0, lambda: self.tiktok_session_status.config(text="Session: Error", foreground="#666"))
-                self.root.after(0, lambda: self.upload_btn.config(state="disabled"))
-
-        # Start the status update thread
-        status_thread = threading.Thread(target=update_status, daemon=True)
-        status_thread.start()
-
-        # Fallback timeout - if session checking takes longer than 45 seconds, show error
-        self.root.after(45000, lambda: self._handle_session_check_timeout())
-
     def _on_tab_changed(self, event=None):
         """Handle tab change events."""
-        current_tab = self.notebook.select()
-        if current_tab and hasattr(current_tab, 'startswith') and current_tab.endswith('.!frame.!notebook.!frame'):
-            # Get the actual tab index
-            tab_id = self.notebook.index(self.notebook.select())
-            if tab_id == 8:  # Uploads tab
-                self._update_session_status()
-
-    def _quick_session_check(self):
-        """Quick file-based check for TikTok session validity."""
         try:
-            prof = Path(self.config.get("uploads", {}).get("tiktok", {}).get("profile_dir", str(BASE_DIR / "profiles" / "tiktok"))).resolve()
-
-            # Check if profile directory exists
-            if not prof.exists():
-                return "none"  # No profile data at all
-
-            default_dir = prof / "Default"
-            if not default_dir.exists():
-                return "none"
-
-            # Look for key session indicators
-            local_storage_dir = default_dir / "Local Storage"
-            cookies_exist = any((default_dir / f).exists() for f in ["Cookies", "Login Data"])
-            storage_exists = local_storage_dir.exists() and any(local_storage_dir.glob("*"))
-
-            if not (cookies_exist or storage_exists):
-                return "none"  # No session files
-
-            # Check if files are recent (within last 48 hours for valid, 7 days for expired)
-            current_time = time.time()
-            max_valid_age = 48 * 3600  # 48 hours
-            max_expired_age = 7 * 24 * 3600  # 7 days
-
-            recent_files_found = False
-            too_old_files_found = False
-
-            # Check file modification times
-            for file_path in default_dir.rglob("*"):
-                if file_path.is_file():
-                    try:
-                        file_age = current_time - file_path.stat().st_mtime
-                        if file_age <= max_valid_age:
-                            recent_files_found = True
-                            break  # Found recent file, session likely valid
-                        elif file_age <= max_expired_age:
-                            too_old_files_found = True
-                    except (OSError, AttributeError):
-                        continue
-
-            if recent_files_found:
-                return "valid"  # Recent session files found
-            elif too_old_files_found:
-                return "expired"  # Old session files exist but too old
-            else:
-                return "none"  # No recent or old session files
-
-        except Exception as e:
-            self.add_log(f"Quick session check failed: {e}", level="warning")
-            return "unknown"  # Error during check, do full validation
-
-    def _cancel_session_check(self):
-        """Cancel any ongoing session checking."""
-        try:
-            # Find and cancel any running session check timeout
-            if hasattr(self, '_session_timeout_id'):
-                self.root.after_cancel(self._session_timeout_id)
-                self._session_timeout_id = None
-
-            # Set a flag to indicate session checking should be cancelled
-            self._session_check_cancelled = True
-            self.add_log("Cancelled ongoing session check", level="info")
-        except Exception as e:
-            self.add_log(f"Error cancelling session check: {e}", level="warning")
-
-    def _validate_tiktok_session_quick(self):
-        """Do a quick session validation (under 5 seconds)."""
-        try:
-            from playwright.sync_api import sync_playwright
-            prof = Path(self.config.get("uploads", {}).get("tiktok", {}).get("profile_dir", str(BASE_DIR / "profiles" / "tiktok"))).resolve()
-
-            if not prof.exists():
-                return False
-
-            with sync_playwright() as p:
-                browser = p.chromium.launch_persistent_context(
-                    user_data_dir=str(prof),
-                    headless=True,
-                    args=[
-                        '--disable-blink-features=AutomationControlled',
-                        '--disable-web-security',
-                        '--disable-background-timer-throttling'
-                    ]
-                )
-
-                page = browser.new_page()
-                try:
-                    # Quick navigation with short timeout
-                    page.goto("https://www.tiktok.com/upload", timeout=10000, wait_until="domcontentloaded")
-
-                    page.goto("https://www.tiktok.com/upload", timeout=20000, wait_until="domcontentloaded")
-
-                    # Wait a bit for redirects to complete
-                    page.wait_for_timeout(3000)
-
-                    # Check if we're redirected to login
-                    current_url = page.url.lower()
-                    if "login" in current_url:
-                        self.add_log("Session validation failed - redirected to login page", level="info")
-                        browser.close()
-                        return False
-
-                    # TikTok has multiple upload interfaces - check for any indication we're logged in
-                    # Check for various TikTok authenticated page patterns
-                    authenticated_patterns = [
-                        "tiktok.com/upload",
-                        "tiktok.com/creator",
-                        "tiktokstudio/upload",
-                        "studio.tiktok.com"
-                    ]
-
-                    url_authenticated = any(pattern in current_url for pattern in authenticated_patterns)
-
-                    # Check for common authenticated elements across different TikTok interfaces
-                    authenticated_elements = [
-                        '[data-testid*="upload"]',  # Upload related elements
-                        '[aria-label*="Upload"]',
-                        '[role="button"]:has-text("Upload")',
-                        '.upload-button',  # CSS class selectors
-                        '[type="file"]',  # File input for upload
-                        'textarea[placeholder*="caption"]',
-                        'textarea[placeholder*="describe"]',
-                        'textarea[placeholder*="post"]',
-                        '[href*="profile"]',  # Profile link indicates logged in
-                        '.profile-icon',
-                        '.user-avatar',
-                        '.header-profile'  # Various profile indicators
-                    ]
-
-                    element_found = False
-                    for selector in authenticated_elements:
-                        try:
-                            page.wait_for_selector(selector, timeout=2000)
-                            self.add_log(f"Session validation successful - found authenticated element: {selector}", level="success")
-                            browser.close()
-                            return True
-                        except:
-                            continue
-
-                    # Additional check: Look for common logged-in indicators
-                    try:
-                        # Check if we can navigate to profile (logged-in users can access profile)
-                        page_test = browser.new_page()
-                        page_test.goto("https://www.tiktok.com/@test", timeout=10000, wait_until="domcontentloaded")
-                        if "login" not in page_test.url.lower():
-                            element_found = True
-                            self.add_log("Session validation successful - can access profile pages", level="success")
-                            page_test.close()
-                            browser.close()
-                            return True
-                        page_test.close()
-                    except:
-                        pass
-
-                    # If we reached an authenticated URL but couldn't find upload elements,
-                    # it's likely still a valid session (TikTok changes their UI often)
-                    if url_authenticated:
-                        self.add_log("Session validation successful - authenticated URL reached", level="success")
-                        browser.close()
-                        return True
-
-                    self.add_log(f"Session validation uncertain - URL: {current_url}", level="warning")
-                    browser.close()
-                    return False
-
-                except Exception as e:
-                    self.add_log(f"Session validation failed: {e}", level="warning")
-                    browser.close()
-                    return False
-
-        except Exception as e:
-            self.add_log(f"Session validation error: {e}", level="warning")
-            return False
-
-    def _login_tiktok(self):
-        """Login to TikTok for uploads with automatic session detection."""
-        # Cancel any ongoing session checks to avoid conflicts
-        self._cancel_session_check()
-
-        # Show that we're checking for existing session
-        self.add_log("Checking for existing TikTok session...", level="info")
-        self.tiktok_session_status.config(text="Session: Checking...", foreground="#666")
-
-        # Check if we have a valid session (in background thread to avoid blocking UI)
-        def check_session_and_proceed():
-            try:
-                session_valid = self._quick_session_check() == "valid"
-                if session_valid:
-                    # If files look valid, do a quick additional check
-                    try:
-                        full_valid = self._validate_tiktok_session_quick()
-                        session_valid = full_valid
-                    except:
-                        session_valid = False
-
-                def ask_user():
-                    if session_valid:
-                        if messagebox.askyesno("Valid Session Found", "You appear to be already logged into TikTok.\n\nDo you want to use the existing login session?"):
-                            self.add_log("Using existing TikTok login session", level="success")
-                            messagebox.showinfo("Login Successful", "✓ TikTok login session is valid!\n\nYou can now use TikTok TTS and uploads.")
-                            self._update_session_status()  # Refresh status
-                            return True
-                        else:
-                            self.add_log("User chose to login again - clearing existing session", level="info")
-                            return False
-                    return False
-
-                # Ask on main thread
-                should_proceed = self.root.after(0, ask_user)
-                if not session_valid:
-                    # No valid session, proceed with login
-                    self._start_tiktok_login()
-
-            except Exception as e:
-                self.add_log(f"Session check during login failed: {e}", level="warning")
-                self._start_tiktok_login()
-
-        # Run session check in background
-        session_check_thread = threading.Thread(target=check_session_and_proceed, daemon=True)
-        session_check_thread.start()
-
-        # Launch Playwright persistent context for user to login once
-        try:
-            from playwright.sync_api import sync_playwright
-        except Exception as e:
-            messagebox.showerror("Playwright Missing", f"Install Playwright: pip install playwright\nThen run: python -m playwright install\n\n{e}")
+            current_index = self.notebook.index("current")
+            tab_text = self.notebook.tab(current_index, "text")
+        except Exception:  # pylint: disable=broad-except
             return
-
-        # Check for recent login attempts to avoid rate limiting
-        prof = Path(self.config.get("uploads", {}).get("tiktok", {}).get("profile_dir", str(BASE_DIR / "profiles" / "tiktok"))).resolve()
-        prof.mkdir(parents=True, exist_ok=True)
-
-        # Clear browser data to fix "Maximum attempts reached" error
-        try:
-            import shutil
-            # Clear cookies and local storage to reset login attempts
-            if prof.exists():
-                for item in prof.rglob("*"):
-                    if item.is_file() and ("cookie" in item.name.lower() or "storage" in item.name.lower() or "session" in item.name.lower()):
-                        try:
-                            item.unlink()
-                        except:
-                            pass
-        except:
-            pass
-
-        # Give user instructions about TikTok rate limiting
-        instructions = """TikTok Login Instructions:
-
-1. A browser window will open to TikTok
-2. Log in with your TikTok account
-3. If you see "Maximum attempts reached":
-   • Wait 30-60 minutes before trying again
-   • Clear browser cache manually if needed
-   • Try a different browser or device
-4. Once logged in, close the browser window
-5. The profile will be saved for future use
-
-Click OK when ready to proceed."""
-
-        if not messagebox.askokcancel("TikTok Login", instructions):
-            return
-
-        def run_login():
-            try:
-                with sync_playwright() as p:
-                    # Add arguments to help avoid detection and rate limiting
-                    browser = p.chromium.launch_persistent_context(
-                        user_data_dir=str(prof),
-                        headless=False,
-                        args=[
-                            '--disable-blink-features=AutomationControlled',
-                            '--disable-web-security',
-                            '--disable-features=VizDisplayCompositor',
-                            '--disable-background-timer-throttling',
-                            '--disable-backgrounding-occluded-windows',
-                            '--disable-renderer-backgrounding',
-                            '--user-agent=Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36'
-                        ]
-                    )
-                    page = browser.new_page()
-
-                    # Add logging for URL changes during login process
-                    def log_navigation(event_type, url):
-                        self.add_log(f"TikTok navigation: {event_type} -> {url}", level="info")
-
-                    # Listen for page navigation events
-                    page.on("domcontentloaded", lambda: log_navigation("DOM Loaded", page.url))
-                    page.on("load", lambda: log_navigation("Page Loaded", page.url))
-
-                    # Log URL changes explicitly
-                    def on_url_change(url):
-                        self.add_log(f"TikTok URL changed: {url}", level="info")
-                    page.on("framenavigated", lambda frame: on_url_change(frame.url))
-
-                    # Clear any existing local storage and cookies
-                    page.add_init_script("""
-                        localStorage.clear();
-                        sessionStorage.clear();
-                        // Clear any TikTok-specific blocking data
-                        indexedDB.deleteDatabase('tiktok_web');
-                        indexedDB.deleteDatabase('tiktokWeb');
-                    """)
-
-                    self.add_log(f"TikTok browser opened at: {page.url}", level="info")
-
-                    # Try to navigate to upload page with retries
-                    max_retries = 3
-                    for attempt in range(max_retries):
-                        try:
-                            page.goto("https://www.tiktok.com/upload", timeout=120000, wait_until="domcontentloaded")
-                            break
-                        except Exception as nav_error:
-                            if attempt < max_retries - 1:
-                                self.add_log(f"Navigation attempt {attempt + 1} failed, retrying...", level="warning")
-                                page.wait_for_timeout(2000)
-                            else:
-                                raise nav_error
-
-                    # Give user time to login manually with helpful guidance
-                    login_msg = """Browser window opened successfully!
-
-If you encounter "Maximum attempts reached" error:
-• This is TikTok's rate limiting
-• Wait 30-60 minutes before trying again
-• Try using a different browser or incognito mode
-• Make sure you're not logged into multiple TikTok accounts
-• Consider using a VPN if issues persist
-
-Once logged in, close the browser window."""
-
-                    messagebox.showinfo("TikTok Login", login_msg)
-
-                    # Wait for user to close the browser, but handle potential browser closure gracefully
-                    browser_closed_by_user = False
-                    try:
-                        while page.context.pages:
-                            # Check if page is still valid before waiting
-                            if page.is_closed():
-                                browser_closed_by_user = True
-                                break
-                            page.wait_for_timeout(1000)
-                    except Exception as e:
-                        if "Target page, context or browser has been closed" in str(e):
-                            # This is expected when user closes the browser, not an error
-                            browser_closed_by_user = True
-                            self.add_log("Browser closed by user - this is normal", level="info")
-                        else:
-                            # Re-raise unexpected errors
-                            raise e
-
-                    # Check if session was established - look for actual Playwright/Chromium profile data
-                    session_saved = False
-                    login_attempted = False
-
-                    try:
-                        # Check for profile directories that Playwright creates
-                        default_dir = prof / "Default"
-                        if default_dir.exists():
-                            # Look for key session indicators:
-                            # - Local Storage directory (contains TikTok session data)
-                            # - Cookies directory or database files
-                            # - Login Data (Chromium user data)
-                            local_storage_dir = default_dir / "Local Storage"
-                            cookies_exist = any((default_dir / f).exists() for f in ["Cookies", "Login Data"])
-                            storage_exists = local_storage_dir.exists() and any(local_storage_dir.glob("*"))
-
-                            if cookies_exist or storage_exists:
-                                # Additional check: look for recent file modifications to detect login activity
-                                recent_files = []
-                                cutoff_time = time.time() - 30  # Files modified in last 30 seconds
-
-                                for file_path in default_dir.rglob("*"):
-                                    if file_path.is_file():
-                                        try:
-                                            if file_path.stat().st_mtime > cutoff_time:
-                                                recent_files.append(file_path)
-                                        except (OSError, AttributeError):
-                                            continue
-
-                                # If there are recently modified files, consider it a successful login attempt
-                                if recent_files or browser_closed_by_user:
-                                    session_saved = True
-                                    login_attempted = True
-                                    self.add_log(f"Session data detected: {len(recent_files) if recent_files else 'browser closed'} modified files", level="info")
-                    except Exception as e:
-                        self.add_log(f"Warning during session verification: {e}", level="warning")
-
-                    # Only close browser if it wasn't already closed by the user
-                    if not browser_closed_by_user:
-                        browser.close()
-
-                    # Provide better feedback based on what happened
-                    if session_saved and browser_closed_by_user:
-                        self.add_log("TikTok login session saved successfully", level="success")
-                        messagebox.showinfo("Login Complete", "✓ TikTok login session has been saved!\n\nYou can now use TikTok TTS and uploads.")
-                        # Refresh session status to enable upload functionality
-                        self.root.after(0, self._update_session_status)
-                    elif not browser_closed_by_user:
-                        self.add_log("Browser was not closed by user - session may not be complete", level="warning")
-                        messagebox.showwarning("Login Incomplete", "⚠ Browser was not properly closed.\n\nPlease close the browser window manually to complete the login process.")
-                    else:
-                        # Browser was closed but no clear session data found
-                        self.add_log("Browser closed but session data verification uncertain", level="info")
-                        messagebox.showinfo("Login Status", "Browser closed. TikTok login may have been saved - try testing TTS to confirm.")
-                        # Refresh session status in case it worked
-                        self.root.after(0, self._update_session_status)
-
-            except Exception as login_error:
-                error_msg = str(login_error)
-                if "Maximum attempts reached" in error_msg or "rate limit" in error_msg.lower():
-                    helpful_error = """TikTok Login Failed: Maximum Attempts Reached
-
-This error means TikTok has detected too many login attempts.
-
-To resolve this issue:
-1. Close all browser windows
-2. Wait 30-60 minutes before trying again
-3. Try using a different browser (Chrome, Firefox, Edge)
-4. Use incognito/private browsing mode
-5. Clear all browser cookies and cache manually
-6. Try accessing tiktok.com from your regular browser first
-7. Consider using a VPN if you have one
-
-The bot will automatically clear stored session data on the next attempt."""
-                    messagebox.showerror("TikTok Login Blocked", helpful_error)
-                else:
-                    messagebox.showerror("Login Error", f"Failed to open TikTok login: {login_error}")
-
-                self.add_log(f"TikTok login failed: {login_error}", level="error")
-
-        threading.Thread(target=run_login, daemon=True).start()
-
-    def _start_uploads(self):
-        """Start uploading videos to TikTok."""
-        try:
-            from playwright.sync_api import sync_playwright
-        except Exception as e:
-            messagebox.showerror("Playwright Missing", f"Install Playwright: pip install playwright\nThen run: python -m playwright install\n\n{e}")
-            return
-        self._stop_flag = False
-        def worker():
-            prof = Path(self.config.get("uploads", {}).get("tiktok", {}).get("profile_dir", str(BASE_DIR / "profiles" / "tiktok"))).resolve()
-            uploaded_dir = Path(self.config.get("paths", {}).get("uploaded_dir", str(BASE_DIR / "uploaded"))).resolve()
-            uploaded_dir.mkdir(parents=True, exist_ok=True)
-            with sync_playwright() as p:
-                browser = p.chromium.launch_persistent_context(user_data_dir=str(prof), headless=False)
-                page = browser.new_page()
-                for item in self.upload_queue.get_children():
-                    if self._stop_flag:
-                        break
-                    file_path = self.upload_queue.item(item, 'values')[0]
-                    self.upload_queue.set(item, "status", "Uploading")
-                    try:
-                        page.goto("https://www.tiktok.com/upload", timeout=120000)
-                        # Upload file input
-                        page.set_input_files('input[type="file"]', file_path)
-                        # Wait for upload to process
-                        page.wait_for_selector('textarea[placeholder*="Describe your post"]', timeout=180000)
-                        # Caption + hashtags - ensure we have some content for TikTok
-                        caption = (self.caption_var.get() or "").strip()
-                        tags = (self.hashtags_var.get() or "").strip()
-                        full_caption = (caption + " " + tags).strip()
-
-                        # TikTok requires some content in the caption to post
-                        if not full_caption:
-                            full_caption = " "  # Provide minimal content if nothing is specified
-
-                        page.fill('textarea[placeholder*="Describe your post"]', full_caption[:2200])
-                        # Schedule
-                        if self.schedule_var.get():
-                            try:
-                                page.click('label:has-text("Schedule")')
-                                if self.schedule_date.get().strip():
-                                    page.fill('input[type="date"]', self.schedule_date.get().strip())
-                                if self.schedule_time.get().strip():
-                                    page.fill('input[type="time"]', self.schedule_time.get().strip())
-                            except Exception:
-                                pass
-                        # Visibility
-                        vis = (self.config.get("uploads", {}).get("tiktok", {}).get("visibility", "public")).lower()
-                        try:
-                            page.click('div[role="button"]:has-text("Who can view this video")')
-                            page.click(f'text={"Public" if vis=="public" else ("Friends" if vis=="friends" else "Private")}')
-                        except Exception:
-                            pass
-                        # Post/Schedule button
-                        try:
-                            if self.schedule_var.get():
-                                page.click('button:has-text("Schedule")', timeout=120000)
-                            else:
-                                page.click('button:has-text("Post")', timeout=120000)
-                        except Exception:
-                            page.click('button:has-text("Post")', timeout=120000)
-                        # Success wait
-                        page.wait_for_timeout(5000)
-                        # Move file to uploaded
-                        dst = uploaded_dir / Path(file_path).name
-                        try:
-                            import shutil
-                            shutil.move(file_path, dst)
-                        except Exception:
-                            pass
-                        self.upload_queue.set(item, "status", "Scheduled" if self.schedule_var.get() else "Posted")
-                    except Exception as e:
-                        self.upload_queue.set(item, "status", f"Failed: {e}")
-                browser.close()
-        threading.Thread(target=worker, daemon=True).start()
-
-    def _stop_uploads(self):
-        """Stop the upload process."""
-        self._stop_flag = True
+        if tab_text == "Uploads":
+            self._refresh_platform_status()
+            self._scan_upload_source()
 
     # ==================== DIAGNOSTICS METHODS ====================
 

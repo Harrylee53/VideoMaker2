@@ -7,7 +7,7 @@ import uuid
 from datetime import datetime
 from pathlib import Path
 from typing import Dict, List, Optional, Callable, Any
-from queue import Queue
+from queue import Queue, Empty
 from threading import Thread, Lock
 
 from uploads.models import UploadJob, UploadStatus, UploadEvent, ErrorCategory
@@ -53,6 +53,7 @@ class UploadManager:
         self.jobs: Dict[str, UploadJob] = {}
         self.job_queue: Queue = Queue()
         self.lock = Lock()
+        self.cancelled_jobs: set[str] = set()
         
         # Event callbacks
         self.event_callbacks: List[Callable] = []
@@ -155,6 +156,40 @@ class UploadManager:
             data={"position": self.job_queue.qsize()}
         ))
     
+    def cancel_job(self, job_id: str) -> bool:
+        """Cancel a queued job and emit a cancellation event."""
+        with self.lock:
+            job = self.jobs.get(job_id)
+            if not job:
+                return False
+            job.status = UploadStatus.CANCELLED
+            self.cancelled_jobs.add(job_id)
+        self._emit_event(UploadEvent(
+            event_type="job_cancelled",
+            job_id=job_id,
+            platform=job.platform,
+        ))
+        self._save_history()
+        return True
+    
+    def clear_history(self):
+        """Clear persisted job history and drain the queue."""
+        with self.lock:
+            self.jobs.clear()
+            self.cancelled_jobs.clear()
+        drained = True
+        while drained:
+            try:
+                job_id = self.job_queue.get_nowait()
+                self.job_queue.task_done()
+            except Empty:
+                drained = False
+        if self.storage_path.exists():
+            try:
+                self.storage_path.unlink()
+            except Exception:
+                pass
+    
     def get_job(self, job_id: str) -> Optional[UploadJob]:
         """
         Get job by ID.
@@ -235,29 +270,33 @@ class UploadManager:
         """Worker thread that processes upload queue."""
         while self.running:
             try:
-                # Get job from queue (with timeout to check running flag)
-                if self.job_queue.empty():
-                    continue
-                
                 job_id = self.job_queue.get(timeout=1)
-                
+            except Empty:
+                continue
+            except Exception:
+                continue
+
+            try:
                 with self.lock:
                     job = self.jobs.get(job_id)
-                
-                if not job:
+                    cancelled = job_id in self.cancelled_jobs
+                    if cancelled:
+                        self.cancelled_jobs.discard(job_id)
+
+                if not job or cancelled or job.status == UploadStatus.CANCELLED:
                     continue
-                
+
                 # Process job
                 self._process_job(job)
-                
+
                 # Save history after each job
                 self._save_history()
-                
-                self.job_queue.task_done()
-                
-            except Exception as e:
-                # Worker should never crash
+
+            except Exception:
+                # Worker should never crash; move on to next job
                 pass
+            finally:
+                self.job_queue.task_done()
     
     def _process_job(self, job: UploadJob):
         """
