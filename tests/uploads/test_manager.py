@@ -93,6 +93,41 @@ class TestUploadManager:
         assert len(event_collector.events) > 0
         assert event_collector.events[0].event_type == "job_queued"
     
+    def test_cancel_job(self, upload_configs, test_video_file, event_collector):
+        """Test cancelling a queued job."""
+        manager = UploadManager(upload_configs)
+        manager.add_event_callback(event_collector)
+        job = manager.create_job(
+            platform="youtube",
+            video_path=test_video_file,
+            title="Cancel Me",
+            description="Description"
+        )
+        manager.queue_job(job)
+        assert manager.cancel_job(job.job_id) is True
+        assert job.status == UploadStatus.CANCELLED
+        assert any(evt.event_type == "job_cancelled" for evt in event_collector.events)
+        manager.start_workers(num_workers=1)
+        time.sleep(0.2)
+        manager.stop_workers()
+    
+    def test_clear_history(self, upload_configs, test_video_file, tmp_path):
+        """Test clearing history removes jobs and queue items."""
+        storage_path = tmp_path / "upload_history.json"
+        manager = UploadManager(upload_configs, storage_path=str(storage_path))
+        job = manager.create_job(
+            platform="youtube",
+            video_path=test_video_file,
+            title="History",
+            description="Desc"
+        )
+        manager.queue_job(job)
+        manager.clear_history()
+        assert not manager.jobs
+        assert manager.job_queue.empty()
+        assert not manager.cancelled_jobs
+        assert not storage_path.exists()
+    
     def test_get_job(self, upload_configs, test_video_file):
         """Test getting a job by ID."""
         manager = UploadManager(upload_configs)
