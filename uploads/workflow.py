@@ -1,0 +1,264 @@
+"""
+Upload workflow coordinator.
+
+Orchestrates the flow from video generation to upload queuing, handling
+metadata extraction, job creation, and history tracking.
+"""
+
+import json
+import logging
+from datetime import datetime, timedelta
+from pathlib import Path
+from typing import Dict, List, Optional, Callable, Any
+
+from uploads.manager import UploadManager
+from uploads.models import UploadJob, UploadEvent
+
+
+logger = logging.getLogger(__name__)
+
+
+class UploadWorkflow:
+    """Coordinates video generation and upload workflows."""
+    
+    def __init__(self, upload_config: Dict[str, Any], 
+                 storage_path: str = "data/upload_history.json"):
+        """
+        Initialize upload workflow.
+        
+        Args:
+            upload_config: Upload configuration from ConfigManager
+            storage_path: Path to persistent upload history
+        """
+        self.upload_config = upload_config
+        self.manager = UploadManager(upload_config, storage_path)
+        self.event_callbacks: List[Callable] = []
+    
+    def add_event_callback(self, callback: Callable[[UploadEvent], None]):
+        """
+        Register event callback.
+        
+        Args:
+            callback: Function to call on upload events
+        """
+        self.event_callbacks.append(callback)
+        self.manager.add_event_callback(callback)
+    
+    def queue_video_for_platforms(
+        self,
+        video_path: str,
+        reddit_obj: Dict[str, Any],
+        platform_list: Optional[List[str]] = None,
+        schedule_offset_minutes: Optional[int] = None,
+        force_platforms: Optional[List[str]] = None
+    ) -> List[UploadJob]:
+        """
+        Queue a video for upload to specified platforms.
+        
+        Args:
+            video_path: Path to the video file to upload
+            reddit_obj: Reddit object with post metadata (thread_title, etc)
+            platform_list: Platforms to upload to (if None, uses enabled platforms)
+            schedule_offset_minutes: Minutes from now to schedule upload (per-platform defaults if not set)
+            force_platforms: Override platform list completely
+            
+        Returns:
+            List of created UploadJob instances
+        """
+        if not Path(video_path).exists():
+            logger.error(f"Video file not found: {video_path}")
+            return []
+        
+        # Determine target platforms
+        if force_platforms:
+            target_platforms = force_platforms
+        elif platform_list:
+            target_platforms = platform_list
+        else:
+            # Use enabled platforms from config
+            target_platforms = [
+                plat for plat, cfg in self.upload_config.items()
+                if cfg.get('enabled', False)
+            ]
+        
+        if not target_platforms:
+            logger.warning("No target platforms specified or enabled")
+            return []
+        
+        # Extract metadata
+        title = self._extract_title(reddit_obj)
+        description = self._extract_description(reddit_obj)
+        
+        # Create jobs for each platform
+        jobs = []
+        for platform in target_platforms:
+            if platform not in self.upload_config:
+                logger.warning(f"Unknown platform: {platform}")
+                continue
+            
+            platform_cfg = self.upload_config[platform]
+            
+            # Skip disabled platforms unless force_platforms was used
+            if not force_platforms and not platform_cfg.get('enabled', False):
+                logger.debug(f"Skipping disabled platform: {platform}")
+                continue
+            
+            # Determine schedule time
+            schedule_time = None
+            offset_minutes = schedule_offset_minutes or platform_cfg.get('schedule_offset_minutes', 0)
+            if offset_minutes > 0:
+                schedule_time = datetime.now() + timedelta(minutes=offset_minutes)
+            
+            # Get platform-specific settings
+            visibility = platform_cfg.get('visibility', 'private')
+            tags = platform_cfg.get('tags', [])
+            
+            try:
+                # Create job
+                job = self.manager.create_job(
+                    platform=platform,
+                    video_path=video_path,
+                    title=title,
+                    description=description,
+                    tags=tags,
+                    visibility=visibility,
+                    metadata={
+                        'subreddit': reddit_obj.get('subreddit', 'unknown'),
+                        'post_id': reddit_obj.get('thread_id', ''),
+                        'original_title': reddit_obj.get('thread_title', ''),
+                        'scheduled_for': schedule_time.isoformat() if schedule_time else None,
+                    }
+                )
+                
+                if schedule_time:
+                    job.schedule_time = schedule_time
+                
+                # Queue the job
+                self.manager.queue_job(job)
+                jobs.append(job)
+                
+                logger.info(f"Queued {platform} upload: {job.job_id}")
+                
+            except Exception as e:
+                logger.error(f"Failed to queue {platform} upload: {e}")
+                continue
+        
+        return jobs
+    
+    def _extract_title(self, reddit_obj: Dict[str, Any]) -> str:
+        """
+        Extract video title from Reddit object.
+        
+        Args:
+            reddit_obj: Reddit object
+            
+        Returns:
+            Clean title string
+        """
+        title = reddit_obj.get('thread_title', 'Reddit Video')
+        
+        # Limit title length (platforms have different limits, use conservative)
+        max_length = 100
+        if len(title) > max_length:
+            title = title[:max_length].rsplit(' ', 1)[0] + "..."
+        
+        return title.strip()
+    
+    def _extract_description(self, reddit_obj: Dict[str, Any]) -> str:
+        """
+        Extract video description from Reddit object.
+        
+        Args:
+            reddit_obj: Reddit object
+            
+        Returns:
+            Description string
+        """
+        subreddit = reddit_obj.get('subreddit', 'Reddit')
+        thread_title = reddit_obj.get('thread_title', '')
+        post_id = reddit_obj.get('thread_id', '')
+        
+        # Build description
+        lines = [
+            "From r/" + subreddit,
+            "",
+            thread_title,
+            "",
+            f"Post ID: {post_id}",
+            "",
+            "Subscribe for more Reddit videos!"
+        ]
+        
+        description = "\n".join(lines)
+        
+        # Limit description length
+        max_length = 5000
+        if len(description) > max_length:
+            description = description[:max_length]
+        
+        return description.strip()
+    
+    def start_upload_workers(self, num_workers: int = 1):
+        """
+        Start background workers for upload processing.
+        
+        Args:
+            num_workers: Number of worker threads
+        """
+        self.manager.start_workers(num_workers)
+        logger.info(f"Started {num_workers} upload worker(s)")
+    
+    def stop_upload_workers(self):
+        """Stop background workers."""
+        self.manager.stop_workers()
+        logger.info("Stopped upload workers")
+    
+    def wait_for_completion(self, timeout: Optional[int] = None) -> bool:
+        """
+        Wait for all queued uploads to complete.
+        
+        Args:
+            timeout: Maximum seconds to wait (None for infinite)
+            
+        Returns:
+            True if all completed successfully, False otherwise
+        """
+        try:
+            self.manager.job_queue.join()
+            return True
+        except Exception as e:
+            logger.error(f"Error waiting for uploads: {e}")
+            return False
+    
+    def get_upload_history(self) -> Dict[str, Any]:
+        """
+        Get upload history and statistics.
+        
+        Returns:
+            Dictionary with job list and statistics
+        """
+        jobs = self.manager.get_all_jobs()
+        stats = self.manager.get_statistics()
+        
+        return {
+            'statistics': stats,
+            'jobs': [job.to_dict() for job in jobs],
+            'last_updated': datetime.now().isoformat()
+        }
+    
+    def clear_history(self):
+        """Clear all upload history."""
+        self.manager.clear_history()
+        logger.info("Cleared upload history")
+    
+    def upload_sync(self, job: UploadJob) -> bool:
+        """
+        Synchronously upload a job (without queue).
+        
+        Args:
+            job: Upload job
+            
+        Returns:
+            True if successful
+        """
+        return self.manager.upload_sync(job)

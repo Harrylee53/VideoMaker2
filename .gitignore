@@ -274,3 +274,7 @@ config/*.toml.tmp
 # Secrets and credentials
 secrets/
 secrets/*
+
+# Upload history and runtime data
+data/upload_history.json
+data/*.json
