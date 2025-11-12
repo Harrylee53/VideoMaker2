@@ -58,9 +58,15 @@ sentence-transformers==2.2.2
 # azure-cognitiveservices-speech==1.31.0
 # google-cloud-texttospeech==2.14.1
 
+# Upload API clients
+google-api-python-client==2.108.0
+google-auth-oauthlib==1.2.0
+google-auth-httplib2==0.2.0
+
 # Development Dependencies (uncomment for development)
 pytest==7.4.3
 pytest-cov==4.1.0
+pytest-mock==3.12.0
 # black==23.11.0
 # pylint==3.0.3
 # mypy==1.7.1
