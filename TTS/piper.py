@@ -45,8 +45,13 @@ class Piper:
             tts_config = settings.config.get("settings", {}).get("tts", {})
             
             # Prepare Piper-specific configuration
+            piper_model = tts_config.get("piper_model", "models/en_US-amy-medium.onnx")
+            # Ensure the model path has .onnx extension
+            if piper_model and not piper_model.endswith('.onnx'):
+                piper_model = f"{piper_model}.onnx"
+            
             piper_config = {
-                "piper_model": tts_config.get("piper_model", "models/en_US-amy-medium.onnx"),
+                "piper_model": piper_model,
                 "piper_executable": tts_config.get("piper_executable", "piper")
             }
             
