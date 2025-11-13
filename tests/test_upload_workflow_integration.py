@@ -508,3 +508,318 @@ class TestUploadWorkflowE2E:
         assert platforms == {'youtube', 'instagram'}
         assert 'tiktok' not in platforms
         assert 'facebook' not in platforms
+
+
+class TestUploadRetryLogicAndStatusLogging:
+    """End-to-end tests for retry logic and status logging with mocked adapters."""
+    
+    @pytest.fixture
+    def upload_config_with_retry(self) -> Dict:
+        """Upload config with retry settings for testing."""
+        return {
+            'youtube': {
+                'enabled': True,
+                'visibility': 'public',
+                'retry_limit': 3,
+                'schedule_offset_minutes': 0,
+            },
+            'tiktok': {
+                'enabled': True,
+                'visibility': 'public',
+                'retry_limit': 2,
+                'schedule_offset_minutes': 0,
+            },
+            'instagram': {'enabled': False},
+            'facebook': {'enabled': False}
+        }
+    
+    @pytest.fixture
+    def mock_video_file(self, tmp_path):
+        """Create a mock video file for testing."""
+        video_path = tmp_path / "test_video.mp4"
+        video_path.write_bytes(b"fake video content")
+        return video_path
+    
+    def test_retry_logic_with_network_failures(self, upload_config_with_retry, mock_video_file, tmp_path):
+        """Test retry logic when network failures occur."""
+        from uploads.manager import UploadManager
+        from uploads.models import ErrorCategory, UploadStatus
+        from unittest.mock import Mock, patch
+        
+        storage_path = str(tmp_path / "upload_history.json")
+        manager = UploadManager(upload_config_with_retry, storage_path=storage_path)
+        
+        # Mock YouTube adapter to fail twice then succeed
+        with patch('uploads.youtube.YouTubeAdapter') as mock_youtube_class:
+            mock_adapter = Mock()
+            mock_youtube_class.return_value = mock_adapter
+            
+            # Configure mock to fail twice, then succeed
+            call_count = 0
+            def mock_upload():
+                nonlocal call_count
+                call_count += 1
+                if call_count <= 2:
+                    raise Exception("Network timeout")
+                return True  # Success on third try
+            
+            mock_adapter.upload.side_effect = mock_upload
+            mock_adapter.platform_name = "youtube"
+            
+            # Create job
+            job = manager.create_job(
+                platform="youtube",
+                video_path=str(mock_video_file),
+                title="Test Video",
+                description="Test Description"
+            )
+            
+            # Upload synchronously
+            success = manager.upload_sync(job)
+            
+            # Should eventually succeed after retries
+            assert success is True
+            assert job.status == UploadStatus.COMPLETED
+            assert job.retry_count == 2  # Failed twice, succeeded on third try
+            assert mock_adapter.upload.call_count == 3
+    
+    def test_retry_logic_with_authentication_failures(self, upload_config_with_retry, mock_video_file, tmp_path):
+        """Test retry logic with authentication failures (should not retry)."""
+        from uploads.manager import UploadManager
+        from uploads.models import ErrorCategory, UploadStatus
+        from uploads.exceptions import AuthenticationError
+        from unittest.mock import Mock, patch
+        
+        storage_path = str(tmp_path / "upload_history.json")
+        manager = UploadManager(upload_config_with_retry, storage_path=storage_path)
+        
+        # Mock TikTok adapter to fail with auth error
+        with patch('uploads.tiktok.TikTokAdapter') as mock_tiktok_class:
+            mock_adapter = Mock()
+            mock_tiktok_class.return_value = mock_adapter
+            
+            # Configure mock to fail with authentication error
+            mock_adapter.upload.side_effect = AuthenticationError("Invalid session")
+            mock_adapter.platform_name = "tiktok"
+            
+            # Create job
+            job = manager.create_job(
+                platform="tiktok",
+                video_path=str(mock_video_file),
+                title="Test Video",
+                description="Test Description"
+            )
+            
+            # Upload synchronously
+            success = manager.upload_sync(job)
+            
+            # Should fail immediately without retries for auth errors
+            assert success is False
+            assert job.status == UploadStatus.FAILED
+            assert job.retry_count == 0  # No retries for auth errors
+            assert mock_adapter.upload.call_count == 1
+    
+    def test_status_logging_during_upload_process(self, upload_config_with_retry, mock_video_file, tmp_path):
+        """Test that status changes are properly logged during upload process."""
+        from uploads.manager import UploadManager
+        from uploads.models import UploadStatus, UploadEvent
+        from unittest.mock import Mock, patch
+        
+        storage_path = str(tmp_path / "upload_history.json")
+        manager = UploadManager(upload_config_with_retry, storage_path=storage_path)
+        
+        # Collect events
+        events = []
+        def event_callback(event):
+            events.append(event)
+        
+        manager.add_event_callback(event_callback)
+        
+        # Mock YouTube adapter with progress simulation
+        with patch('uploads.youtube.YouTubeAdapter') as mock_youtube_class:
+            mock_adapter = Mock()
+            mock_youtube_class.return_value = mock_adapter
+            mock_adapter.platform_name = "youtube"
+            
+            # Simulate upload with progress
+            def mock_upload():
+                # Emit progress events
+                manager.emit_event(UploadEvent(
+                    event_type="upload_progress",
+                    platform="youtube",
+                    job_id=manager.job_queue[0].job_id,
+                    data={"percentage": 25}
+                ))
+                manager.emit_event(UploadEvent(
+                    event_type="upload_progress",
+                    platform="youtube",
+                    job_id=manager.job_queue[0].job_id,
+                    data={"percentage": 50}
+                ))
+                manager.emit_event(UploadEvent(
+                    event_type="upload_progress",
+                    platform="youtube",
+                    job_id=manager.job_queue[0].job_id,
+                    data={"percentage": 75}
+                ))
+                manager.emit_event(UploadEvent(
+                    event_type="upload_progress",
+                    platform="youtube",
+                    job_id=manager.job_queue[0].job_id,
+                    data={"percentage": 100}
+                ))
+                return True
+            
+            mock_adapter.upload.side_effect = mock_upload
+            
+            # Create and upload job
+            job = manager.create_job(
+                platform="youtube",
+                video_path=str(mock_video_file),
+                title="Test Video",
+                description="Test Description"
+            )
+            
+            success = manager.upload_sync(job)
+            
+            # Verify status changes and events
+            assert success is True
+            assert job.status == UploadStatus.COMPLETED
+            
+            # Check that progress events were logged
+            progress_events = [e for e in events if e.event_type == "upload_progress"]
+            assert len(progress_events) >= 4
+            
+            # Verify progress percentages
+            progress_percentages = [e.data.get("percentage") for e in progress_events]
+            assert 25 in progress_percentages
+            assert 50 in progress_percentages
+            assert 75 in progress_percentages
+            assert 100 in progress_percentages
+    
+    def test_error_category_classification_and_retry_behavior(self, upload_config_with_retry, mock_video_file, tmp_path):
+        """Test that different error categories result in appropriate retry behavior."""
+        from uploads.manager import UploadManager
+        from uploads.models import ErrorCategory, UploadStatus
+        from uploads.exceptions import NetworkError, QuotaError, ValidationError
+        from unittest.mock import Mock, patch
+        
+        storage_path = str(tmp_path / "upload_history.json")
+        manager = UploadManager(upload_config_with_retry, storage_path=storage_path)
+        
+        test_cases = [
+            ("youtube", NetworkError("Connection timeout"), True, 3),  # Should retry
+            ("tiktok", QuotaError("API limit exceeded"), False, 0),  # Should not retry
+            ("instagram", ValidationError("Invalid video format"), False, 0),  # Should not retry
+        ]
+        
+        for platform, exception, should_retry, expected_retries in test_cases:
+            # Mock adapter for this platform
+            with patch(f'uploads.{platform}.{platform.title()}Adapter') as mock_adapter_class:
+                mock_adapter = Mock()
+                mock_adapter_class.return_value = mock_adapter
+                mock_adapter.platform_name = platform
+                mock_adapter.upload.side_effect = exception
+                
+                # Create job
+                job = manager.create_job(
+                    platform=platform,
+                    video_path=str(mock_video_file),
+                    title=f"Test Video for {platform}",
+                    description="Test Description"
+                )
+                
+                # Upload synchronously
+                success = manager.upload_sync(job)
+                
+                # Verify retry behavior based on error category
+                if should_retry:
+                    # Should have attempted retries
+                    assert job.retry_count >= expected_retries - 1
+                else:
+                    # Should not have retried for certain error types
+                    assert job.retry_count == 0
+                
+                # Should be failed
+                assert success is False
+                assert job.status == UploadStatus.FAILED
+    
+    def test_status_logging_with_multiple_concurrent_uploads(self, upload_config_with_retry, mock_video_file, tmp_path):
+        """Test status logging when multiple uploads run concurrently."""
+        from uploads.manager import UploadManager
+        from uploads.models import UploadStatus, UploadEvent
+        from unittest.mock import Mock, patch
+        import threading
+        import time
+        
+        storage_path = str(tmp_path / "upload_history.json")
+        manager = UploadManager(upload_config_with_retry, storage_path=storage_path)
+        
+        # Collect events
+        events = []
+        def event_callback(event):
+            events.append((time.time(), event))
+        
+        manager.add_event_callback(event_callback)
+        
+        # Mock both adapters
+        with patch('uploads.youtube.YouTubeAdapter') as mock_youtube_class, \
+             patch('uploads.tiktok.TikTokAdapter') as mock_tiktok_class:
+            
+            mock_youtube = Mock()
+            mock_tiktok = Mock()
+            mock_youtube_class.return_value = mock_youtube
+            mock_tiktok_class.return_value = mock_tiktok
+            mock_youtube.platform_name = "youtube"
+            mock_tiktok.platform_name = "tiktok"
+            
+            # Simulate different upload durations
+            def mock_youtube_upload():
+                time.sleep(0.1)  # Faster
+                return True
+            
+            def mock_tiktok_upload():
+                time.sleep(0.2)  # Slower
+                return True
+            
+            mock_youtube.upload.side_effect = mock_youtube_upload
+            mock_tiktok.upload.side_effect = mock_tiktok_upload
+            
+            # Create jobs for both platforms
+            youtube_job = manager.create_job(
+                platform="youtube",
+                video_path=str(mock_video_file),
+                title="YouTube Video",
+                description="YouTube Description"
+            )
+            
+            tiktok_job = manager.create_job(
+                platform="tiktok",
+                video_path=str(mock_video_file),
+                title="TikTok Video",
+                description="TikTok Description"
+            )
+            
+            # Start uploads in threads
+            youtube_thread = threading.Thread(target=manager.upload_sync, args=(youtube_job,))
+            tiktok_thread = threading.Thread(target=manager.upload_sync, args=(tiktok_job,))
+            
+            start_time = time.time()
+            youtube_thread.start()
+            tiktok_thread.start()
+            
+            youtube_thread.join()
+            tiktok_thread.join()
+            end_time = time.time()
+            
+            # Verify both completed
+            assert youtube_job.status == UploadStatus.COMPLETED
+            assert tiktok_job.status == UploadStatus.COMPLETED
+            
+            # Verify events were logged for both platforms
+            youtube_events = [e for _, e in events if e.platform == "youtube"]
+            tiktok_events = [e for _, e in events if e.platform == "tiktok"]
+            
+            # Should have events for both platforms
+            assert len(youtube_events) > 0
+            assert len(tiktok_events) > 0

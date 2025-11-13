@@ -453,5 +453,246 @@ class TestIntegration:
         assert "scale=1080:1920" in filters[0]
 
 
+class TestPlatformOutputSpecifications:
+    """Tests for platform-specific output specifications and rendering behavior."""
+    
+    @pytest.fixture
+    def sample_video_path(self, temp_dir):
+        """Create a sample video file for testing."""
+        video_path = temp_dir / "sample_video.mp4"
+        # Create a minimal valid video file (1 second, black screen)
+        (
+            ffmpeg
+            .input('color=c=black:s=1920x1080:d=1', f='lavfi')
+            .output(str(video_path), vcodec='libx264', t=1)
+            .overwrite_output()
+            .run(quiet=True)
+        )
+        return video_path
+    
+    def test_youtube_output_specifications(self, sample_video_path, temp_dir):
+        """Test YouTube output profile specifications."""
+        from video_creation.platform_profiles import get_profile
+        
+        profile = get_profile("youtube_1080p")
+        
+        # Verify YouTube profile specs
+        assert profile.width == 1920
+        assert profile.height == 1080
+        assert profile.aspect_ratio == "16:9"
+        
+        # Test rendering with YouTube profile
+        output_path = temp_dir / "youtube_output.mp4"
+        renderer = PlatformRenderer(
+            sample_video_path,
+            "youtube_1080p",
+            temp_dir / "youtube_temp"
+        )
+        
+        result = renderer.render()
+        assert result is not None
+        assert result.exists()
+        
+        # Verify output dimensions
+        probe = ffmpeg.probe(str(result))
+        video_stream = next(s for s in probe['streams'] if s['codec_type'] == 'video')
+        assert video_stream['width'] == 1920
+        assert video_stream['height'] == 1080
+    
+    def test_tiktok_output_specifications(self, sample_video_path, temp_dir):
+        """Test TikTok output profile specifications."""
+        from video_creation.platform_profiles import get_profile
+        
+        profile = get_profile("tiktok_1080x1920")
+        
+        # Verify TikTok profile specs
+        assert profile.width == 1080
+        assert profile.height == 1920
+        assert profile.aspect_ratio == "9:16"
+        
+        # Test rendering with TikTok profile
+        output_path = temp_dir / "tiktok_output.mp4"
+        renderer = PlatformRenderer(
+            sample_video_path,
+            "tiktok_1080x1920",
+            temp_dir / "tiktok_temp"
+        )
+        
+        result = renderer.render()
+        assert result is not None
+        assert result.exists()
+        
+        # Verify output dimensions
+        probe = ffmpeg.probe(str(result))
+        video_stream = next(s for s in probe['streams'] if s['codec_type'] == 'video')
+        assert video_stream['width'] == 1080
+        assert video_stream['height'] == 1920
+    
+    def test_instagram_output_specifications(self, sample_video_path, temp_dir):
+        """Test Instagram output profile specifications."""
+        from video_creation.platform_profiles import get_profile
+        
+        profile = get_profile("instagram_1080x1350")
+        
+        # Verify Instagram profile specs
+        assert profile.width == 1080
+        assert profile.height == 1350
+        assert profile.aspect_ratio == "4:5"
+        
+        # Test rendering with Instagram profile
+        output_path = temp_dir / "instagram_output.mp4"
+        renderer = PlatformRenderer(
+            sample_video_path,
+            "instagram_1080x1350",
+            temp_dir / "instagram_temp"
+        )
+        
+        result = renderer.render()
+        assert result is not None
+        assert result.exists()
+        
+        # Verify output dimensions
+        probe = ffmpeg.probe(str(result))
+        video_stream = next(s for s in probe['streams'] if s['codec_type'] == 'video')
+        assert video_stream['width'] == 1080
+        assert video_stream['height'] == 1350
+    
+    def test_facebook_output_specifications(self, sample_video_path, temp_dir):
+        """Test Facebook output profile specifications."""
+        from video_creation.platform_profiles import get_profile
+        
+        profile = get_profile("facebook_1080x1920")
+        
+        # Verify Facebook profile specs
+        assert profile.width == 1080
+        assert profile.height == 1920
+        assert profile.aspect_ratio == "9:16"
+        
+        # Test rendering with Facebook profile
+        output_path = temp_dir / "facebook_output.mp4"
+        renderer = PlatformRenderer(
+            sample_video_path,
+            "facebook_1080x1920",
+            temp_dir / "facebook_temp"
+        )
+        
+        result = renderer.render()
+        assert result is not None
+        assert result.exists()
+        
+        # Verify output dimensions
+        probe = ffmpeg.probe(str(result))
+        video_stream = next(s for s in probe['streams'] if s['codec_type'] == 'video')
+        assert video_stream['width'] == 1080
+        assert video_stream['height'] == 1920
+    
+    def test_platform_profile_video_codec_compatibility(self, sample_video_path, temp_dir):
+        """Test that all platform profiles produce compatible video codecs."""
+        from video_creation.platform_profiles import get_profile
+        
+        platforms = [
+            ("youtube_1080p", "1920x1080"),
+            ("tiktok_1080x1920", "1080x1920"),
+            ("instagram_1080x1350", "1080x1350"),
+            ("facebook_1080x1920", "1080x1920")
+        ]
+        
+        for profile_name, expected_dims in platforms:
+            profile = get_profile(profile_name)
+            
+            # Render with profile
+            renderer = PlatformRenderer(
+                sample_video_path,
+                profile_name,
+                temp_dir / f"{profile_name}_temp"
+            )
+            
+            result = renderer.render()
+            assert result is not None, f"Failed to render with profile {profile_name}"
+            
+            # Verify codec and compatibility
+            probe = ffmpeg.probe(str(result))
+            video_stream = next(s for s in probe['streams'] if s['codec_type'] == 'video')
+            
+            # Check for H.264 codec (most compatible)
+            assert video_stream['codec_name'] in ['h264', 'avc'], f"Profile {profile_name} should use H.264 codec"
+            
+            # Verify dimensions
+            expected_width, expected_height = map(int, expected_dims.split('x'))
+            assert video_stream['width'] == expected_width
+            assert video_stream['height'] == expected_height
+    
+    def test_platform_profile_audio_specifications(self, sample_video_path, temp_dir):
+        """Test that platform profiles maintain proper audio specifications."""
+        from video_creation.platform_profiles import get_profile
+        
+        profiles_to_test = ["youtube_1080p", "tiktok_1080x1920", "instagram_1080x1350", "facebook_1080x1920"]
+        
+        for profile_name in profiles_to_test:
+            renderer = PlatformRenderer(
+                sample_video_path,
+                profile_name,
+                temp_dir / f"{profile_name}_audio_temp"
+            )
+            
+            result = renderer.render()
+            assert result is not None
+            
+            # Verify audio stream exists and is properly encoded
+            probe = ffmpeg.probe(str(result))
+            audio_streams = [s for s in probe['streams'] if s['codec_type'] == 'audio']
+            
+            assert len(audio_streams) > 0, f"Profile {profile_name} should have audio stream"
+            
+            audio_stream = audio_streams[0]
+            # Check for AAC codec (most compatible)
+            assert audio_stream['codec_name'] in ['aac', 'mp3'], f"Profile {profile_name} should use AAC or MP3 audio"
+    
+    def test_platform_aspect_ratio_handling(self, sample_video_path, temp_dir):
+        """Test aspect ratio conversion for different platform profiles."""
+        from video_creation.platform_profiles import get_profile
+        
+        # Test landscape to vertical conversion
+        landscape_profile = get_profile("tiktok_1080x1920")  # 9:16 target
+        renderer = PlatformRenderer(
+            sample_video_path,  # 16:9 source
+            "tiktok_1080x1920",
+            temp_dir / "aspect_test_temp"
+        )
+        
+        result = renderer.render()
+        probe = ffmpeg.probe(str(result))
+        video_stream = next(s for s in probe['streams'] if s['codec_type'] == 'video')
+        
+        # Should maintain vertical aspect ratio
+        assert video_stream['width'] == 1080
+        assert video_stream['height'] == 1920
+        
+        # Test vertical to landscape conversion
+        vertical_source = temp_dir / "vertical_source.mp4"
+        (
+            ffmpeg
+            .input('color=c=black:s=1080x1920:d=1', f='lavfi')
+            .output(str(vertical_source), vcodec='libx264', t=1)
+            .overwrite_output()
+            .run(quiet=True)
+        )
+        
+        landscape_profile = get_profile("youtube_1080p")  # 16:9 target
+        renderer2 = PlatformRenderer(
+            vertical_source,  # 9:16 source
+            "youtube_1080p",
+            temp_dir / "aspect_test_temp2"
+        )
+        
+        result2 = renderer2.render()
+        probe2 = ffmpeg.probe(str(result2))
+        video_stream2 = next(s for s in probe2['streams'] if s['codec_type'] == 'video')
+        
+        # Should maintain landscape aspect ratio
+        assert video_stream2['width'] == 1920
+        assert video_stream2['height'] == 1080
+
+
 if __name__ == "__main__":
     pytest.main([__file__])

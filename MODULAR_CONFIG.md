@@ -331,6 +331,86 @@ enable_shares = true
 allow_unknown_users = true
 ```
 
+#### Platform-Specific Setup and OAuth Prerequisites
+
+**YouTube Setup**
+1. **Create Google Cloud Project**: Go to [Google Cloud Console](https://console.cloud.google.com/)
+2. **Enable YouTube Data API v3**: In API Library, search and enable "YouTube Data API v3"
+3. **Create OAuth 2.0 Credentials**:
+   - Go to "Credentials" → "Create Credentials" → "OAuth client ID"
+   - Select "Web application" type
+   - Add authorized redirect URI: `http://localhost:8080/callback`
+4. **Get API Key**: Create an API key for the YouTube Data API
+5. **Store credentials**:
+   ```bash
+   echo "your_api_key" > secrets/youtube_api_key.txt
+   echo "your_client_id" > config/youtube_client_id.txt  # optional, can be in config
+   echo "your_client_secret" > config/youtube_client_secret.txt  # optional
+   ```
+
+**TikTok Setup**
+1. **Create TikTok Developer Account**: Go to [TikTok Developer Portal](https://developers.tiktok.com/)
+2. **Create App**: Register a new app and get your app credentials
+3. **Session Authentication**: Use browser session extraction or official API
+4. **Store session**:
+   ```bash
+   echo "your_session_id" > secrets/tiktok_session.txt
+   ```
+
+**Instagram Setup**
+1. **Create Facebook Developer Account**: Go to [Facebook Developers](https://developers.facebook.com/)
+2. **Create Instagram Basic Display App**: 
+   - Add "Instagram Basic Display" product
+   - Configure OAuth redirect URI
+3. **Get Long-Lived Access Token**: Convert short-lived token to long-lived (60 days)
+4. **Store token**:
+   ```bash
+   echo "your_long_lived_token" > secrets/instagram_auth_token.txt
+   ```
+
+**Facebook Setup**
+1. **Create Facebook App**: In Facebook Developers console
+2. **Add Pages Product**: Enable "Pages" product for your app
+3. **Get Page Access Token**: Generate a page-specific access token
+4. **Store credentials**:
+   ```bash
+   echo "your_access_token" > secrets/facebook_access_token.txt
+   ```
+
+#### Platform-Specific Rendering Behavior
+
+Each platform has optimal video specifications:
+
+**YouTube**
+- **Output Profile**: `youtube_1080p` (1920x1080, horizontal)
+- **Duration**: No strict limit, but 8-12 minutes optimal for algorithm
+- **Aspect Ratio**: 16:9 standard, but supports vertical (9:16) for Shorts
+- **File Format**: MP4 with H.264 video, AAC audio
+- **Auto-optimization**: YouTube processes and optimizes automatically
+
+**TikTok**
+- **Output Profile**: `tiktok_1080x1920` (1080x1920, vertical)
+- **Duration**: 15 seconds to 10 minutes
+- **Aspect Ratio**: 9:16 vertical format required
+- **File Format**: MP4, H.264 encoded
+- **Special Features**: Auto-captions, hashtag optimization
+
+**Instagram**
+- **Output Profile**: `instagram_1080x1350` (1080x1350, vertical)
+- **Duration**: 
+  - Posts: Up to 60 seconds
+  - Reels: Up to 90 seconds
+  - Stories: Up to 15 seconds
+- **Aspect Ratio**: 4:5 for posts, 9:16 for reels/stories
+- **File Format**: MP4 with specific bitrate requirements
+
+**Facebook**
+- **Output Profile**: `facebook_1080x1920` (1080x1920, vertical)
+- **Duration: Up to 240 minutes for regular posts
+- **Aspect Ratio**: Flexible (16:9, 1:1, 9:16 supported)
+- **File Format**: MP4, MOV, or other common formats
+- **Auto-processing**: Facebook optimizes for different devices
+
 ## ConfigManager API
 
 The `ConfigManager` class handles both modes automatically:
@@ -465,6 +545,126 @@ Each platform can use its own credential storage method:
 - **TikTok**: Session ID in `secrets/tiktok_session.txt` or inline username/password
 - **Instagram**: Auth token in `secrets/instagram_auth_token.txt` or inline credentials
 - **Facebook**: Access token in `secrets/facebook_access_token.txt` + App ID/Secret
+
+### Onboarding Guidance for Secrets Management
+
+#### Step-by-Step Setup for New Users
+
+**1. Create the Secrets Directory**
+```bash
+mkdir -p secrets
+chmod 700 secrets  # Restrict access to owner only
+```
+
+**2. Initialize Platform-Specific Secret Files**
+```bash
+# YouTube
+touch secrets/youtube_api_key.txt
+touch secrets/youtube_refresh_token.txt
+chmod 600 secrets/youtube_*.txt
+
+# TikTok
+touch secrets/tiktok_session.txt
+chmod 600 secrets/tiktok_session.txt
+
+# Instagram
+touch secrets/instagram_auth_token.txt
+chmod 600 secrets/instagram_auth_token.txt
+
+# Facebook
+touch secrets/facebook_access_token.txt
+chmod 600 secrets/facebook_access_token.txt
+```
+
+**3. Add Credentials to Secret Files**
+```bash
+# Example: Add YouTube API key
+echo "AIzaSyC...your_actual_api_key..." > secrets/youtube_api_key.txt
+
+# Example: Add TikTok session ID
+echo "sid_tt=your_actual_session_id..." > secrets/tiktok_session.txt
+```
+
+**4. Verify .gitignore Protection**
+Ensure your `.gitignore` contains:
+```
+# Secrets directory (never commit)
+secrets/
+secrets/*
+
+# Config files with credentials
+config/*.toml
+config/*.toml.backup
+```
+
+**5. Test Configuration**
+```bash
+# Test that secrets are loaded correctly
+python -c "
+from utils.settings import get_upload_settings
+config = get_upload_settings()
+print('YouTube enabled:', config['youtube']['enabled'])
+print('TikTok enabled:', config['tiktok']['enabled'])
+"
+```
+
+#### Security Best Practices
+
+**File Permissions**
+- Always set `chmod 600` on secret files (read/write for owner only)
+- Set `chmod 700` on the `secrets/` directory
+- Never store secrets in world-readable locations
+
+**Environment Variables (Alternative)**
+For CI/CD or enhanced security:
+```bash
+export YOUTUBE_API_KEY="your_key_here"
+export TIKTOK_SESSION_ID="your_session_here"
+export INSTAGRAM_AUTH_TOKEN="your_token_here"
+export FACEBOOK_ACCESS_TOKEN="your_token_here"
+```
+
+**Team Collaboration**
+- Create `secrets/README.md` with setup instructions (but no actual secrets)
+- Use template files with `.example` extension:
+  ```bash
+  cp secrets/youtube_api_key.txt.example secrets/youtube_api_key.txt
+  ```
+- Document which secrets are required for each platform
+
+**Backup and Recovery**
+- Include `secrets/` directory in regular backups (encrypted)
+- Document secret rotation procedures
+- Store backup of API console credentials separately
+
+**Monitoring and Rotation**
+- Set calendar reminders for token expiration dates
+- Monitor API usage and quotas
+- Rotate tokens regularly (especially for production deployments)
+
+#### Troubleshooting Secrets Issues
+
+**Common Problems**
+1. **Permission Denied**: `chmod 600 secrets/filename.txt`
+2. **File Not Found**: Ensure `secrets/` directory exists and files are created
+3. **Empty Files**: Verify credentials are properly written to files
+4. **Wrong Path**: Check that config paths match actual file locations
+
+**Debug Commands**
+```bash
+# Check file permissions
+ls -la secrets/
+
+# Verify file contents (show first 20 chars)
+head -c 20 secrets/youtube_api_key.txt
+
+# Test file accessibility from Python
+python -c "
+from pathlib import Path
+print('Secrets dir exists:', Path('secrets').exists())
+print('YouTube key readable:', Path('secrets/youtube_api_key.txt').is_file())
+"
+```
 
 ### Environment Variable Override
 
