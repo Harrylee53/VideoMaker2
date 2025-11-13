@@ -1,18 +1,27 @@
 #!/usr/bin/env python
 import argparse
+import json
+import logging
 import math
 import sys
 import os
 from os import name
 from pathlib import Path
 from subprocess import Popen
-from typing import NoReturn
+from typing import NoReturn, Optional, List
 import re
 import threading
 
 from config.migrate import migrate_config, check_needs_migration
 
 __VERSION__ = "3.3.0"
+
+# Setup logging
+logging.basicConfig(
+    level=logging.INFO,
+    format='%(asctime)s - %(name)s - %(levelname)s - %(message)s'
+)
+logger = logging.getLogger(__name__)
 
 # Print simple welcome message instead of ASCII art
 print("Reddit Video Maker Bot")
@@ -29,7 +38,14 @@ chop_background = None
 make_final_video = None
 make_final_video_with_platforms = None
 
+# Upload workflow (lazy-loaded)
+UploadWorkflow = None
+
 _PIPELINE_IMPORT_LOCK = threading.Lock()
+
+# Global state
+upload_workflow = None
+upload_worker_thread = None
 
 
 def _ensure_video_dependencies_loaded():
@@ -77,7 +93,129 @@ def _ensure_video_dependencies_loaded():
         print("STATUS: Video pipeline ready")
 
 
-def main(POST_ID=None) -> None:
+def _ensure_upload_workflow_loaded():
+    """Lazy load upload workflow dependencies on demand."""
+    global UploadWorkflow, upload_workflow
+    
+    with _PIPELINE_IMPORT_LOCK:
+        if UploadWorkflow is not None:
+            return
+        
+        print("STATUS: Loading upload workflow...")
+        from uploads.workflow import UploadWorkflow as _UploadWorkflow
+        UploadWorkflow = _UploadWorkflow
+
+
+def _initialize_upload_workflow(settings):
+    """Initialize upload workflow with config."""
+    global upload_workflow
+    
+    if upload_workflow is not None:
+        return upload_workflow
+    
+    try:
+        _ensure_upload_workflow_loaded()
+        upload_config = settings.get_upload_settings()
+        
+        upload_workflow = UploadWorkflow(upload_config)
+        
+        # Setup event callback for logging
+        def on_upload_event(event):
+            event_type = event.event_type
+            platform = event.platform
+            job_id = event.job_id
+            
+            if event_type == "job_queued":
+                logger.info(f"Upload queued: {platform} ({job_id})")
+            elif event_type == "job_completed":
+                logger.info(f"Upload completed: {platform} ({job_id})")
+            elif event_type == "job_failed":
+                error = event.data.get('error', 'Unknown error')
+                logger.error(f"Upload failed: {platform} ({job_id}): {error}")
+            elif event_type == "progress":
+                percentage = event.data.get('percentage', 0)
+                logger.debug(f"Upload progress: {platform} {percentage:.1f}%")
+        
+        upload_workflow.add_event_callback(on_upload_event)
+        
+        return upload_workflow
+    
+    except Exception as e:
+        logger.error(f"Failed to initialize upload workflow: {e}")
+        return None
+
+
+def _queue_video_uploads(
+    reddit_object,
+    upload_workflow,
+    target_platforms: Optional[List[str]] = None,
+    disable_uploads: bool = False
+) -> bool:
+    """
+    Queue a video for uploads to enabled platforms.
+    
+    Args:
+        reddit_object: Reddit object from get_subreddit_threads
+        upload_workflow: UploadWorkflow instance
+        target_platforms: Override target platforms
+        disable_uploads: Skip upload workflow entirely
+        
+    Returns:
+        True if uploads were queued successfully
+    """
+    if disable_uploads or upload_workflow is None:
+        return False
+    
+    try:
+        # Find the latest video in results directory
+        subreddit = reddit_object.get('subreddit', 'askreddit')
+        results_dir = Path(f"results/{subreddit}")
+        
+        if not results_dir.exists():
+            logger.warning(f"Results directory not found: {results_dir}")
+            return False
+        
+        # Find most recent MP4 file(s)
+        mp4_files = list(results_dir.glob("*.mp4"))
+        if not mp4_files:
+            logger.warning(f"No MP4 files found in {results_dir}")
+            return False
+        
+        # Sort by modification time, get most recent
+        latest_video = max(mp4_files, key=lambda p: p.stat().st_mtime)
+        
+        logger.info(f"Queueing video for upload: {latest_video}")
+        
+        # Queue for platforms
+        jobs = upload_workflow.queue_video_for_platforms(
+            video_path=str(latest_video),
+            reddit_obj=reddit_object,
+            force_platforms=target_platforms
+        )
+        
+        if jobs:
+            logger.info(f"Queued {len(jobs)} upload job(s)")
+            return True
+        else:
+            logger.warning("No upload jobs were created")
+            return False
+    
+    except Exception as e:
+        logger.error(f"Error queueing video uploads: {e}")
+        return False
+
+
+def main(POST_ID=None, upload_workflow=None, target_platforms: Optional[List[str]] = None, 
+         disable_uploads: bool = False) -> None:
+    """
+    Main video generation pipeline.
+    
+    Args:
+        POST_ID: Optional specific post ID to process
+        upload_workflow: Optional UploadWorkflow instance for queuing uploads
+        target_platforms: Override target platforms for upload
+        disable_uploads: Completely disable upload workflow
+    """
     global redditid, reddit_object
     # Ensure modules are loaded (may have been preloaded already)
     _ensure_video_dependencies_loaded()
@@ -134,8 +272,22 @@ def main(POST_ID=None) -> None:
     else:
         # Use standard rendering
         make_final_video(actual_screenshot_count, length, reddit_object, bg_config)
+    
+    # Queue uploads if enabled
+    if upload_workflow and not disable_uploads:
+        _queue_video_uploads(reddit_object, upload_workflow, target_platforms, disable_uploads)
 
-def run_many(times) -> None:
+def run_many(times, upload_workflow=None, target_platforms: Optional[List[str]] = None, 
+             disable_uploads: bool = False) -> None:
+    """
+    Run video generation multiple times.
+    
+    Args:
+        times: Number of videos to generate
+        upload_workflow: Optional UploadWorkflow instance
+        target_platforms: Override target platforms for upload
+        disable_uploads: Disable upload workflow
+    """
     try:
         from utils.subreddit import clear_session_tracking
         clear_session_tracking()
@@ -155,7 +307,8 @@ def run_many(times) -> None:
                 print(f"On the {x}{'th' if x % 10 not in [1, 2, 3] or x % 100 in [11, 12, 13] else ('st' if x % 10 == 1 else ('nd' if x % 10 == 2 else 'rd'))} iteration of {times}")
 
         try:
-            main()
+            main(upload_workflow=upload_workflow, target_platforms=target_platforms, 
+                 disable_uploads=disable_uploads)
         except Exception as e:
             print_step(f"Iteration {x} failed: {e}")
             continue
@@ -186,6 +339,25 @@ if __name__ == "__main__":
     parser.add_argument("--times-to-run", type=int, help="Number of videos to generate")
     parser.add_argument("--migrate-config", action="store_true", help="Migrate legacy config.toml to modular format")
     parser.add_argument("--no-migration-prompt", action="store_true", help="Skip migration prompt and use existing config")
+    
+    # Upload workflow flags
+    parser.add_argument("--enable-uploads", action="store_true", default=False, 
+                        help="Enable upload workflow (uploads videos after generation)")
+    parser.add_argument("--disable-uploads", action="store_true", default=False, 
+                        help="Disable upload workflow even if enabled in config")
+    parser.add_argument("--target-platforms", type=str, 
+                        help="Comma-separated list of platforms to upload to (e.g., youtube,tiktok)")
+    parser.add_argument("--force-rerender", action="store_true", default=False,
+                        help="Force re-render of platform variants")
+    parser.add_argument("--upload-only", action="store_true", default=False,
+                        help="Run upload worker without video generation (headless mode)")
+    parser.add_argument("--upload-history", action="store_true", default=False,
+                        help="Display upload history and exit")
+    parser.add_argument("--upload-wait", action="store_true", default=False,
+                        help="Wait for all queued uploads to complete before exiting")
+    parser.add_argument("--upload-workers", type=int, default=1,
+                        help="Number of parallel upload worker threads (default: 1)")
+    
     args = parser.parse_args()
     
     # Resolve configuration paths
@@ -316,6 +488,54 @@ if __name__ == "__main__":
             "bold red",
         )
         sys.exit()
+    
+    # Initialize upload workflow if needed
+    local_upload_workflow = None
+    enable_uploads = args.enable_uploads or args.upload_only
+    target_platforms = None
+    
+    if not args.disable_uploads and (enable_uploads or args.upload_wait or args.upload_history):
+        logger.info("Initializing upload workflow...")
+        local_upload_workflow = _initialize_upload_workflow(settings)
+        
+        if args.target_platforms:
+            target_platforms = [p.strip().lower() for p in args.target_platforms.split(',')]
+            logger.info(f"Target platforms override: {target_platforms}")
+    
+    # Handle upload-only (headless) mode
+    if args.upload_only:
+        if not local_upload_workflow:
+            print("ERROR: Upload workflow not initialized. Check configuration.")
+            sys.exit(1)
+        
+        print("STATUS: Upload worker mode (no video generation)")
+        
+        # Start upload workers
+        local_upload_workflow.start_upload_workers(args.upload_workers)
+        
+        try:
+            # Wait indefinitely for uploads to complete
+            if args.upload_wait:
+                logger.info(f"Waiting for uploads with {args.upload_workers} worker(s)...")
+                local_upload_workflow.wait_for_completion()
+                logger.info("All uploads completed")
+        except KeyboardInterrupt:
+            print("\nShutdown signal received")
+        finally:
+            local_upload_workflow.stop_upload_workers()
+        
+        sys.exit(0)
+    
+    # Handle upload-history display
+    if args.upload_history:
+        if not local_upload_workflow:
+            print("ERROR: Upload workflow not initialized. Check configuration.")
+            sys.exit(1)
+        
+        history = local_upload_workflow.get_upload_history()
+        print("\n=== UPLOAD HISTORY ===\n")
+        print(json.dumps(history, indent=2))
+        sys.exit(0)
 
     try:
         times_to_run = args.times_to_run if args.times_to_run is not None else app_settings.get("times_to_run", 0)
@@ -337,18 +557,30 @@ if __name__ == "__main__":
                     except UnicodeEncodeError:
                         print(f"On the {index}{'th' if index % 10 not in [1, 2, 3] or index % 100 in [11, 12, 13] else ('st' if index % 10 == 1 else ('nd' if index % 10 == 2 else 'rd'))} post of {num_posts}")
                 try:
-                    main(post_id)
+                    main(post_id, upload_workflow=local_upload_workflow, 
+                         target_platforms=target_platforms, disable_uploads=args.disable_uploads)
                     print(f"VIDEO_COMPLETE: {index}")
                 except Exception as e:
                     print_step(f"Error processing post {post_id}: {e}")
                     continue
                 Popen("cls" if name == "nt" else "clear", shell=True).wait()
         elif times_to_run and times_to_run > 1:
-            run_many(times_to_run)
+            run_many(times_to_run, upload_workflow=local_upload_workflow, 
+                    target_platforms=target_platforms, disable_uploads=args.disable_uploads)
         else:
             print("BATCH_START: 1")
-            main()
+            main(upload_workflow=local_upload_workflow, 
+                 target_platforms=target_platforms, disable_uploads=args.disable_uploads)
             print("VIDEO_COMPLETE: 1")
+        
+        # If uploads were queued, optionally wait for completion
+        if enable_uploads and local_upload_workflow and args.upload_wait:
+            logger.info("Waiting for queued uploads to complete...")
+            local_upload_workflow.start_upload_workers(args.upload_workers)
+            try:
+                local_upload_workflow.wait_for_completion()
+            finally:
+                local_upload_workflow.stop_upload_workers()
     except KeyboardInterrupt:
         print("\nReceived interrupt signal (Ctrl+C).")
         shutdown()
