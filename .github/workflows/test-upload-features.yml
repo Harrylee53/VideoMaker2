@@ -1,0 +1,170 @@
+name: Test Multi-Platform Upload Features
+
+on:
+  push:
+    branches: [ main, master, develop ]
+    paths:
+      - 'uploads/**'
+      - 'config/**'
+      - 'tests/**'
+      - 'requirements.txt'
+      - '.github/workflows/**'
+  pull_request:
+    branches: [ main, master ]
+    paths:
+      - 'uploads/**'
+      - 'config/**'
+      - 'tests/**'
+      - 'requirements.txt'
+      - '.github/workflows/**'
+
+jobs:
+  test-upload-config:
+    runs-on: ubuntu-latest
+    name: Upload Configuration Tests
+    
+    steps:
+    - name: Checkout code
+      uses: actions/checkout@v4
+    
+    - name: Set up Python
+      uses: actions/setup-python@v4
+      with:
+        python-version: '3.9'
+    
+    - name: Cache pip dependencies
+      uses: actions/cache@v3
+      with:
+        path: ~/.cache/pip
+        key: ${{ runner.os }}-pip-${{ hashFiles('**/requirements.txt') }}
+        restore-keys: |
+          ${{ runner.os }}-pip-
+    
+    - name: Install dependencies
+      run: |
+        python -m pip install --upgrade pip
+        pip install -r requirements.txt
+        pip install pytest pytest-cov pytest-mock
+    
+    - name: Run upload configuration tests
+      run: |
+        pytest tests/config/test_upload_config.py -v --cov=config --cov-report=xml
+    
+    - name: Run config migration tests
+      run: |
+        pytest tests/config/test_config_migration.py::TestUploadModuleMigration -v --cov=config --cov-report=xml
+
+  test-platform-renderer:
+    runs-on: ubuntu-latest
+    name: Platform Renderer Tests
+    
+    steps:
+    - name: Checkout code
+      uses: actions/checkout@v4
+    
+    - name: Set up Python
+      uses: actions/setup-python@v4
+      with:
+        python-version: '3.9'
+    
+    - name: Install system dependencies
+      run: |
+        sudo apt-get update
+        sudo apt-get install -y ffmpeg
+    
+    - name: Install Python dependencies
+      run: |
+        python -m pip install --upgrade pip
+        pip install -r requirements.txt
+        pip install pytest pytest-cov pytest-mock
+    
+    - name: Run platform renderer tests
+      run: |
+        pytest tests/test_platform_renderer.py::TestPlatformOutputSpecifications -v --cov=video_creation --cov-report=xml
+
+  test-upload-workflow:
+    runs-on: ubuntu-latest
+    name: Upload Workflow Integration Tests
+    
+    steps:
+    - name: Checkout code
+      uses: actions/checkout@v4
+    
+    - name: Set up Python
+      uses: actions/setup-python@v4
+      with:
+        python-version: '3.9'
+    
+    - name: Install Python dependencies
+      run: |
+        python -m pip install --upgrade pip
+        pip install -r requirements.txt
+        pip install pytest pytest-cov pytest-mock
+    
+    - name: Run upload workflow integration tests
+      run: |
+        pytest tests/test_upload_workflow_integration.py -v --cov=uploads --cov-report=xml
+    
+    - name: Run upload retry logic tests
+      run: |
+        pytest tests/test_upload_workflow_integration.py::TestUploadRetryLogicAndStatusLogging -v --cov=uploads --cov-report=xml
+
+  test-upload-adapters:
+    runs-on: ubuntu-latest
+    name: Upload Adapter Tests
+    
+    steps:
+    - name: Checkout code
+      uses: actions/checkout@v4
+    
+    - name: Set up Python
+      uses: actions/setup-python@v4
+      with:
+        python-version: '3.9'
+    
+    - name: Install Python dependencies
+      run: |
+        python -m pip install --upgrade pip
+        pip install -r requirements.txt
+        pip install pytest pytest-cov pytest-mock
+    
+    - name: Run upload adapter tests
+      run: |
+        pytest tests/uploads/ -v --cov=uploads --cov-report=xml
+
+  coverage:
+    runs-on: ubuntu-latest
+    name: Coverage Report
+    needs: [test-upload-config, test-platform-renderer, test-upload-workflow, test-upload-adapters]
+    if: always()
+    
+    steps:
+    - name: Checkout code
+      uses: actions/checkout@v4
+    
+    - name: Set up Python
+      uses: actions/setup-python@v4
+      with:
+        python-version: '3.9'
+    
+    - name: Install coverage dependencies
+      run: |
+        python -m pip install --upgrade pip
+        pip install coverage[toml] codecov
+    
+    - name: Download coverage reports
+      uses: actions/download-artifact@v3
+      with:
+        pattern: coverage-xml-*
+    
+    - name: Combine coverage reports
+      run: |
+        coverage combine coverage-*.xml
+        coverage xml
+    
+    - name: Upload coverage to Codecov
+      uses: codecov/codecov-action@v3
+      with:
+        file: ./coverage.xml
+        flags: upload-features
+        name: upload-features-coverage

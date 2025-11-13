@@ -18,7 +18,7 @@ The Reddit Video Maker Bot turns Reddit threads into narrated, vertical video cl
 | Reddit | `RedditConfig.toml` | `config/` | Reddit API credentials, subreddit/thread selection, AI filters |
 | Background | `BackgroundConfig.toml` | `config/` | Background video/audio sources and volumes |
 | Compilations | `CompilationsConfig.toml` | `config/` | Compilation builder paths, encoding, transitions |
-| Upload | `UploadConfig.toml` | `config/` | TikTok (and other platform) upload preferences |
+| Upload | `UploadConfig.toml` | `config/` | Multi-platform upload preferences (YouTube, TikTok, Instagram, Facebook) |
 
 Default templates for every module live in `config/templates/`. Copy them into `config/` to start from a clean slate.
 
@@ -107,6 +107,66 @@ Common flags:
 - Each GUI tab is mapped to one or more modules. Pressing **Save** (or closing a tab with unsaved changes) writes only the relevant TOML file.
 - Files live in the same `config/` directory used by the CLI, so changes made in the GUI are immediately visible to manual editors and vice versa.
 - The title bar shows which configuration path is active; switch paths via **File → Open Config Folder**.
+
+## Multi-Platform Uploads
+
+The bot supports automatic uploads to YouTube, TikTok, Instagram, and Facebook after video generation. Each platform has its own configuration section in `config/UploadConfig.toml`.
+
+### Quick Setup
+
+1. **Configure credentials** - Store API keys and tokens securely in the `secrets/` directory
+2. **Enable platforms** - Set `enabled = true` for desired platforms in `UploadConfig.toml`
+3. **Run with uploads** - Use `python main.py --enable-uploads` to automatically upload generated videos
+
+### Platform-Specific Setup
+
+#### YouTube
+- Requires Google API credentials (OAuth2 flow)
+- Store API key in `secrets/youtube_api_key.txt`
+- Automatic token refresh handled by the system
+
+#### TikTok  
+- Session-based authentication
+- Store session ID in `secrets/tiktok_session.txt`
+- Supports hashtags, captions, and privacy settings
+
+#### Instagram
+- Instagram Graph API access
+- Store auth token in `secrets/instagram_auth_token.txt`
+- Supports posts, stories, and reels
+
+#### Facebook
+- Facebook Graph API with page access
+- Store access token in `secrets/facebook_access_token.txt`
+- Supports various post types and visibility settings
+
+### Upload Workflow
+
+```bash
+# Generate video and upload to all enabled platforms
+python main.py --enable-uploads
+
+# Upload to specific platforms only
+python main.py --enable-uploads --target-platforms youtube,tiktok
+
+# Run upload workers separately (headless mode)
+python main.py --upload-only --upload-wait --upload-workers 2
+```
+
+For detailed setup instructions and API credential acquisition, see [UPLOAD_WORKFLOW_INTEGRATION.md](UPLOAD_WORKFLOW_INTEGRATION.md).
+
+## Dependencies
+
+Upload functionality requires additional packages (already included in requirements.txt):
+
+```txt
+# Upload API clients
+google-api-python-client==2.108.0      # YouTube Data API v3
+google-auth-oauthlib==1.2.0             # YouTube OAuth flow
+google-auth-httplib2==0.2.0             # YouTube auth handling
+```
+
+For complete dependency list and installation instructions, see [uploads/README.md](uploads/README.md#dependencies).
 
 ## Backward compatibility
 
