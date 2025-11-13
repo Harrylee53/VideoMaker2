@@ -1952,47 +1952,89 @@ class OptimizedRedditVideoMakerGUI:
             command=lambda: self._select_all(self.upload_available)
         ).grid(row=1, column=0, sticky="w", pady=(6, 0))
 
-        # Metadata & scheduling panel
+        # Metadata & scheduling panel with scrollable content
         details_frame = ttk.LabelFrame(content_frame, text="Metadata & Scheduling", padding=10)
         details_frame.grid(row=0, column=1, sticky="nsew", padx=(0, 8))
-        details_frame.columnconfigure(1, weight=1)
-        details_frame.rowconfigure(6, weight=1)
+        details_frame.columnconfigure(0, weight=1)
+        details_frame.rowconfigure(0, weight=1)
+
+        # Create canvas with scrollbar for scrollable content
+        details_canvas = tk.Canvas(details_frame, highlightthickness=0, bg=details_frame.cget("bg"))
+        details_scrollbar = ttk.Scrollbar(details_frame, orient=tk.VERTICAL, command=details_canvas.yview)
+        details_canvas.configure(yscrollcommand=details_scrollbar.set)
+
+        # Frame inside canvas for content
+        details_inner = ttk.Frame(details_canvas)
+        details_canvas_window = details_canvas.create_window(0, 0, window=details_inner, anchor="nw")
+        details_canvas.grid(row=0, column=0, sticky="nsew")
+        details_scrollbar.grid(row=0, column=1, sticky="ns")
+
+        # Bind canvas resize to update scroll region
+        def on_details_frame_configure(event=None):
+            details_canvas.configure(scrollregion=details_canvas.bbox("all"))
+            # Make window width match canvas width
+            if details_canvas.winfo_width() > 1:
+                details_canvas.itemconfig(details_canvas_window, width=details_canvas.winfo_width() - 20)
+        details_inner.bind("<Configure>", on_details_frame_configure)
+        details_canvas.bind("<Configure>", lambda e: details_canvas.itemconfig(details_canvas_window, width=e.width - 20))
+
+        # Enable mousewheel scrolling
+        def on_mousewheel(event):
+            try:
+                if event.delta:
+                    details_canvas.yview_scroll(int(-1*(event.delta/120)), "units")
+                elif event.num == 4:
+                    details_canvas.yview_scroll(-1, "units")
+                elif event.num == 5:
+                    details_canvas.yview_scroll(1, "units")
+            except Exception:
+                pass
+        details_canvas.bind("<MouseWheel>", on_mousewheel)
+        details_canvas.bind("<Button-4>", on_mousewheel)
+        details_canvas.bind("<Button-5>", on_mousewheel)
+
+        details_inner.columnconfigure(1, weight=1)
 
         self.caption_var = tk.StringVar()
-        ttk.Label(details_frame, text="Caption").grid(row=0, column=0, sticky="e", padx=(0, 6), pady=4)
-        caption_entry = ttk.Entry(details_frame, textvariable=self.caption_var)
+        ttk.Label(details_inner, text="Caption").grid(row=0, column=0, sticky="e", padx=(0, 6), pady=4)
+        caption_entry = ttk.Entry(details_inner, textvariable=self.caption_var)
         caption_entry.grid(row=0, column=1, sticky="ew", pady=4)
         caption_entry.configure(takefocus=True)
 
         self.caption_template_var = tk.StringVar(value="{title} {hashtags}")
-        ttk.Label(details_frame, text="Template").grid(row=1, column=0, sticky="e", padx=(0, 6), pady=4)
-        template_entry = ttk.Entry(details_frame, textvariable=self.caption_template_var)
+        ttk.Label(details_inner, text="Template").grid(row=1, column=0, sticky="e", padx=(0, 6), pady=4)
+        template_entry = ttk.Entry(details_inner, textvariable=self.caption_template_var)
         template_entry.grid(row=1, column=1, sticky="ew", pady=4)
-        ttk.Button(details_frame, text="Apply Template", command=self._generate_caption_from_template).grid(
+        ttk.Button(details_inner, text="Apply Template", command=self._generate_caption_from_template).grid(
             row=1, column=2, sticky="w", padx=(6, 0)
         )
 
         self.hashtags_var = tk.StringVar()
-        ttk.Label(details_frame, text="Hashtags").grid(row=2, column=0, sticky="e", padx=(0, 6), pady=4)
-        hashtags_entry = ttk.Entry(details_frame, textvariable=self.hashtags_var)
+        ttk.Label(details_inner, text="Hashtags").grid(row=2, column=0, sticky="e", padx=(0, 6), pady=4)
+        hashtags_entry = ttk.Entry(details_inner, textvariable=self.hashtags_var)
         hashtags_entry.grid(row=2, column=1, sticky="ew", pady=4)
-        ttk.Button(details_frame, text="Auto", command=self._auto_generate_hashtags).grid(
+        ttk.Button(details_inner, text="Auto", command=self._auto_generate_hashtags).grid(
             row=2, column=2, sticky="w", padx=(6, 0)
         )
 
-        self.schedule_offset_var = tk.IntVar(value=0)
-        ttk.Label(details_frame, text="Schedule offset (minutes)").grid(row=3, column=0, sticky="e", padx=(0, 6), pady=4)
-        base_schedule_spin = ttk.Spinbox(details_frame, from_=0, to=10080, textvariable=self.schedule_offset_var, width=6)
-        base_schedule_spin.grid(row=3, column=1, sticky="w", pady=4)
-        ttk.Label(details_frame, text="0 = upload immediately").grid(row=3, column=2, sticky="w", padx=(6, 0))
+        # Replace schedule offset with datetime picker
+        self.schedule_datetime_var = tk.StringVar(value="")
+        ttk.Label(details_inner, text="Schedule for").grid(row=3, column=0, sticky="e", padx=(0, 6), pady=4)
+        schedule_frame = ttk.Frame(details_inner)
+        schedule_frame.grid(row=3, column=1, sticky="ew", pady=4)
+        schedule_frame.columnconfigure(0, weight=1)
+        schedule_entry = ttk.Entry(schedule_frame, textvariable=self.schedule_datetime_var, width=20)
+        schedule_entry.grid(row=0, column=0, sticky="ew")
+        ttk.Button(schedule_frame, text="Pick…", command=self._open_schedule_picker).grid(row=0, column=1, padx=(6, 0))
+        ttk.Label(details_inner, text="Leave empty for immediate upload").grid(row=3, column=2, sticky="w", padx=(6, 0))
 
-        ttk.Separator(details_frame).grid(row=4, column=0, columnspan=3, sticky="ew", pady=(10, 8))
+        ttk.Separator(details_inner).grid(row=4, column=0, columnspan=3, sticky="ew", pady=(10, 8))
 
-        ttk.Label(details_frame, text="Per-platform overrides", font=("TkDefaultFont", 10, "bold")).grid(
+        ttk.Label(details_inner, text="Per-platform overrides", font=("TkDefaultFont", 10, "bold")).grid(
             row=5, column=0, columnspan=3, sticky="w", pady=(0, 6)
         )
 
-        override_notebook = ttk.Notebook(details_frame)
+        override_notebook = ttk.Notebook(details_inner)
         override_notebook.grid(row=6, column=0, columnspan=3, sticky="nsew")
         self._build_override_tabs(override_notebook)
 
@@ -2163,7 +2205,7 @@ class OptimizedRedditVideoMakerGUI:
                     "use_custom": tk.BooleanVar(value=False),
                     "caption": tk.StringVar(),
                     "hashtags": tk.StringVar(),
-                    "schedule": tk.IntVar(value=0),
+                    "schedule": tk.StringVar(value=""),
                     "error": tk.StringVar(),
                     "widgets": [],
                 }
@@ -2185,21 +2227,18 @@ class OptimizedRedditVideoMakerGUI:
             hashtags_entry = ttk.Entry(tab, textvariable=override["hashtags"])
             hashtags_entry.grid(row=2, column=1, sticky="ew", pady=2)
 
-            ttk.Label(tab, text="Schedule offset (minutes)").grid(row=3, column=0, sticky="e", padx=(0, 6), pady=2)
-            schedule_spin = ttk.Spinbox(
-                tab,
-                from_=0,
-                to=10080,
-                textvariable=override["schedule"],
-                width=6,
-                command=partial(self._validate_override, platform)
-            )
-            schedule_spin.grid(row=3, column=1, sticky="w", pady=2)
+            ttk.Label(tab, text="Schedule for").grid(row=3, column=0, sticky="e", padx=(0, 6), pady=2)
+            override_schedule_frame = ttk.Frame(tab)
+            override_schedule_frame.grid(row=3, column=1, sticky="ew", pady=2)
+            override_schedule_frame.columnconfigure(0, weight=1)
+            override_schedule_entry = ttk.Entry(override_schedule_frame, textvariable=override["schedule"], width=20)
+            override_schedule_entry.grid(row=0, column=0, sticky="ew")
+            ttk.Button(override_schedule_frame, text="Pick…", command=partial(self._open_schedule_picker, platform=platform)).grid(row=0, column=1, padx=(6, 0))
 
             error_label = ttk.Label(tab, textvariable=override["error"], foreground="#c62828")
             error_label.grid(row=4, column=0, columnspan=2, sticky="w", pady=(4, 0))
 
-            override["widgets"] = [caption_entry, hashtags_entry, schedule_spin]
+            override["widgets"] = [caption_entry, hashtags_entry, override_schedule_entry]
             self._on_override_toggle(platform)
 
     def _on_override_toggle(self, platform):
@@ -2220,16 +2259,113 @@ class OptimizedRedditVideoMakerGUI:
         override = self.upload_override_vars.get(platform)
         if not override or not override["use_custom"].get():
             return True
+        schedule_str = override["schedule"].get().strip()
+        if not schedule_str:
+            override["error"].set("")
+            return True
         try:
-            offset = int(override["schedule"].get())
+            datetime.datetime.fromisoformat(schedule_str)
+            override["error"].set("")
+            return True
         except (TypeError, ValueError):
-            override["error"].set("Offset must be an integer between 0 and 10080.")
+            override["error"].set("Invalid datetime format. Use YYYY-MM-DD HH:MM or use the Pick button.")
             return False
-        if offset < 0 or offset > 10080:
-            override["error"].set("Offset must be between 0 and 10080.")
-            return False
-        override["error"].set("")
-        return True
+
+    def _open_schedule_picker(self, platform=None):
+        """Open a datetime picker dialog."""
+        dialog = tk.Toplevel(self.root)
+        dialog.title("Schedule Upload")
+        dialog.transient(self.root)
+        dialog.grab_set()
+        dialog.columnconfigure(1, weight=1)
+        dialog.geometry("350x280")
+
+        # Get current value if editing
+        if platform and platform in self.upload_override_vars:
+            current_value = self.upload_override_vars[platform]["schedule"].get()
+        else:
+            current_value = self.schedule_datetime_var.get()
+
+        try:
+            if current_value:
+                dt = datetime.datetime.fromisoformat(current_value)
+            else:
+                dt = datetime.datetime.now() + datetime.timedelta(hours=1)
+        except (ValueError, TypeError):
+            dt = datetime.datetime.now() + datetime.timedelta(hours=1)
+
+        # Date frame
+        ttk.Label(dialog, text="Date", font=("TkDefaultFont", 10, "bold")).grid(row=0, column=0, columnspan=3, sticky="w", padx=12, pady=(12, 8))
+
+        ttk.Label(dialog, text="Year").grid(row=1, column=0, sticky="e", padx=(12, 6), pady=4)
+        year_var = tk.IntVar(value=dt.year)
+        year_spin = ttk.Spinbox(dialog, from_=2024, to=2050, textvariable=year_var, width=6)
+        year_spin.grid(row=1, column=1, sticky="w", pady=4)
+
+        ttk.Label(dialog, text="Month").grid(row=2, column=0, sticky="e", padx=(12, 6), pady=4)
+        month_var = tk.IntVar(value=dt.month)
+        month_spin = ttk.Spinbox(dialog, from_=1, to=12, textvariable=month_var, width=6)
+        month_spin.grid(row=2, column=1, sticky="w", pady=4)
+
+        ttk.Label(dialog, text="Day").grid(row=3, column=0, sticky="e", padx=(12, 6), pady=4)
+        day_var = tk.IntVar(value=dt.day)
+        day_spin = ttk.Spinbox(dialog, from_=1, to=31, textvariable=day_var, width=6)
+        day_spin.grid(row=3, column=1, sticky="w", pady=4)
+
+        # Time frame
+        ttk.Label(dialog, text="Time", font=("TkDefaultFont", 10, "bold")).grid(row=4, column=0, columnspan=3, sticky="w", padx=12, pady=(12, 8))
+
+        ttk.Label(dialog, text="Hour").grid(row=5, column=0, sticky="e", padx=(12, 6), pady=4)
+        hour_var = tk.IntVar(value=dt.hour)
+        hour_spin = ttk.Spinbox(dialog, from_=0, to=23, textvariable=hour_var, width=6)
+        hour_spin.grid(row=5, column=1, sticky="w", pady=4)
+
+        ttk.Label(dialog, text="Minute").grid(row=6, column=0, sticky="e", padx=(12, 6), pady=4)
+        minute_var = tk.IntVar(value=dt.minute)
+        minute_spin = ttk.Spinbox(dialog, from_=0, to=59, textvariable=minute_var, width=6)
+        minute_spin.grid(row=6, column=1, sticky="w", pady=4)
+
+        status_var = tk.StringVar(value="")
+        status_label = ttk.Label(dialog, textvariable=status_var, foreground="#c62828")
+        status_label.grid(row=7, column=0, columnspan=3, sticky="w", padx=12, pady=(8, 0))
+
+        button_frame = ttk.Frame(dialog, padding=(12, 12))
+        button_frame.grid(row=8, column=0, columnspan=3, sticky="ew")
+
+        def _save_datetime():
+            try:
+                year = int(year_var.get())
+                month = int(month_var.get())
+                day = int(day_var.get())
+                hour = int(hour_var.get())
+                minute = int(minute_var.get())
+
+                selected_dt = datetime.datetime(year, month, day, hour, minute)
+                if selected_dt <= datetime.datetime.now():
+                    status_var.set("Schedule must be in the future")
+                    return
+
+                iso_str = selected_dt.isoformat()
+
+                if platform and platform in self.upload_override_vars:
+                    self.upload_override_vars[platform]["schedule"].set(iso_str)
+                else:
+                    self.schedule_datetime_var.set(iso_str)
+
+                dialog.destroy()
+            except (ValueError, TypeError) as e:
+                status_var.set(f"Invalid date/time: {e}")
+
+        def _clear_schedule():
+            if platform and platform in self.upload_override_vars:
+                self.upload_override_vars[platform]["schedule"].set("")
+            else:
+                self.schedule_datetime_var.set("")
+            dialog.destroy()
+
+        ttk.Button(button_frame, text="Clear", command=_clear_schedule).pack(side=tk.LEFT, padx=(0, 6))
+        ttk.Button(button_frame, text="Cancel", command=dialog.destroy).pack(side=tk.RIGHT, padx=(6, 0))
+        ttk.Button(button_frame, text="Set", command=_save_datetime).pack(side=tk.RIGHT)
 
     def _get_platform_credential_fields(self, platform):
         """Return credential field metadata for a platform."""
@@ -2437,7 +2573,7 @@ class OptimizedRedditVideoMakerGUI:
         title, subreddit, is_compilation = self._extract_metadata_for_path(str(resolved_path))
         base_caption = self.caption_var.get().strip() or title
         base_tags = self._parse_hashtags(self.hashtags_var.get())
-        base_offset = self.schedule_offset_var.get()
+        base_schedule_datetime = self.schedule_datetime_var.get().strip()
 
         parent_id = self.upload_queue_tree.insert(
             "",
@@ -2459,7 +2595,7 @@ class OptimizedRedditVideoMakerGUI:
             override = self.upload_override_vars.get(platform, {})
             caption = base_caption
             tags = list(base_tags)
-            offset = base_offset
+            schedule_datetime_str = base_schedule_datetime
             if override and override.get("use_custom") and override["use_custom"].get():
                 custom_caption = override["caption"].get().strip()
                 if custom_caption:
@@ -2467,7 +2603,15 @@ class OptimizedRedditVideoMakerGUI:
                 override_tags = self._parse_hashtags(override["hashtags"].get())
                 if override_tags:
                     tags = override_tags
-                offset = override["schedule"].get()
+                schedule_datetime_str = override["schedule"].get().strip()
+
+            # Convert datetime string to datetime object
+            schedule_time = None
+            if schedule_datetime_str:
+                try:
+                    schedule_time = datetime.datetime.fromisoformat(schedule_datetime_str)
+                except (ValueError, TypeError):
+                    self.add_log(f"Invalid schedule datetime: {schedule_datetime_str}", level="warning")
 
             platform_config = upload_settings.get(platform, {})
             job = self.upload_manager.create_job(
@@ -2478,18 +2622,25 @@ class OptimizedRedditVideoMakerGUI:
                 tags=tags,
                 visibility=platform_config.get("visibility"),
                 metadata={
-                    "schedule_offset_minutes": offset,
                     "subreddit": subreddit,
                     "is_compilation": is_compilation,
                 }
             )
+            
+            # Set schedule_time on the job
+            if schedule_time:
+                job.schedule_time = schedule_time
+                scheduled_str = f"Scheduled for {schedule_time.strftime('%Y-%m-%d %H:%M')}"
+            else:
+                scheduled_str = "Queued"
+            
             child_id = self.upload_queue_tree.insert(
                 parent_id,
                 tk.END,
                 text=f"→ {UPLOAD_PLATFORM_DISPLAY[platform]}",
                 values=(
                     "",
-                    "Queued",
+                    scheduled_str,
                     f"0/{job.max_retries}",
                     "0%",
                 )

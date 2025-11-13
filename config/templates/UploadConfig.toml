@@ -13,6 +13,7 @@ refresh_token_path = "secrets/youtube_refresh_token.txt"
 output_profile = "youtube_1080p"
 visibility = "private"
 schedule_offset_minutes = 0
+schedule_datetime = ""
 retry_limit = 3
 # Playlist and metadata
 playlist_id = ""
@@ -31,6 +32,7 @@ profile_dir = "profiles/tiktok"
 output_profile = "tiktok_1080x1920"
 visibility = "public"
 schedule_offset_minutes = 0
+schedule_datetime = ""
 retry_limit = 3
 # TikTok-specific settings
 max_hashtags = 8
@@ -50,6 +52,7 @@ auth_token_path = "secrets/instagram_auth_token.txt"
 output_profile = "instagram_1080x1350"
 visibility = "public"
 schedule_offset_minutes = 0
+schedule_datetime = ""
 retry_limit = 3
 # Instagram-specific settings
 caption_hashtags = ["reddit", "stories", "redditstories"]
@@ -70,6 +73,7 @@ page_id = ""
 output_profile = "facebook_1080x1920"
 visibility = "EVERYONE"
 schedule_offset_minutes = 0
+schedule_datetime = ""
 retry_limit = 3
 # Facebook-specific settings
 post_type = "video"
