@@ -1006,7 +1006,12 @@ class OptimizedRedditVideoMakerGUI:
         pass  # For now, we'll skip the sorting implementation
 
     def _on_manifest_refreshed(self, success):
-        """Handle manifest refresh completion."""
+        """Handle manifest refresh completion (called from worker thread)."""
+        # Schedule GUI updates on the main thread
+        self.root.after(0, lambda: self._handle_manifest_refresh(success))
+    
+    def _handle_manifest_refresh(self, success):
+        """Handle manifest refresh completion (called from main thread)."""
         if success:
             self.add_log("Voice manifest refreshed successfully", level="success")
             self._refresh_voice_list()
