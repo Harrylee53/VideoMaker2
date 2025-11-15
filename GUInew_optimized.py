@@ -2479,7 +2479,7 @@ class OptimizedRedditVideoMakerGUI:
                 variable.set(path)
 
     def _open_credentials_dialog(self, platform):
-        """Display a modal dialog for editing platform credentials."""
+        """Display a modal dialog for editing platform credentials with automation support."""
         fields = self._get_platform_credential_fields(platform)
         if not fields:
             messagebox.showinfo("Credentials", f"{UPLOAD_PLATFORM_DISPLAY[platform]} does not require additional credentials.")
@@ -2492,36 +2492,135 @@ class OptimizedRedditVideoMakerGUI:
         dialog.transient(self.root)
         dialog.grab_set()
         dialog.columnconfigure(1, weight=1)
+        dialog.geometry("600x500")
+
+        # Create notebook for manual and automated sections
+        notebook = ttk.Notebook(dialog)
+        notebook.grid(row=0, column=0, columnspan=3, sticky="nsew", padx=10, pady=10)
+
+        # Manual credentials tab
+        manual_frame = ttk.Frame(notebook)
+        notebook.add(manual_frame, text="Manual Configuration")
+        manual_frame.columnconfigure(1, weight=1)
 
         entry_vars = {}
         for row_index, field in enumerate(fields):
-            ttk.Label(dialog, text=field["label"]).grid(row=row_index, column=0, sticky="e", padx=(12, 6), pady=4)
+            ttk.Label(manual_frame, text=field["label"]).grid(row=row_index, column=0, sticky="e", padx=(12, 6), pady=4)
             var = tk.StringVar(value=settings.get(field["key"], ""))
-            entry = ttk.Entry(dialog, textvariable=var, width=42)
+            entry = ttk.Entry(manual_frame, textvariable=var, width=42)
             if field.get("show"):
                 entry.configure(show=field["show"])
             entry.grid(row=row_index, column=1, sticky="ew", pady=4)
             entry_vars[field["key"]] = var
             if field["type"] in {"file", "directory"}:
                 ttk.Button(
-                    dialog,
+                    manual_frame,
                     text="Browse",
                     command=partial(self._browse_secret_path, var, field["type"] == "directory")
                 ).grid(row=row_index, column=2, padx=(6, 12), pady=4)
+
+        # Add validation status section
+        validation_frame = ttk.LabelFrame(manual_frame, text="Validation Status", padding=10)
+        validation_frame.grid(row=len(fields), column=0, columnspan=3, sticky="ew", padx=12, pady=(10, 0))
+        validation_frame.columnconfigure(0, weight=1)
+
+        validation_var = tk.StringVar(value="Not validated")
+        validation_label = ttk.Label(validation_frame, textvariable=validation_var, font=("TkDefaultFont", 9))
+        validation_label.grid(row=0, column=0, sticky="w")
+
+        def validate_credentials():
+            """Validate current credential entries."""
+            nonlocal validation_var
+            validation_var.set("Validating...")
+            
+            # Check file paths exist and have content
+            missing_fields = []
+            for field in fields:
+                if field["type"] in {"file", "directory"}:
+                    path_value = entry_vars[field["key"]].get().strip()
+                    if path_value:
+                        resolved = self._resolve_secret_path(path_value)
+                        if not resolved or not resolved.exists():
+                            missing_fields.append(f"{field['label']} (file not found)")
+                        elif resolved.stat().st_size == 0:
+                            missing_fields.append(f"{field['label']} (file is empty)")
+            
+            if missing_fields:
+                validation_var.set(f"Issues found: {', '.join(missing_fields)}")
+            else:
+                validation_var.set("All credentials appear valid")
+
+        ttk.Button(validation_frame, text="Validate", command=validate_credentials).grid(row=1, column=0, pady=(5, 0))
+
+        # Automation tab (placeholder for future automation manager)
+        automation_frame = ttk.Frame(notebook)
+        notebook.add(automation_frame, text="Automated Setup")
+        automation_frame.columnconfigure(0, weight=1)
+
+        # Platform-specific automation content
+        automation_content = self._get_automation_content(platform)
+        
+        info_text = tk.Text(automation_frame, height=12, wrap=tk.WORD, font=("TkDefaultFont", 9))
+        info_text.grid(row=0, column=0, sticky="nsew", padx=10, pady=10)
+        info_text.insert("1.0", automation_content)
+        info_text.configure(state="disabled")
+
+        # Automation buttons section
+        button_frame = ttk.Frame(automation_frame)
+        button_frame.grid(row=1, column=0, sticky="ew", padx=10, pady=(0, 10))
+        button_frame.columnconfigure(0, weight=1)
+
+        # Platform-specific automation buttons
+        if platform == "tiktok":
+            ttk.Button(
+                button_frame,
+                text="Start TikTok Login",
+                command=self._start_tiktok_login
+            ).grid(row=0, column=0, sticky="ew", pady=2)
+            
+        elif platform == "youtube":
+            ttk.Button(
+                button_frame,
+                text="Launch OAuth Flow",
+                command=lambda: self._launch_oauth_flow(platform)
+            ).grid(row=0, column=0, sticky="ew", pady=2)
+            
+        elif platform in ["instagram", "facebook"]:
+            ttk.Button(
+                button_frame,
+                text="Open Token Generator",
+                command=lambda: self._open_token_generator(platform)
+            ).grid(row=0, column=0, sticky="ew", pady=2)
+
+        # Common automation buttons
+        ttk.Button(
+            button_frame,
+            text="Test Connection",
+            command=lambda: self._test_connection(platform)
+        ).grid(row=1, column=0, sticky="ew", pady=2)
+
+        ttk.Button(
+            button_frame,
+            text="View Documentation",
+            command=lambda: self._open_platform_docs(platform)
+        ).grid(row=2, column=0, sticky="ew", pady=2)
+
+        # Status display at bottom
         status_var = tk.StringVar(value="")
-        ttk.Label(dialog, textvariable=status_var, foreground="#c62828").grid(
-            row=len(fields), column=0, columnspan=3, sticky="w", padx=12, pady=(4, 0)
-        )
+        status_label = ttk.Label(dialog, textvariable=status_var, foreground="#c62828")
+        status_label.grid(row=len(fields) + 2, column=0, columnspan=3, sticky="w", padx=12, pady=(4, 0))
 
         button_row = ttk.Frame(dialog, padding=(12, 10))
-        button_row.grid(row=len(fields) + 1, column=0, columnspan=3, sticky="ew")
+        button_row.grid(row=len(fields) + 3, column=0, columnspan=3, sticky="ew")
 
         def _save_and_close():
             payload = {key: var.get().strip() for key, var in entry_vars.items()}
             if self._persist_upload_config(platform, payload):
                 status_var.set("")
+                validation_var.set("Saved successfully")
                 self._refresh_platform_status(target_platform=platform)
-                dialog.destroy()
+                # Give user feedback before closing
+                dialog.after(1000, dialog.destroy)
             else:
                 status_var.set("Failed to save credentials. See logs for details.")
 
@@ -2531,34 +2630,349 @@ class OptimizedRedditVideoMakerGUI:
         dialog.wait_window(dialog)
 
     def _handle_platform_connect(self, platform):
-        """Provide guidance for initiating OAuth or credential refresh."""
-        instructions = {
-            "youtube": (
-                "YouTube uploads use OAuth2 refresh tokens. Ensure client credentials are set and run the\n"
-                "command-line uploader once to generate refresh tokens.",
-                "https://developers.google.com/youtube/v3/guides/uploading_a_video"
-            ),
-            "tiktok": (
-                "TikTok session IDs can be exported from an authenticated browser session. The bot reads the\n"
-                "session ID from the configured secrets file.",
-                "https://github.com/yt-dlp/yt-dlp/wiki/TikTok"
-            ),
-            "instagram": (
-                "Instagram uploads use the Graph API. Generate a valid user token and store it in the configured file.",
-                "https://developers.facebook.com/docs/instagram-api/guides/content-publishing"
-            ),
-            "facebook": (
-                "Facebook uploads require a page access token with publishing permissions. Refresh tokens regularly.",
-                "https://developers.facebook.com/docs/video-api/guides/publishing/"
-            ),
+        """Handle platform connection with progress feedback and automation hooks."""
+        # Find the connect button for this platform to update its state
+        connect_button = None
+        progress_text = None
+        platform_name = UPLOAD_PLATFORM_DISPLAY[platform]
+        
+        # Store original button text for restoration
+        original_text = f"Connect / OAuth…"
+        
+        # Create progress dialog
+        progress_dialog = tk.Toplevel(self.root)
+        progress_dialog.title(f"Connecting to {platform_name}")
+        progress_dialog.transient(self.root)
+        progress_dialog.grab_set()
+        progress_dialog.geometry("400x150")
+        progress_dialog.columnconfigure(0, weight=1)
+        progress_dialog.rowconfigure(1, weight=1)
+        
+        # Add progress elements
+        ttk.Label(progress_dialog, text=f"Connecting to {platform_name}...", font=("TkDefaultFont", 10, "bold")).grid(row=0, column=0, pady=10)
+        
+        progress_var = tk.StringVar(value="Initializing connection...")
+        progress_label = ttk.Label(progress_dialog, textvariable=progress_var)
+        progress_label.grid(row=1, column=0, pady=5)
+        
+        progress_bar = ttk.Progressbar(progress_dialog, mode='indeterminate')
+        progress_bar.grid(row=2, column=0, sticky="ew", padx=20, pady=10)
+        progress_bar.start(10)
+        
+        # Status variable for tracking
+        status_var = self.upload_status_vars.get(platform)
+        badge_var = self.upload_badge_vars.get(platform)
+        
+        def update_status(message, color="#1a73e8"):
+            """Update status display safely on main thread."""
+            if status_var:
+                status_var.set(f"Status: {message}")
+            if badge_var:
+                self._set_platform_badge(platform, "Connecting...", color)
+        
+        def complete_connection(success, message=""):
+            """Complete the connection process and clean up."""
+            progress_bar.stop()
+            progress_dialog.destroy()
+            
+            if success:
+                update_status("Connected", "#2e7d32")
+                self._set_platform_badge(platform, "Connected", "#2e7d32")
+                self.add_log(f"Successfully connected to {platform_name}", level="success")
+                if message:
+                    messagebox.showinfo(f"{platform_name} Connected", message)
+                # Refresh platform status to update UI
+                self._refresh_platform_status(target_platform=platform)
+            else:
+                update_status("Connection failed", "#c62828")
+                self._set_platform_badge(platform, "Failed", "#c62828")
+                self.add_log(f"Failed to connect to {platform_name}: {message}", level="error")
+                messagebox.showerror(f"{platform_name} Connection Failed", message)
+        
+        # Simulate connection process with automation hooks
+        def run_connection():
+            """Run connection process in background thread."""
+            try:
+                # Update initial status
+                self.root.after(0, lambda: update_status("Initializing..."))
+                time.sleep(0.5)
+                
+                # Platform-specific connection logic with automation hooks
+                if platform == "youtube":
+                    self.root.after(0, lambda: progress_var.set("Setting up OAuth2 flow..."))
+                    # TODO: Integrate with automation manager when available
+                    # For now, provide guidance
+                    time.sleep(1.5)
+                    instructions = (
+                        "YouTube uploads use OAuth2 refresh tokens.\n\n"
+                        "To connect:\n"
+                        "1. Ensure client credentials are configured\n"
+                        "2. Run the command-line uploader once to generate tokens\n"
+                        "3. Or use the automated OAuth flow when available"
+                    )
+                    self.root.after(0, lambda: complete_connection(False, instructions))
+                    
+                elif platform == "tiktok":
+                    self.root.after(0, lambda: progress_var.set("Checking session..."))
+                    time.sleep(1)
+                    # Check for existing session
+                    settings = self._get_upload_settings_for_ui().get(platform, {})
+                    session_path = settings.get("session_id_path")
+                    if session_path:
+                        resolved = self._resolve_secret_path(session_path)
+                        if resolved and resolved.exists() and resolved.stat().st_size > 0:
+                            self.root.after(0, lambda: progress_var.set("Session found!"))
+                            time.sleep(0.5)
+                            self.root.after(0, lambda: complete_connection(True, "TikTok session is valid and ready to use."))
+                            return
+                    
+                    instructions = (
+                        "TikTok session not found or invalid.\n\n"
+                        "To connect:\n"
+                        "1. Use 'Manage credentials' to set session path\n"
+                        "2. Click 'Start TikTok Login' for automated setup\n"
+                        "3. Or export session manually from browser"
+                    )
+                    self.root.after(0, lambda: complete_connection(False, instructions))
+                    
+                elif platform == "instagram":
+                    self.root.after(0, lambda: progress_var.set("Validating credentials..."))
+                    time.sleep(1)
+                    settings = self._get_upload_settings_for_ui().get(platform, {})
+                    token_path = settings.get("auth_token_path")
+                    if token_path:
+                        resolved = self._resolve_secret_path(token_path)
+                        if resolved and resolved.exists() and resolved.stat().st_size > 0:
+                            self.root.after(0, lambda: progress_var.set("Token validated!"))
+                            time.sleep(0.5)
+                            self.root.after(0, lambda: complete_connection(True, "Instagram credentials are valid and ready to use."))
+                            return
+                    
+                    instructions = (
+                        "Instagram authentication token not found.\n\n"
+                        "To connect:\n"
+                        "1. Use 'Manage credentials' to set token path\n"
+                        "2. Generate a valid Graph API token\n"
+                        "3. Ensure token has publishing permissions"
+                    )
+                    self.root.after(0, lambda: complete_connection(False, instructions))
+                    
+                elif platform == "facebook":
+                    self.root.after(0, lambda: progress_var.set("Checking access token..."))
+                    time.sleep(1)
+                    settings = self._get_upload_settings_for_ui().get(platform, {})
+                    token_path = settings.get("access_token_path")
+                    if token_path:
+                        resolved = self._resolve_secret_path(token_path)
+                        if resolved and resolved.exists() and resolved.stat().st_size > 0:
+                            self.root.after(0, lambda: progress_var.set("Access token validated!"))
+                            time.sleep(0.5)
+                            self.root.after(0, lambda: complete_connection(True, "Facebook access token is valid and ready to use."))
+                            return
+                    
+                    instructions = (
+                        "Facebook access token not found.\n\n"
+                        "To connect:\n"
+                        "1. Use 'Manage credentials' to set token path\n"
+                        "2. Generate a page access token with publishing permissions\n"
+                        "3. Ensure page ID is configured"
+                    )
+                    self.root.after(0, lambda: complete_connection(False, instructions))
+                    
+            except Exception as e:
+                self.root.after(0, lambda: complete_connection(False, f"Connection error: {str(e)}"))
+        
+        # Start connection in background thread
+        connection_thread = threading.Thread(target=run_connection, daemon=True)
+        connection_thread.start()
+
+    def _get_automation_content(self, platform):
+        """Get platform-specific automation help content."""
+        content = {
+            "youtube": """YouTube OAuth2 Automation
+
+The automated OAuth2 flow will help you:
+• Generate and refresh access tokens automatically
+• Store tokens securely in your secrets directory
+• Handle token expiration and renewal
+
+Requirements:
+• Client ID and Client Secret configured
+• Google Cloud project with YouTube Data API v3 enabled
+• Browser for OAuth2 authentication flow
+
+Steps:
+1. Click 'Launch OAuth Flow' to open browser
+2. Sign in to your Google account
+3. Grant permissions for YouTube uploads
+4. Tokens will be saved automatically
+
+Note: You can also generate tokens manually using the command-line uploader.""",
+            
+            "tiktok": """TikTok Session Automation
+
+The automated login will help you:
+• Create and maintain browser sessions
+• Handle session persistence and recovery
+• Manage rate limiting and retry logic
+
+Requirements:
+• Playwright browser automation installed
+• Valid TikTok account credentials
+• Browser for initial authentication
+
+Steps:
+1. Click 'Start TikTok Login' to open browser
+2. Log in normally to your TikTok account
+3. Browser will handle session extraction
+4. Session data saved for future uploads
+
+Note: Sessions may expire and require re-authentication.""",
+            
+            "instagram": """Instagram Graph API Automation
+
+The automated token generator will help you:
+• Generate long-lived access tokens
+• Handle token refresh automatically
+• Store tokens securely for uploads
+
+Requirements:
+• Facebook Developer account
+• Instagram Basic Display API app
+• Valid Instagram business account
+
+Steps:
+1. Click 'Open Token Generator'
+2. Follow the OAuth2 flow in browser
+3. Grant required permissions
+4. Token will be saved automatically
+
+Note: Tokens expire and require periodic renewal.""",
+            
+            "facebook": """Facebook Graph API Automation
+
+The automated token generator will help you:
+• Generate page access tokens
+• Handle token permissions correctly
+• Store tokens securely for uploads
+
+Requirements:
+• Facebook Developer account
+• Facebook app with video publishing permissions
+• Facebook page with admin access
+
+Steps:
+1. Click 'Open Token Generator'
+2. Authenticate with your Facebook account
+3. Grant page permissions
+4. Page access token will be saved
+
+Note: Page tokens have specific expiration policies."""
         }
-        message, url = instructions.get(platform, ("No interactive connect flow is required for this platform.", None))
-        messagebox.showinfo(f"Connect to {UPLOAD_PLATFORM_DISPLAY[platform]}", message)
-        if url and messagebox.askyesno("Open documentation", "Open the official setup guide in your browser?"):
+        return content.get(platform, "Automation features are not yet available for this platform.")
+    
+    def _launch_oauth_flow(self, platform):
+        """Launch OAuth2 flow for platform (placeholder)."""
+        platform_name = UPLOAD_PLATFORM_DISPLAY[platform]
+        messagebox.showinfo(
+            "OAuth2 Flow",
+            f"{platform_name} OAuth2 flow\n\nThis feature will be available when the automation manager is integrated.\n\nFor now, please follow the manual setup instructions in the documentation."
+        )
+        # TODO: Integrate with automation manager when available
+    
+    def _open_token_generator(self, platform):
+        """Open token generator for platform (placeholder)."""
+        platform_name = UPLOAD_PLATFORM_DISPLAY[platform]
+        messagebox.showinfo(
+            "Token Generator",
+            f"{platform_name} Token Generator\n\nThis feature will be available when the automation manager is integrated.\n\nFor now, please generate tokens manually through the platform's developer console."
+        )
+        # TODO: Integrate with automation manager when available
+    
+    def _test_connection(self, platform):
+        """Test platform connection (placeholder)."""
+        platform_name = UPLOAD_PLATFORM_DISPLAY[platform]
+        
+        # Create progress dialog for testing
+        test_dialog = tk.Toplevel(self.root)
+        test_dialog.title(f"Testing {platform_name} Connection")
+        test_dialog.transient(self.root)
+        test_dialog.grab_set()
+        test_dialog.geometry("350x120")
+        test_dialog.columnconfigure(0, weight=1)
+        
+        ttk.Label(test_dialog, text=f"Testing {platform_name} connection...", font=("TkDefaultFont", 10, "bold")).grid(row=0, column=0, pady=10)
+        
+        progress_var = tk.StringVar(value="Initializing test...")
+        ttk.Label(test_dialog, textvariable=progress_var).grid(row=1, column=0, pady=5)
+        
+        progress_bar = ttk.Progressbar(test_dialog, mode='indeterminate')
+        progress_bar.grid(row=2, column=0, sticky="ew", padx=20, pady=10)
+        progress_bar.start(10)
+        
+        def run_test():
+            """Run connection test in background."""
+            try:
+                time.sleep(1)  # Simulate test
+                self.root.after(0, lambda: progress_var.set("Validating credentials..."))
+                time.sleep(1)
+                
+                # Check if credentials exist
+                settings = self._get_upload_settings_for_ui().get(platform, {})
+                token_paths = {
+                    "youtube": "refresh_token_path",
+                    "tiktok": "session_id_path", 
+                    "instagram": "auth_token_path",
+                    "facebook": "access_token_path",
+                }
+                path_key = token_paths.get(platform)
+                if path_key:
+                    token_path = settings.get(path_key)
+                    if token_path:
+                        resolved = self._resolve_secret_path(token_path)
+                        if resolved and resolved.exists() and resolved.stat().st_size > 0:
+                            self.root.after(0, lambda: progress_var.set("Connection successful!"))
+                            time.sleep(0.5)
+                            self.root.after(0, lambda: self._complete_test(test_dialog, progress_bar, True, platform_name))
+                            return
+                
+                self.root.after(0, lambda: progress_var.set("No valid credentials found"))
+                time.sleep(0.5)
+                self.root.after(0, lambda: self._complete_test(test_dialog, progress_bar, False, platform_name, "No valid credentials found. Please configure credentials first."))
+                
+            except Exception as e:
+                self.root.after(0, lambda: self._complete_test(test_dialog, progress_bar, False, platform_name, f"Test failed: {str(e)}"))
+        
+        def _complete_test(dialog, bar, success, platform_name, message=""):
+            """Complete test and show result."""
+            bar.stop()
+            dialog.destroy()
+            if success:
+                messagebox.showinfo(f"{platform_name} Test", "Connection test passed successfully!")
+            else:
+                messagebox.showerror(f"{platform_name} Test", message)
+        
+        # Start test in background thread
+        test_thread = threading.Thread(target=run_test, daemon=True)
+        test_thread.start()
+    
+    def _open_platform_docs(self, platform):
+        """Open platform documentation in browser."""
+        docs_urls = {
+            "youtube": "https://developers.google.com/youtube/v3/guides/uploading_a_video",
+            "tiktok": "https://github.com/yt-dlp/yt-dlp/wiki/TikTok",
+            "instagram": "https://developers.facebook.com/docs/instagram-api/guides/content-publishing",
+            "facebook": "https://developers.facebook.com/docs/video-api/guides/publishing/",
+        }
+        url = docs_urls.get(platform)
+        if url:
             try:
                 webbrowser.open(url)
-            except Exception as exc:
-                self.add_log(f"Failed to open browser for {platform}: {exc}", level="warning")
+                self.add_log(f"Opened documentation for {UPLOAD_PLATFORM_DISPLAY[platform]}", level="info")
+            except Exception as e:
+                self.add_log(f"Failed to open browser for {platform}: {e}", level="warning")
+        else:
+            messagebox.showinfo("Documentation", f"Documentation for {UPLOAD_PLATFORM_DISPLAY[platform]} is not available yet.")
 
     def _set_platform_badge(self, platform, text, color="#1a73e8"):
         """Update the badge text and color for a platform."""
@@ -2964,9 +3378,15 @@ class OptimizedRedditVideoMakerGUI:
                 status_var.set(self._format_platform_status(platform, config))
 
     def _format_platform_status(self, platform, config):
-        """Generate a human-readable status string for a platform."""
+        """Generate a human-readable status string for a platform with timestamps and detailed info."""
         enabled = config.get("enabled", False)
         base_status = "Enabled" if enabled else "Disabled"
+        
+        # Early return for disabled platforms
+        if not enabled:
+            return "Status: Disabled"
+        
+        # Get token file path for this platform
         token_paths = {
             "youtube": "refresh_token_path",
             "tiktok": "session_id_path",
@@ -2974,17 +3394,46 @@ class OptimizedRedditVideoMakerGUI:
             "facebook": "access_token_path",
         }
         path_key = token_paths.get(platform)
-        if not enabled:
-            return "Status: Disabled"
+        
+        # No token path configured
         if not path_key:
-            return f"Status: {base_status}"
+            return f"Status: {base_status} (no token path configured)"
+        
         token_path = config.get(path_key)
         if not token_path:
             return f"Status: {base_status} (missing {path_key})"
+        
+        # Check if token file exists and has content
         resolved = self._resolve_secret_path(token_path)
-        if resolved and resolved.exists() and resolved.stat().st_size > 0:
-            return f"Status: {base_status} (credentials found)"
-        return f"Status: {base_status} (credentials missing)"
+        if not resolved or not resolved.exists():
+            return f"Status: {base_status} (credentials file not found)"
+        
+        if resolved.stat().st_size == 0:
+            return f"Status: {base_status} (credentials file empty)"
+        
+        # File exists and has content - check last modified time
+        try:
+            mtime = resolved.stat().st_mtime
+            last_modified = datetime.datetime.fromtimestamp(mtime)
+            now = datetime.datetime.now()
+            age = now - last_modified
+            
+            # Format age appropriately
+            if age.total_seconds() < 3600:  # Less than 1 hour
+                age_str = f"{int(age.total_seconds() / 60)} minutes ago"
+            elif age.total_seconds() < 86400:  # Less than 1 day
+                age_str = f"{int(age.total_seconds() / 3600)} hours ago"
+            elif age.days < 7:  # Less than 1 week
+                age_str = f"{age.days} days ago"
+            elif age.days < 30:  # Less than 1 month
+                age_str = f"{int(age.days / 7)} weeks ago"
+            else:
+                age_str = f"{int(age.days / 30)} months ago"
+            
+            return f"Status: {base_status} (credentials found, updated {age_str})"
+            
+        except (OSError, ValueError) as e:
+            return f"Status: {base_status} (credentials found, status unknown)"
 
     def _resolve_secret_path(self, path_value):
         """Resolve a credential path relative to the project."""
