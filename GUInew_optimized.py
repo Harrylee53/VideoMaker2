@@ -235,6 +235,9 @@ class OptimizedRedditVideoMakerGUI:
         self.upload_worker_count_var = tk.IntVar(value=1)
         self.upload_log_window = None
         self.upload_log_text_widget = None
+        # Store references to platform row widgets for guaranteed access
+        self.upload_platform_widgets = {}
+        self.upload_manage_credentials_frame = None
 
         # Background management
         self.encoder_presets = {
@@ -1990,11 +1993,12 @@ class OptimizedRedditVideoMakerGUI:
         ttk.Button(source_frame, text="Rescan", command=self._scan_upload_source).grid(row=0, column=3, padx=(6, 0))
         source_entry.bind("<Return>", lambda _event: self._scan_upload_source())
 
-        # Platform credentials section
-        platform_section = ttk.LabelFrame(uploads, text="Platforms & Credentials", padding=10)
-        platform_section.grid(row=1, column=0, sticky="ew", padx=8, pady=(0, 8))
-        platform_section.columnconfigure(0, weight=1)
-        self._build_platform_controls(platform_section)
+        # Platform credentials section - "Manage Credentials"
+        manage_frame = ttk.LabelFrame(uploads, text="Manage Credentials", padding=10)
+        manage_frame.grid(row=1, column=0, sticky="ew", padx=8, pady=(0, 8))
+        manage_frame.columnconfigure(0, weight=1)
+        self.upload_manage_credentials_frame = manage_frame
+        self._build_platform_controls(manage_frame)
 
         # Main content area
         content_frame = ttk.Frame(uploads, padding=(8, 0, 8, 0))
@@ -2184,37 +2188,52 @@ class OptimizedRedditVideoMakerGUI:
         self.clear_history_btn.grid(row=0, column=7, sticky="e")
 
     def _build_platform_controls(self, parent):
-        """Create per-platform selectors, status indicators, and controls."""
+        """Create per-platform selectors, status indicators, and controls with explicit rows."""
         style = ttk.Style(parent)
         style.configure("UploadBadge.TLabel", padding=(6, 2))
 
         for row_index, platform in enumerate(UPLOAD_PLATFORM_ORDER):
+            # Create container frame for this platform row
             frame = ttk.Frame(parent)
             frame.grid(row=row_index, column=0, sticky="ew", pady=4)
             frame.columnconfigure(1, weight=1)
             frame.columnconfigure(2, weight=1)
 
+            # Initialize variables
             var = self.upload_platform_vars.get(platform)
             if var is None:
                 var = tk.BooleanVar(value=False)
                 self.upload_platform_vars[platform] = var
-            ttk.Checkbutton(
+            
+            status_var = self.upload_status_vars.get(platform)
+            if status_var is None:
+                status_var = tk.StringVar(value="Status: Disabled")
+                self.upload_status_vars[platform] = status_var
+            
+            badge_var = self.upload_badge_vars.get(platform)
+            if badge_var is None:
+                badge_var = tk.StringVar(value="Not configured")
+                self.upload_badge_vars[platform] = badge_var
+            
+            progress_var = self.upload_progress_vars.get(platform)
+            if progress_var is None:
+                progress_var = tk.DoubleVar(value=0.0)
+                self.upload_progress_vars[platform] = progress_var
+
+            # Checkbox for platform selection
+            checkbox = ttk.Checkbutton(
                 frame,
                 text=UPLOAD_PLATFORM_DISPLAY[platform],
                 variable=var,
                 takefocus=True
-            ).grid(row=0, column=0, sticky="w")
+            )
+            checkbox.grid(row=0, column=0, sticky="w")
 
-            status_var = self.upload_status_vars.get(platform)
-            if status_var is None:
-                status_var = tk.StringVar(value="Status: Unknown")
-                self.upload_status_vars[platform] = status_var
-            ttk.Label(frame, textvariable=status_var).grid(row=0, column=1, sticky="w")
+            # Status label
+            status_label = ttk.Label(frame, textvariable=status_var)
+            status_label.grid(row=0, column=1, sticky="w")
 
-            badge_var = self.upload_badge_vars.get(platform)
-            if badge_var is None:
-                badge_var = tk.StringVar(value="")
-                self.upload_badge_vars[platform] = badge_var
+            # Badge label for upload status
             badge_label = ttk.Label(
                 frame,
                 textvariable=badge_var,
@@ -2225,10 +2244,7 @@ class OptimizedRedditVideoMakerGUI:
             badge_label.grid(row=0, column=2, sticky="e", padx=(8, 0))
             self.upload_badge_widgets[platform] = badge_label
 
-            progress_var = self.upload_progress_vars.get(platform)
-            if progress_var is None:
-                progress_var = tk.DoubleVar(value=0.0)
-                self.upload_progress_vars[platform] = progress_var
+            # Progress bar
             progress_bar = ttk.Progressbar(
                 frame,
                 variable=progress_var,
@@ -2238,26 +2254,43 @@ class OptimizedRedditVideoMakerGUI:
             progress_bar.grid(row=1, column=0, columnspan=3, sticky="ew", pady=(4, 0))
             self.upload_progress_bars[platform] = progress_bar
 
+            # Button row for actions
             button_row = ttk.Frame(frame)
             button_row.grid(row=2, column=0, columnspan=3, sticky="w", pady=(4, 0))
 
-            ttk.Button(
+            manage_btn = ttk.Button(
                 button_row,
                 text="Manage credentials…",
                 command=partial(self._open_credentials_dialog, platform)
-            ).grid(row=0, column=0, padx=(0, 6))
+            )
+            manage_btn.grid(row=0, column=0, padx=(0, 6))
 
-            ttk.Button(
+            connect_btn = ttk.Button(
                 button_row,
                 text="Connect / OAuth…",
                 command=partial(self._handle_platform_connect, platform)
-            ).grid(row=0, column=1, padx=(0, 6))
+            )
+            connect_btn.grid(row=0, column=1, padx=(0, 6))
 
-            ttk.Button(
+            test_btn = ttk.Button(
                 button_row,
                 text="Test status",
                 command=partial(self._refresh_single_platform_status, platform)
-            ).grid(row=0, column=2, padx=(0, 6))
+            )
+            test_btn.grid(row=0, column=2, padx=(0, 6))
+
+            # Store widget references for this platform
+            self.upload_platform_widgets[platform] = {
+                "container_frame": frame,
+                "checkbox": checkbox,
+                "status_label": status_label,
+                "badge_label": badge_label,
+                "progress_bar": progress_bar,
+                "button_row": button_row,
+                "manage_btn": manage_btn,
+                "connect_btn": connect_btn,
+                "test_btn": test_btn,
+            }
 
     def _refresh_single_platform_status(self, platform):
         """Refresh the status display for a single platform."""
@@ -2951,7 +2984,7 @@ class OptimizedRedditVideoMakerGUI:
             messagebox.showerror("Upload Manager", f"Failed to initialize UploadManager:\n{exc}")
 
     def _refresh_platform_status(self, target_platform=None):
-        """Refresh credential status indicators."""
+        """Refresh credential status indicators for all or specific platform."""
         upload_settings = self._get_upload_settings_for_ui()
         platforms = [target_platform] if target_platform else UPLOAD_PLATFORM_ORDER
         for platform in platforms:
@@ -2962,6 +2995,14 @@ class OptimizedRedditVideoMakerGUI:
             status_var = self.upload_status_vars.get(platform)
             if status_var is not None:
                 status_var.set(self._format_platform_status(platform, config))
+            # Ensure widget row is visible and properly updated
+            widgets = self.upload_platform_widgets.get(platform)
+            if widgets:
+                # Make sure the container frame is visible
+                try:
+                    widgets["container_frame"].grid(row=UPLOAD_PLATFORM_ORDER.index(platform), column=0, sticky="ew", pady=4)
+                except Exception:
+                    pass
 
     def _format_platform_status(self, platform, config):
         """Generate a human-readable status string for a platform."""
