@@ -10,6 +10,7 @@ import urllib.error
 import tempfile
 import threading
 import subprocess
+import datetime
 from pathlib import Path
 from typing import Dict, List, Optional, Callable, Tuple
 import logging
@@ -17,13 +18,21 @@ import platform
 import shutil
 from urllib.parse import urljoin
 
+try:
+    import requests
+except ImportError:  # pragma: no cover - requests is optional dependency
+    requests = None
+
 logger = logging.getLogger(__name__)
 
 # Constants
-PIPER_GITHUB_API = "https://api.github.com/repos/rhasspy/piper/releases/latest"
-PIPER_VOICE_BASE_URL = "https://github.com/rhasspy/piper/releases/download/"
+PIPER_VOICES_JSON_URL = "https://huggingface.co/rhasspy/piper-voices/resolve/main/voices.json"
+PIPER_VOICE_BASE_URL = "https://huggingface.co/rhasspy/piper-voices/resolve/main/"
 DEFAULT_MODELS_DIR = Path(__file__).parent / "piper" / "models"
 VOICE_MANIFEST_FILE = DEFAULT_MODELS_DIR / "voices_manifest.json"
+REQUEST_HEADERS = {
+    'User-Agent': 'PiperVoiceManager/2.0 (Reddit Video Maker Bot)'
+}
 
 
 class PiperVoiceManager:
@@ -54,7 +63,7 @@ class PiperVoiceManager:
                     self.voices_manifest = json.load(f)
                 logger.info(f"Loaded voices manifest from {VOICE_MANIFEST_FILE}")
             else:
-                logger.info("No local manifest found, will fetch from GitHub")
+                logger.info("No local manifest found, will fetch from Hugging Face")
                 self.voices_manifest = {}
         except Exception as e:
             logger.error(f"Error loading manifest: {e}")
@@ -73,12 +82,18 @@ class PiperVoiceManager:
         """Scan the models directory for installed voices."""
         self.installed_voices = {}
         try:
-            for voice_file in self.models_dir.glob("*.onnx"):
-                voice_name = voice_file.stem
+            for voice_file in self.models_dir.glob("**/*.onnx"):
+                # Voice ID is the filename without extension
+                voice_id = voice_file.stem
+                
                 # Look for corresponding JSON file
-                json_file = voice_file.with_suffix('.json')
+                json_file = voice_file.with_suffix('.onnx.json')
+                if not json_file.exists():
+                    json_file = voice_file.with_suffix('.json')
+                
                 voice_info = {
-                    'name': voice_name,
+                    'id': voice_id,
+                    'name': voice_id.split('-')[1] if '-' in voice_id else voice_id,
                     'onnx_path': str(voice_file),
                     'json_path': str(json_file) if json_file.exists() else None,
                     'installed': True
@@ -91,23 +106,23 @@ class PiperVoiceManager:
                             voice_data = json.load(f)
                             voice_info.update({
                                 'language': voice_data.get('language', {}).get('code', 'unknown'),
-                                'quality': self._extract_quality_from_name(voice_name),
+                                'quality': self._extract_quality_from_name(voice_id),
                                 'dataset': voice_data.get('dataset', 'unknown'),
                                 'audio': voice_data.get('audio', {})
                             })
                     except Exception as e:
-                        logger.warning(f"Error reading voice info for {voice_name}: {e}")
+                        logger.warning(f"Error reading voice info for {voice_id}: {e}")
                         voice_info.update({
-                            'language': self._extract_language_from_name(voice_name),
-                            'quality': self._extract_quality_from_name(voice_name)
+                            'language': self._extract_language_from_name(voice_id),
+                            'quality': self._extract_quality_from_name(voice_id)
                         })
                 else:
                     voice_info.update({
-                        'language': self._extract_language_from_name(voice_name),
-                        'quality': self._extract_quality_from_name(voice_name)
+                        'language': self._extract_language_from_name(voice_id),
+                        'quality': self._extract_quality_from_name(voice_id)
                     })
                 
-                self.installed_voices[voice_name] = voice_info
+                self.installed_voices[voice_id] = voice_info
             logger.info(f"Found {len(self.installed_voices)} installed voices")
         except Exception as e:
             logger.error(f"Error scanning installed voices: {e}")
@@ -154,54 +169,121 @@ class PiperVoiceManager:
     
     def fetch_manifest(self) -> bool:
         """
-        Fetch the latest voices manifest from GitHub.
+        Fetch the latest voices manifest from Hugging Face.
         
         Returns:
             bool: True if successful, False otherwise
         """
         try:
-            # Get latest release info
-            req = urllib.request.Request(PIPER_GITHUB_API)
+            logger.info(f"Fetching voices manifest from {PIPER_VOICES_JSON_URL}")
+            
+            # Fetch the voices.json from Hugging Face
+            req = urllib.request.Request(PIPER_VOICES_JSON_URL)
             req.add_header('User-Agent', 'PiperVoiceManager/1.0')
             
             with urllib.request.urlopen(req, timeout=30) as response:
                 if response.status != 200:
-                    logger.error(f"GitHub API returned status {response.status}")
+                    logger.error(f"Hugging Face API returned status {response.status}")
                     return False
                     
-                release_info = json.loads(response.read().decode('utf-8'))
+                voices_data = json.loads(response.read().decode('utf-8'))
             
-            # Get assets from the release
-            assets = release_info.get('assets', [])
+            # Parse voice data from voices.json
             voices = {}
             
-            for asset in assets:
-                name = asset.get('name', '')
-                if name.endswith('.tar.gz') and 'voice' in name.lower():
-                    # Extract voice information from filename
-                    voice_info = self._parse_voice_filename(name, asset)
-                    if voice_info:
-                        voices[voice_info["id"]] = voice_info
+            for voice_key, voice_data in voices_data.items():
+                voice_info = self._parse_voice_data(voice_key, voice_data)
+                if voice_info:
+                    voices[voice_info["id"]] = voice_info
             
             self.voices_manifest = {
-                'version': release_info.get('tag_name', 'unknown'),
+                'version': 'latest',
                 'voices': voices,
-                'last_updated': release_info.get('published_at', '')
+                'last_updated': datetime.datetime.now().isoformat()
             }
             
             self._save_manifest()
-            logger.info(f"Fetched manifest with {len(voices)} voices")
+            logger.info(f"Fetched manifest with {len(voices)} voices from Hugging Face")
             return True
             
         except urllib.error.URLError as e:
             logger.error(f"Network error fetching manifest: {e}")
             return False
         except Exception as e:
-            logger.error(f"Error fetching manifest: {e}")
+            logger.error(f"Error fetching manifest: {e}", exc_info=True)
             return False
     
+    def _parse_voice_data(self, voice_key: str, voice_data: dict) -> Optional[dict]:
+        """Parse voice information from Hugging Face voices.json entry."""
+        try:
+            # Extract basic info
+            voice_id = voice_key
+            name = voice_data.get('name', '')
+            language_info = voice_data.get('language', {})
+            language_code = language_info.get('code', 'unknown')
+            language_name = language_info.get('name_english', language_code)
+            country = language_info.get('country_english', '')
+            quality = voice_data.get('quality', 'medium')
+            num_speakers = voice_data.get('num_speakers', 1)
+            
+            # Get file information
+            files = voice_data.get('files', {})
+            onnx_file = None
+            json_file = None
+            total_size = 0
+            
+            for file_path, file_info in files.items():
+                if file_path.endswith('.onnx'):
+                    onnx_file = file_path
+                    total_size += file_info.get('size_bytes', 0)
+                elif file_path.endswith('.onnx.json'):
+                    json_file = file_path
+                    total_size += file_info.get('size_bytes', 0)
+            
+            if not onnx_file:
+                logger.warning(f"No ONNX file found for voice {voice_id}")
+                return None
+            
+            # Determine display name
+            display_name = f"{name.replace('_', ' ').title()}"
+            if country:
+                display_name += f" ({language_name}, {country})"
+            else:
+                display_name += f" ({language_name})"
+            
+            # Calculate size in MB
+            size_mb = round(total_size / (1024 * 1024), 1)
+            
+            # Build download URLs
+            download_urls = {}
+            if onnx_file:
+                download_urls['onnx'] = f"{PIPER_VOICE_BASE_URL}{onnx_file}"
+            if json_file:
+                download_urls['json'] = f"{PIPER_VOICE_BASE_URL}{json_file}"
+            
+            return {
+                'id': voice_id,
+                'name': name,
+                'language': language_code,
+                'language_name': language_name,
+                'country': country,
+                'quality': quality,
+                'num_speakers': num_speakers,
+                'display_name': display_name,
+                'onnx_file': onnx_file,
+                'json_file': json_file,
+                'download_urls': download_urls,
+                'files_metadata': files,
+                'size_bytes': total_size,
+                'size_mb': size_mb,
+                'installed': self._is_voice_installed(voice_id)
+            }
+        except Exception as e:
+            logger.error(f"Error parsing voice data for {voice_key}: {e}", exc_info=True)
+            return None
+    
     def _parse_voice_filename(self, filename: str, asset_info: dict) -> Optional[dict]:
-        """Parse voice information from filename."""
+        """Parse voice information from filename. (Legacy - kept for compatibility)"""
         try:
             # Example filename: piper-voices-en_US-lessac-medium.tar.gz
             parts = filename.replace('.tar.gz', '').split('-')
@@ -243,7 +325,7 @@ class PiperVoiceManager:
     
     def _is_voice_installed(self, voice_id: str) -> bool:
         """Check if a voice is already installed."""
-        return any(voice_id in name for name in self.installed_voices.keys())
+        return voice_id in self.installed_voices
     
     def get_available_voices(self, language_filter: str = "", quality_filter: str = "") -> List[dict]:
         """
@@ -331,7 +413,7 @@ class PiperVoiceManager:
     
     def download_voice(self, voice_id: str, progress_callback: Optional[Callable[[int, int], None]] = None) -> bool:
         """
-        Download and install a voice.
+        Download and install a voice from Hugging Face.
         
         Args:
             voice_id: ID of the voice to download
@@ -348,43 +430,98 @@ class PiperVoiceManager:
                 return False
             
             voice_info = voices[voice_id]
-            download_url = voice_info.get('download_url')
-            if not download_url:
-                logger.error(f"No download URL for voice {voice_id}")
-                return False
-            
-            # Download the tar.gz file
-            logger.info(f"Downloading voice {voice_id} from {download_url}")
-            
-            response = requests.get(download_url, stream=True, timeout=300)
-            response.raise_for_status()
-            
-            total_size = int(response.headers.get('content-length', 0))
+            download_urls = voice_info.get('download_urls', {})
+            onnx_file = voice_info.get('onnx_file')
+            json_file = voice_info.get('json_file')
+            total_size = int(voice_info.get('size_bytes', 0))
             downloaded = 0
             
-            # Save to temporary file
-            with tempfile.NamedTemporaryFile(suffix='.tar.gz', delete=False) as temp_file:
-                for chunk in response.iter_content(chunk_size=8192):
-                    if chunk:
-                        temp_file.write(chunk)
-                        downloaded += len(chunk)
-                        if progress_callback and total_size > 0:
-                            progress_callback(downloaded, total_size)
+            if not onnx_file:
+                logger.error(f"No ONNX file specified for voice {voice_id}")
+                return False
+            
+            if not download_urls:
+                # Fallback to legacy tarball download if manifest is outdated
+                logger.info("Manifest entry missing download_urls; falling back to legacy download method")
+                return self._download_voice_legacy(voice_id, voice_info, progress_callback)
+            
+            # Download ONNX model file
+            onnx_url = download_urls.get('onnx') or urljoin(PIPER_VOICE_BASE_URL, onnx_file)
+            logger.info(f"Downloading voice {voice_id} model from {onnx_url}")
+            
+            # Determine local file path - keep flat structure for simplicity
+            onnx_filename = Path(onnx_file).name
+            local_onnx_path = self.models_dir / onnx_filename
+            
+            # Use requests if available, otherwise urllib
+            if requests:
+                with requests.get(onnx_url, stream=True, timeout=300, headers=REQUEST_HEADERS) as model_response:
+                    model_response.raise_for_status()
+                    
+                    with open(local_onnx_path, 'wb') as f:
+                        for chunk in model_response.iter_content(chunk_size=8192):
+                            if chunk:
+                                f.write(chunk)
+                                downloaded += len(chunk)
+                                if progress_callback and total_size > 0:
+                                    progress_callback(min(downloaded, total_size), total_size)
+            else:
+                # Fallback to urllib
+                req = urllib.request.Request(onnx_url, headers=REQUEST_HEADERS)
+                with urllib.request.urlopen(req, timeout=300) as response:
+                    with open(local_onnx_path, 'wb') as f:
+                        while True:
+                            chunk = response.read(8192)
+                            if not chunk:
+                                break
+                            f.write(chunk)
+                            downloaded += len(chunk)
+                            if progress_callback and total_size > 0:
+                                progress_callback(min(downloaded, total_size), total_size)
+            
+            logger.info(f"Downloaded ONNX file to {local_onnx_path}")
+            
+            # Download JSON config file if specified
+            if json_file and download_urls.get('json'):
+                json_url = download_urls.get('json')
+                logger.info(f"Downloading config file from {json_url}")
                 
-                temp_file_path = temp_file.name
+                try:
+                    json_filename = Path(json_file).name
+                    local_json_path = self.models_dir / json_filename
+                    
+                    if requests:
+                        json_response = requests.get(json_url, stream=True, timeout=120, headers=REQUEST_HEADERS)
+                        json_response.raise_for_status()
+                        
+                        with open(local_json_path, 'wb') as f:
+                            for chunk in json_response.iter_content(chunk_size=4096):
+                                if chunk:
+                                    f.write(chunk)
+                                    downloaded += len(chunk)
+                                    if progress_callback and total_size > 0:
+                                        progress_callback(min(downloaded, total_size), total_size)
+                    else:
+                        # Fallback to urllib
+                        req = urllib.request.Request(json_url, headers=REQUEST_HEADERS)
+                        with urllib.request.urlopen(req, timeout=120) as response:
+                            with open(local_json_path, 'wb') as f:
+                                while True:
+                                    chunk = response.read(4096)
+                                    if not chunk:
+                                        break
+                                    f.write(chunk)
+                                    downloaded += len(chunk)
+                                    if progress_callback and total_size > 0:
+                                        progress_callback(min(downloaded, total_size), total_size)
+                    
+                    logger.info(f"Downloaded config file to {local_json_path}")
+                except Exception as e:
+                    logger.warning(f"Failed to download config file for {voice_id}: {e}")
             
-            # Extract the archive
-            logger.info(f"Extracting voice {voice_id}")
-            try:
-                import tarfile
-                with tarfile.open(temp_file_path, 'r:gz') as tar:
-                    tar.extractall(self.models_dir)
-            except ImportError:
-                # Fallback to system tar
-                subprocess.run(['tar', '-xzf', temp_file_path, '-C', str(self.models_dir)], check=True)
-            
-            # Clean up temp file
-            os.unlink(temp_file_path)
+            # Ensure progress hits 100%
+            if progress_callback and total_size > 0:
+                progress_callback(total_size, total_size)
             
             # Update installed voices
             self._scan_installed_voices()
@@ -393,7 +530,70 @@ class PiperVoiceManager:
             return True
             
         except Exception as e:
-            logger.error(f"Error downloading voice {voice_id}: {e}")
+            logger.error(f"Error downloading voice {voice_id}: {e}", exc_info=True)
+            return False
+    
+    def _download_voice_legacy(self, voice_id: str, voice_info: dict, progress_callback: Optional[Callable[[int, int], None]] = None) -> bool:
+        """Fallback downloader for legacy tarball voice packages."""
+        download_url = voice_info.get('download_url')
+        if not download_url:
+            logger.error(f"No download URL available for legacy voice {voice_id}")
+            return False
+        
+        logger.info(f"Legacy download: fetching {voice_id} from {download_url}")
+        try:
+            downloaded = 0
+            temp_file_path = None
+            
+            with tempfile.NamedTemporaryFile(suffix='.tar.gz', delete=False) as temp_file:
+                temp_file_path = temp_file.name
+                
+                if requests:
+                    response = requests.get(download_url, stream=True, timeout=300, headers=REQUEST_HEADERS)
+                    response.raise_for_status()
+                    total_size = int(response.headers.get('content-length', 0))
+                    
+                    for chunk in response.iter_content(chunk_size=8192):
+                        if chunk:
+                            temp_file.write(chunk)
+                            downloaded += len(chunk)
+                            if progress_callback and total_size > 0:
+                                progress_callback(min(downloaded, total_size), total_size)
+                else:
+                    req = urllib.request.Request(download_url, headers=REQUEST_HEADERS)
+                    with urllib.request.urlopen(req, timeout=300) as response:
+                        content_length = response.headers.get('Content-Length')
+                        total_size = int(content_length) if content_length else 0
+                        while True:
+                            chunk = response.read(8192)
+                            if not chunk:
+                                break
+                            temp_file.write(chunk)
+                            downloaded += len(chunk)
+                            if progress_callback and total_size > 0:
+                                progress_callback(min(downloaded, total_size), total_size)
+            
+            if progress_callback and total_size > 0:
+                progress_callback(total_size, total_size)
+            
+            # Extract the archive
+            self.models_dir.mkdir(parents=True, exist_ok=True)
+            try:
+                import tarfile
+                with tarfile.open(temp_file_path, 'r:gz') as tar:
+                    tar.extractall(self.models_dir)
+            except ImportError:
+                subprocess.run(['tar', '-xzf', temp_file_path, '-C', str(self.models_dir)], check=True)
+            finally:
+                if temp_file_path and os.path.exists(temp_file_path):
+                    os.unlink(temp_file_path)
+            
+            # Rescan installed voices
+            self._scan_installed_voices()
+            logger.info(f"Legacy voice {voice_id} installed successfully")
+            return True
+        except Exception as e:
+            logger.error(f"Legacy download failed for {voice_id}: {e}", exc_info=True)
             return False
     
     def delete_voice(self, voice_id: str) -> bool:
@@ -410,7 +610,7 @@ class PiperVoiceManager:
             # Find the voice files
             voice_files = []
             for installed_name, voice_info in self.installed_voices.items():
-                if voice_id in installed_name:
+                if installed_name == voice_id:
                     if voice_info.get('onnx_path'):
                         voice_files.append(Path(voice_info['onnx_path']))
                     if voice_info.get('json_path'):

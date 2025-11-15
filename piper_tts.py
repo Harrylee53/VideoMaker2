@@ -15,7 +15,9 @@ from typing import Optional, Callable
 logger = logging.getLogger(__name__)
 
 # Default configuration
-DEFAULT_MODEL_PATH = "models/en_US-amy-medium.onnx"
+DEFAULT_MODELS_DIR = Path(__file__).resolve().parent / "piper" / "models"
+DEFAULT_MODEL_FILENAME = "en_US-amy-medium.onnx"
+DEFAULT_MODEL_PATH = DEFAULT_MODELS_DIR / DEFAULT_MODEL_FILENAME
 DEFAULT_EXECUTABLE = "piper"
 
 
@@ -35,7 +37,7 @@ class PiperTTS:
         if config is None:
             config = {}
         
-        self.model_path = Path(config.get("piper_model", DEFAULT_MODEL_PATH))
+        self.model_path = self._resolve_model_path(config.get("piper_model"))
         self.executable = config.get("piper_executable", DEFAULT_EXECUTABLE)
         self.is_available = self._check_piper_availability()
         self._active_threads = []  # Track active threads for proper cleanup
@@ -44,6 +46,35 @@ class PiperTTS:
             logger.info(f"Piper TTS initialized with model: {self.model_path}")
         else:
             logger.warning("Piper TTS is not available. Please install Piper and check model path.")
+    
+    def _resolve_model_path(self, model_path_input: Optional[str]) -> Path:
+        """
+        Resolve model path from various input formats.
+        
+        Args:
+            model_path_input: Model path or voice ID
+            
+        Returns:
+            Resolved Path object
+        """
+        if not model_path_input:
+            return DEFAULT_MODEL_PATH
+        
+        model_path_str = model_path_input
+        
+        # Check if it's an absolute or relative path
+        if '/' in model_path_str or '\\' in model_path_str:
+            # It's a path - just ensure it has .onnx extension
+            if not model_path_str.endswith('.onnx'):
+                model_path_str = f"{model_path_str}.onnx"
+            return Path(model_path_str)
+        
+        # Otherwise, treat it as a voice ID and look in models dir
+        if not model_path_str.endswith('.onnx'):
+            model_path_str = f"{model_path_str}.onnx"
+        
+        DEFAULT_MODELS_DIR.mkdir(parents=True, exist_ok=True)
+        return DEFAULT_MODELS_DIR / model_path_str
     
     def _check_piper_availability(self) -> bool:
         """
