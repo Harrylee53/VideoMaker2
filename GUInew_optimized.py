@@ -248,6 +248,8 @@ class OptimizedRedditVideoMakerGUI:
 
         # Initialize voice manager if available
         self.voice_manager = None
+        self._voice_manifest_events = queue.Queue()
+        self._voice_event_after_id = None
         if VOICE_MANAGER_AVAILABLE:
             try:
                 self.voice_manager = get_voice_manager()
@@ -412,9 +414,28 @@ class OptimizedRedditVideoMakerGUI:
         # Initialize voice list
         self._refresh_voice_list()
         
+        # Start manifest event polling (to safely handle async callbacks)
+        self._start_voice_event_polling()
+        
         # Auto-refresh manifest on first load
         if self.voice_manager:
             self.voice_manager.fetch_manifest_async(callback=self._on_manifest_refreshed)
+
+    def _get_widget_background(self, widget):
+        """Get the background color for a widget, handling ttk widgets."""
+        for option in ("background", "bg"):
+            try:
+                return widget.cget(option)
+            except tk.TclError:
+                continue
+        # Fallback to root background
+        try:
+            return self.root.cget("background")
+        except tk.TclError:
+            try:
+                return self.root.cget("bg")
+            except tk.TclError:
+                return "#ffffff"
 
     def _setup_piper_status_section(self, parent):
         """Setup the Piper executable status section."""
@@ -1006,9 +1027,53 @@ class OptimizedRedditVideoMakerGUI:
         pass  # For now, we'll skip the sorting implementation
 
     def _on_manifest_refreshed(self, success):
-        """Handle manifest refresh completion (called from worker thread)."""
-        # Schedule GUI updates on the main thread
-        self.root.after(0, lambda: self._handle_manifest_refresh(success))
+        """Queue manifest refresh completion result (called from worker thread)."""
+        try:
+            if hasattr(self, '_voice_manifest_events') and self._voice_manifest_events is not None:
+                self._voice_manifest_events.put(success)
+        except Exception as exc:
+            # Fallback to print if logging fails
+            print(f"[ERROR] Error queueing manifest refresh event: {exc}")
+    
+    def _start_voice_event_polling(self):
+        """Start polling for voice manifest events on the main thread."""
+        if not hasattr(self, '_voice_manifest_events'):
+            self._voice_manifest_events = queue.Queue()
+        if getattr(self, '_voice_event_after_id', None) is not None:
+            # Already polling
+            return
+        try:
+            self._voice_event_after_id = self.root.after(200, self._process_voice_manifest_events)
+        except Exception as e:
+            self.add_log(f"Error starting manifest polling: {e}", level="error")
+    
+    def _process_voice_manifest_events(self):
+        """Process queued manifest refresh events on the main thread."""
+        self._voice_event_after_id = None
+        
+        # Check if root still exists
+        if not self.root or not self.root.winfo_exists():
+            return
+            
+        if not hasattr(self, '_voice_manifest_events'):
+            return
+            
+        try:
+            # Process all queued events
+            while True:
+                success = self._voice_manifest_events.get_nowait()
+                self._handle_manifest_refresh(success)
+        except queue.Empty:
+            pass
+        except Exception as exc:
+            self.add_log(f"Error handling manifest refresh event: {exc}", level="error")
+        finally:
+            # Reschedule polling
+            if self.root and self.root.winfo_exists():
+                try:
+                    self._voice_event_after_id = self.root.after(200, self._process_voice_manifest_events)
+                except Exception as e:
+                    self.add_log(f"Error rescheduling manifest polling: {e}", level="error")
     
     def _handle_manifest_refresh(self, success):
         """Handle manifest refresh completion (called from main thread)."""
@@ -1964,9 +2029,10 @@ class OptimizedRedditVideoMakerGUI:
         details_frame.rowconfigure(0, weight=1)
 
         # Create canvas with scrollbar for scrollable content
-        details_canvas = tk.Canvas(details_frame, highlightthickness=0, bg=details_frame.cget("bg"))
+        details_bg = self._get_widget_background(details_frame)
+        details_canvas = tk.Canvas(details_frame, highlightthickness=0, bg=details_bg)
         details_scrollbar = ttk.Scrollbar(details_frame, orient=tk.VERTICAL, command=details_canvas.yview)
-        details_canvas.configure(yscrollcommand=details_scrollbar.set)
+
 
         # Frame inside canvas for content
         details_inner = ttk.Frame(details_canvas)
