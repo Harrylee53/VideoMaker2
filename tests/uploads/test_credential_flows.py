@@ -20,7 +20,7 @@ from uploads.credential_automation import atomic_write_file
 
 
 class TestYouTubeOAuthFlow:
-    """Test YouTube OAuth credential flow."""
+    """Test YouTube OAuth credential flow with enhanced implementation."""
     
     def test_flow_initialization(self):
         """Test YouTube flow initialization."""
@@ -34,6 +34,8 @@ class TestYouTubeOAuthFlow:
         assert flow.config == config
         assert flow.auth_url == "https://accounts.google.com/o/oauth2/auth"
         assert flow.scope == "https://www.googleapis.com/auth/youtube.upload"
+        assert flow.callback_port == 8080
+        assert flow.redirect_uri == "http://localhost:8080/oauth/youtube"
     
     def test_prepare_success(self):
         """Test successful preparation."""
@@ -62,62 +64,100 @@ class TestYouTubeOAuthFlow:
         assert flow.result.error_message == "Missing required field: client_secret"
         assert flow.result.error_category == "validation"
     
-    @patch('requests.post')
-    def test_run_success(self, mock_post):
-        """Test successful OAuth flow execution."""
+    def test_is_port_available(self):
+        """Test port availability check."""
         config = {
             "client_id": "test_client_id",
             "client_secret": "test_client_secret"
         }
         flow = YouTubeOAuthFlow(config)
         
+        # Port 8080 should typically be available in tests
+        assert flow._is_port_available(8080) is True
+        
+        # Test that port availability check returns boolean
+        result = flow._is_port_available(9999)
+        assert isinstance(result, bool)
+    
+    @patch('requests.get')
+    @patch('requests.post')
+    def test_run_success_with_channel_info(self, mock_post, mock_get):
+        """Test successful OAuth flow with channel info fetch."""
+        config = {
+            "client_id": "test_client_id",
+            "client_secret": "test_client_secret"
+        }
+        flow = YouTubeOAuthFlow(config)
+        flow.prepare()
+        
         # Mock browser page and context
         mock_page = Mock()
         mock_context = Mock()
+        mock_page.wait_for_load_state = Mock()
         
-        # Mock OAuth callback
-        mock_page.url = "http://localhost:8080/oauth/callback?code=test_auth_code"
-        mock_page.wait_for_url = Mock()
-        
-        # Mock token exchange
-        mock_response = Mock()
-        mock_response.json.return_value = {
+        # Mock token exchange response
+        token_response = Mock()
+        token_response.json.return_value = {
             "refresh_token": "test_refresh_token",
             "access_token": "test_access_token",
-            "expires_in": 3600
+            "expires_in": 3600,
+            "scope": "https://www.googleapis.com/auth/youtube.upload"
         }
-        mock_response.raise_for_status = Mock()
-        mock_post.return_value = mock_response
+        token_response.raise_for_status = Mock()
+        
+        # Mock channel info response
+        channel_response = Mock()
+        channel_response.json.return_value = {
+            "items": [{
+                "id": "UCtest_channel_id",
+                "snippet": {"title": "Test Channel"}
+            }]
+        }
+        channel_response.raise_for_status = Mock()
+        
+        mock_post.return_value = token_response
+        mock_get.return_value = channel_response
+        
+        # Simulate callback
+        from uploads.credential_flows import YouTubeCallbackHandler
+        YouTubeCallbackHandler.oauth_code = "test_auth_code"
         
         result = flow.run(mock_page, mock_context)
         
         assert result["refresh_token"] == "test_refresh_token"
         assert result["access_token"] == "test_access_token"
-        assert result["expires_in"] == 3600
+        assert result["channel_id"] == "UCtest_channel_id"
+        assert result["channel_title"] == "Test Channel"
         assert result["client_id"] == "test_client_id"
         assert result["client_secret"] == "test_client_secret"
     
-    def test_run_no_auth_code(self):
-        """Test OAuth flow with no authorization code."""
+    @patch('requests.post')
+    def test_run_token_exchange_failure(self, mock_post):
+        """Test OAuth flow with token exchange failure."""
         config = {
             "client_id": "test_client_id",
             "client_secret": "test_client_secret"
         }
         flow = YouTubeOAuthFlow(config)
+        flow.prepare()
         
         # Mock browser page and context
         mock_page = Mock()
         mock_context = Mock()
+        mock_page.wait_for_load_state = Mock()
         
-        # Mock OAuth callback without code
-        mock_page.url = "http://localhost:8080/oauth/callback?error=access_denied"
-        mock_page.wait_for_url = Mock()
+        # Mock token exchange failure
+        mock_post.side_effect = Exception("Token exchange failed")
         
-        with pytest.raises(RuntimeError, match="No authorization code found"):
+        # Simulate callback
+        from uploads.credential_flows import YouTubeCallbackHandler
+        YouTubeCallbackHandler.oauth_code = "invalid_code"
+        
+        with pytest.raises(RuntimeError, match="OAuth flow failed"):
             flow.run(mock_page, mock_context)
     
-    def test_persist_success(self):
-        """Test successful credential persistence."""
+    def test_persist_success_with_channel_metadata(self):
+        """Test successful credential persistence with channel metadata."""
         config = {
             "client_id": "test_client_id",
             "client_secret": "test_client_secret"
@@ -129,7 +169,9 @@ class TestYouTubeOAuthFlow:
             "access_token": "test_access_token",
             "expires_in": 3600,
             "client_id": "test_client_id",
-            "client_secret": "test_client_secret"
+            "client_secret": "test_client_secret",
+            "channel_id": "UCtest_channel_id",
+            "channel_title": "Test Channel"
         }
         
         with tempfile.TemporaryDirectory() as temp_dir:
@@ -148,6 +190,8 @@ class TestYouTubeOAuthFlow:
                 assert "youtube" in result["upload"]
                 assert result["upload"]["youtube"]["enabled"] is True
                 assert result["upload"]["youtube"]["client_id"] == "test_client_id"
+                assert result["upload"]["youtube"]["channel_id"] == "UCtest_channel_id"
+                assert result["upload"]["youtube"]["channel_title"] == "Test Channel"
                 
                 # Verify atomic_write_file was called correctly
                 assert len(written_files) == 1
@@ -157,6 +201,25 @@ class TestYouTubeOAuthFlow:
                 
                 # Verify result tracks secret files
                 assert token_path in flow.result.secret_files
+    
+    def test_persist_missing_refresh_token(self):
+        """Test persistence with missing refresh token."""
+        config = {
+            "client_id": "test_client_id",
+            "client_secret": "test_client_secret"
+        }
+        flow = YouTubeOAuthFlow(config)
+        
+        credentials = {
+            "access_token": "test_access_token",
+            "expires_in": 3600,
+            # Missing refresh_token
+            "client_id": "test_client_id",
+            "client_secret": "test_client_secret"
+        }
+        
+        with pytest.raises(RuntimeError, match="No refresh token in credentials"):
+            flow.persist(credentials)
 
 
 class TestTikTokCredentialFlow:

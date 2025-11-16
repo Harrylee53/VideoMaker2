@@ -9,6 +9,9 @@ api_key_path = "secrets/youtube_api_key.txt"
 client_id = ""
 client_secret = ""
 refresh_token_path = "secrets/youtube_refresh_token.txt"
+# Channel metadata (populated by credential automation)
+channel_id = ""
+channel_title = ""
 # Output and visibility settings
 output_profile = "youtube_1080p"
 visibility = "private"
