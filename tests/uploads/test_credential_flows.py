@@ -14,7 +14,8 @@ import pytest
 from uploads.credential_flows import (
     YouTubeOAuthFlow,
     TikTokCredentialFlow,
-    FacebookCredentialFlow
+    FacebookCredentialFlow,
+    InstagramCredentialFlow
 )
 from uploads.credential_automation import atomic_write_file
 
@@ -728,6 +729,401 @@ class TestFacebookCredentialFlow:
         
         with pytest.raises(RuntimeError, match="Failed to write"):
             flow.persist(credentials)
+
+
+class TestInstagramCredentialFlow:
+    """Test Instagram credential flow that leverages Facebook credentials."""
+    
+    def test_flow_initialization(self):
+        """Test Instagram flow initialization."""
+        config = {}
+        flow = InstagramCredentialFlow(config)
+        
+        assert flow.platform == "instagram"
+        assert flow.config == config
+        assert flow.graph_api_version == "v18.0"
+        assert flow.graph_api_url == "https://graph.facebook.com/v18.0"
+    
+    def test_prepare_success(self):
+        """Test successful preparation."""
+        config = {
+            "auth_token_path": "secrets/instagram_auth_token.txt"
+        }
+        flow = InstagramCredentialFlow(config)
+        
+        result = flow.prepare()
+        
+        assert result is True
+        assert flow.prepare_called
+        assert flow.auth_token_file is not None
+    
+    def test_prepare_directory_creation_failure(self):
+        """Test preparation with directory creation failure."""
+        config = {
+            "auth_token_path": "/invalid/path/that/cannot/be/created/token.txt"
+        }
+        flow = InstagramCredentialFlow(config)
+        
+        with patch('pathlib.Path.mkdir', side_effect=PermissionError("Permission denied")):
+            result = flow.prepare()
+            
+            assert result is False
+            assert "Failed to create auth token directory" in flow.result.error_message
+            assert flow.result.error_category == "file_system"
+    
+    @patch('requests.get')
+    def test_fetch_instagram_account_success(self, mock_get):
+        """Test fetching Instagram account from Facebook page."""
+        config = {}
+        flow = InstagramCredentialFlow(config)
+        
+        # Mock Graph API response
+        mock_response = Mock()
+        mock_response.json.return_value = {
+            "id": "123456789",
+            "connected_instagram_account": {
+                "id": "17841400012345678",
+                "username": "test_instagram_user"
+            }
+        }
+        mock_response.raise_for_status = Mock()
+        mock_get.return_value = mock_response
+        
+        ig_account = flow._fetch_instagram_account("123456789", "test_page_token")
+        
+        assert ig_account is not None
+        assert ig_account["id"] == "17841400012345678"
+        assert ig_account["username"] == "test_instagram_user"
+        
+        # Verify API call
+        mock_get.assert_called_once()
+        call_args = mock_get.call_args
+        assert "connected_instagram_account{id,username}" in str(call_args)
+    
+    @patch('requests.get')
+    def test_fetch_instagram_account_no_account(self, mock_get):
+        """Test handling when no Instagram account is connected."""
+        config = {}
+        flow = InstagramCredentialFlow(config)
+        
+        # Mock response without Instagram account
+        mock_response = Mock()
+        mock_response.json.return_value = {
+            "id": "123456789"
+            # No connected_instagram_account field
+        }
+        mock_response.raise_for_status = Mock()
+        mock_get.return_value = mock_response
+        
+        ig_account = flow._fetch_instagram_account("123456789", "test_page_token")
+        
+        assert ig_account is None
+    
+    @patch('requests.get')
+    def test_fetch_instagram_account_api_error(self, mock_get):
+        """Test error handling when Graph API fails."""
+        config = {}
+        flow = InstagramCredentialFlow(config)
+        
+        mock_get.side_effect = Exception("API Error")
+        
+        with pytest.raises(RuntimeError, match="Failed to fetch Instagram account"):
+            flow._fetch_instagram_account("123456789", "test_page_token")
+    
+    @patch('requests.get')
+    def test_validate_instagram_token_success(self, mock_get):
+        """Test successful Instagram token validation."""
+        config = {}
+        flow = InstagramCredentialFlow(config)
+        
+        # Mock validation response
+        mock_response = Mock()
+        mock_response.json.return_value = {
+            "id": "17841400012345678",
+            "username": "test_instagram_user"
+        }
+        mock_response.raise_for_status = Mock()
+        mock_get.return_value = mock_response
+        
+        is_valid = flow._validate_instagram_token("17841400012345678", "test_token")
+        
+        assert is_valid is True
+    
+    @patch('requests.get')
+    def test_validate_instagram_token_failure(self, mock_get):
+        """Test Instagram token validation failure."""
+        config = {}
+        flow = InstagramCredentialFlow(config)
+        
+        mock_get.side_effect = Exception("Invalid token")
+        
+        is_valid = flow._validate_instagram_token("17841400012345678", "bad_token")
+        
+        assert is_valid is False
+    
+    @patch('requests.get')
+    def test_exchange_for_long_lived_token_success(self, mock_get):
+        """Test successful exchange for long-lived Instagram token."""
+        config = {}
+        flow = InstagramCredentialFlow(config)
+        
+        mock_response = Mock()
+        mock_response.json.return_value = {
+            "access_token": "long_lived_token",
+            "expires_in": 5184000
+        }
+        mock_response.raise_for_status = Mock()
+        mock_get.return_value = mock_response
+        
+        token = flow._exchange_for_long_lived_instagram_token("short_token", "app_secret")
+        
+        assert token == "long_lived_token"
+    
+    @patch('requests.get')
+    def test_exchange_for_long_lived_token_failure(self, mock_get):
+        """Test token exchange failure falls back to page token."""
+        config = {}
+        flow = InstagramCredentialFlow(config)
+        
+        mock_get.side_effect = Exception("Exchange failed")
+        
+        token = flow._exchange_for_long_lived_instagram_token("fallback_token", "app_secret")
+        
+        assert token == "fallback_token"
+    
+    @patch('uploads.credential_flows.atomic_write_file')
+    def test_persist_success(self, mock_atomic_write):
+        """Test successful credential persistence."""
+        config = {
+            "auth_token_path": "secrets/instagram_auth_token.txt"
+        }
+        flow = InstagramCredentialFlow(config)
+        flow.prepare()
+        
+        credentials = {
+            "business_account_id": "17841400012345678",
+            "username": "test_instagram_user",
+            "auth_token": "instagram_page_token_long_lived",
+            "auth_token_updated_at": "2024-01-15T10:30:00Z"
+        }
+        
+        # Mock atomic_write_file to succeed
+        mock_atomic_write.return_value = True
+        
+        result = flow.persist(credentials)
+        
+        # Verify config updates
+        assert "upload" in result
+        assert "instagram" in result["upload"]
+        assert result["upload"]["instagram"]["enabled"] is True
+        assert result["upload"]["instagram"]["business_account_id"] == "17841400012345678"
+        assert result["upload"]["instagram"]["username"] == "test_instagram_user"
+        assert result["upload"]["instagram"]["auth_token_path"] == "secrets/instagram_auth_token.txt"
+        assert result["upload"]["instagram"]["auth_token_updated_at"] == "2024-01-15T10:30:00Z"
+        assert result["upload"]["instagram"]["password"] == ""  # Should be cleared
+        
+        # Verify atomic_write_file was called
+        assert mock_atomic_write.call_count == 1
+        
+        # Verify secret files were tracked
+        assert len(flow.result.secret_files) == 1
+        assert "secrets/instagram_auth_token.txt" in flow.result.secret_files
+    
+    @patch('uploads.credential_flows.atomic_write_file')
+    def test_persist_missing_business_account_id(self, mock_atomic_write):
+        """Test persistence fails with missing business_account_id."""
+        config = {}
+        flow = InstagramCredentialFlow(config)
+        flow.prepare()
+        
+        credentials = {
+            "username": "test_user",
+            "auth_token": "test_token",
+            # Missing business_account_id
+        }
+        
+        with pytest.raises(RuntimeError, match="Missing business_account_id"):
+            flow.persist(credentials)
+    
+    @patch('uploads.credential_flows.atomic_write_file')
+    def test_persist_missing_auth_token(self, mock_atomic_write):
+        """Test persistence fails with missing auth_token."""
+        config = {}
+        flow = InstagramCredentialFlow(config)
+        flow.prepare()
+        
+        credentials = {
+            "business_account_id": "17841400012345678",
+            "username": "test_user",
+            # Missing auth_token
+        }
+        
+        with pytest.raises(RuntimeError, match="Missing auth_token"):
+            flow.persist(credentials)
+    
+    @patch('uploads.credential_flows.atomic_write_file')
+    def test_persist_write_failure(self, mock_atomic_write):
+        """Test persistence handles write failures."""
+        config = {}
+        flow = InstagramCredentialFlow(config)
+        flow.prepare()
+        
+        credentials = {
+            "business_account_id": "17841400012345678",
+            "username": "test_user",
+            "auth_token": "test_token",
+            "auth_token_updated_at": "2024-01-15T10:30:00Z"
+        }
+        
+        # Mock write failure
+        mock_atomic_write.return_value = False
+        
+        with pytest.raises(RuntimeError, match="Failed to write auth token"):
+            flow.persist(credentials)
+    
+    def test_read_secret_file_success(self):
+        """Test reading secret from file."""
+        config = {}
+        flow = InstagramCredentialFlow(config)
+        
+        with tempfile.TemporaryDirectory() as temp_dir:
+            secret_file = Path(temp_dir) / "test_secret.txt"
+            secret_file.write_text("test_secret_value\n")
+            
+            secret = flow._read_secret_file(str(secret_file))
+            
+            assert secret == "test_secret_value"
+    
+    def test_read_secret_file_not_found(self):
+        """Test reading non-existent secret file."""
+        config = {}
+        flow = InstagramCredentialFlow(config)
+        
+        secret = flow._read_secret_file("/nonexistent/path/secret.txt")
+        
+        assert secret == ""
+    
+    @patch('uploads.credential_flows.atomic_write_file')
+    @patch('requests.get')
+    def test_run_success_with_facebook_credentials(self, mock_get, mock_atomic_write):
+        """Test successful run with existing Facebook credentials."""
+        config = {}
+        flow = InstagramCredentialFlow(config)
+        flow.prepare()
+        
+        # Mock browser context (not actually used for Instagram)
+        mock_page = Mock()
+        mock_context = Mock()
+        
+        # Mock config manager
+        with patch('uploads.credential_flows.global_config_manager') as mock_global_config:
+            # Mock upload config
+            mock_global_config.get_module.return_value = {
+                "facebook": {
+                    "app_id": "123456789",
+                    "app_secret_path": "secrets/facebook_app_secret.txt",
+                    "access_token_path": "secrets/facebook_access_token.txt",
+                    "page_id": "987654321"
+                }
+            }
+            
+            # Mock reading secret files
+            def mock_read_secret(file_path):
+                if "app_secret" in file_path:
+                    return "test_app_secret"
+                elif "access_token" in file_path:
+                    return "test_page_token"
+                return ""
+            
+            flow._read_secret_file = mock_read_secret
+            
+            # Mock Graph API responses
+            def mock_get_side_effect(url, **kwargs):
+                mock_response = Mock()
+                mock_response.raise_for_status = Mock()
+                
+                if "connected_instagram_account" in kwargs.get("params", {}).get("fields", ""):
+                    # Fetch Instagram account
+                    mock_response.json.return_value = {
+                        "connected_instagram_account": {
+                            "id": "17841400012345678",
+                            "username": "test_ig_user"
+                        }
+                    }
+                elif "graph.instagram.com" in url:
+                    # Token exchange
+                    mock_response.json.return_value = {
+                        "access_token": "long_lived_token",
+                        "expires_in": 5184000
+                    }
+                else:
+                    # Validate token
+                    mock_response.json.return_value = {
+                        "id": "17841400012345678",
+                        "username": "test_ig_user"
+                    }
+                
+                return mock_response
+            
+            mock_get.side_effect = mock_get_side_effect
+            
+            # Run flow
+            result = flow.run(mock_page, mock_context)
+            
+            # Verify result
+            assert result["business_account_id"] == "17841400012345678"
+            assert result["username"] == "test_ig_user"
+            assert result["auth_token"] == "long_lived_token"
+            assert "auth_token_updated_at" in result
+    
+    def test_run_missing_facebook_config(self):
+        """Test run fails when Facebook config is missing."""
+        config = {}
+        flow = InstagramCredentialFlow(config)
+        flow.prepare()
+        
+        mock_page = Mock()
+        mock_context = Mock()
+        
+        # Mock config manager with no Facebook config
+        with patch('uploads.credential_flows.global_config_manager') as mock_global_config:
+            mock_global_config.get_module.return_value = {}
+            
+            with pytest.raises(RuntimeError, match="Facebook configuration not found"):
+                flow.run(mock_page, mock_context)
+    
+    @patch('requests.get')
+    def test_run_no_instagram_account_connected(self, mock_get):
+        """Test run fails when no Instagram account is connected to Facebook page."""
+        config = {}
+        flow = InstagramCredentialFlow(config)
+        flow.prepare()
+        
+        mock_page = Mock()
+        mock_context = Mock()
+        
+        # Mock config with Facebook credentials
+        with patch('uploads.credential_flows.global_config_manager') as mock_global_config:
+            mock_global_config.get_module.return_value = {
+                "facebook": {
+                    "app_id": "123456789",
+                    "app_secret_path": "secrets/facebook_app_secret.txt",
+                    "access_token_path": "secrets/facebook_access_token.txt",
+                    "page_id": "987654321"
+                }
+            }
+            
+            # Mock reading secret files
+            flow._read_secret_file = lambda path: "test_secret"
+            
+            # Mock Graph API response with no Instagram account
+            mock_response = Mock()
+            mock_response.json.return_value = {"id": "987654321"}  # No Instagram account
+            mock_response.raise_for_status = Mock()
+            mock_get.return_value = mock_response
+            
+            with pytest.raises(RuntimeError, match="No Instagram business account connected"):
+                flow.run(mock_page, mock_context)
 
 
 class TestCredentialFlowsIntegration:

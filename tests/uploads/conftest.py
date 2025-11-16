@@ -52,9 +52,11 @@ def instagram_config() -> Dict[str, Any]:
     """Sample Instagram configuration."""
     return {
         "enabled": True,
+        "business_account_id": "17841400012345678",
         "username": "test_user",
         "password": "test_pass",
         "auth_token_path": "secrets/instagram_auth_token.txt",
+        "auth_token_updated_at": "2024-01-01T00:00:00Z",
         "output_profile": "instagram_1080x1350",
         "visibility": "public",
         "schedule_offset_minutes": 0,
