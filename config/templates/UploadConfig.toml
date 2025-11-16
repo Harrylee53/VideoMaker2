@@ -26,10 +26,10 @@ category = "Entertainment"
 [tiktok]
 # TikTok upload settings
 enabled = false
-# Credential storage
+# Credential storage (populated by TikTok credential automation)
 session_id_path = "secrets/tiktok_session.txt"
 username = ""
-password = ""
+password = ""  # Optional; cleared automatically after login
 # Output and visibility settings
 profile_dir = "profiles/tiktok"
 output_profile = "tiktok_1080x1920"
