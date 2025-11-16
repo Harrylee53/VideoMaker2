@@ -12,6 +12,7 @@ import threading
 import time
 from http.server import BaseHTTPRequestHandler, HTTPServer
 from pathlib import Path
+from textwrap import dedent
 from typing import Any, Dict, Optional
 from urllib.parse import quote, urlencode, urlparse, parse_qs
 
@@ -870,13 +871,16 @@ class FacebookCredentialFlow(CredentialFlow):
                 continue
         
         try:
-            secret_value = page.evaluate(
-                "() => {\n"
-                "  const el = document.querySelector('input[name=\\"app_secret\\"], input#app_secret, input[data-testid=\\"app-secret-value\\"], [data-testid=\\"app-secret-value\\"]');\n"
-                "  if (!el) return '';\n"
-                "  return el.value || el.textContent || '';\n"
-                "}"
+            script = dedent(
+                """\
+                () => {
+                  const el = document.querySelector('input[name="app_secret"], input#app_secret, input[data-testid="app-secret-value"], [data-testid="app-secret-value"]');
+                  if (!el) return '';
+                  return el.value || el.textContent || '';
+                }
+                """
             )
+            secret_value = page.evaluate(script)
             if secret_value and secret_value.strip():
                 self._emit_event("flow_run", {"step": "app_secret_extracted"})
                 return secret_value.strip()
