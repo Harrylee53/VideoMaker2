@@ -195,21 +195,35 @@ config = {
 
 ### TikTok Credential Flow
 
-Handles TikTok Business API credential retrieval.
+Handles TikTok consumer login with cookie and session capture for uploads. Full details available in [TikTok Credential Flow Implementation](TIKTOK_CREDENTIAL_FLOW.md).
 
 **Configuration:**
 ```python
 config = {
-    "app_id": "your_tiktok_app_id"
+    "username": "",  # Optional - will be extracted from login
+    "session_id_path": "secrets/tiktok_session.txt",
+    "profile_dir": "profiles/tiktok"
 }
 ```
 
 **Process:**
-1. Opens TikTok Business login page
-2. Waits for user authentication
-3. Navigates to API credentials section
-4. Extracts API key and app secret
-5. Saves credentials to secure storage
+1. Opens TikTok login page (https://www.tiktok.com/login)
+2. Waits for user to complete login (including MFA/SMS verification)
+3. Detects successful login via DOM elements
+4. Extracts session cookies (sessionid, tt_chain_token, etc.)
+5. Captures browser storage state for session reuse
+6. Validates cookies against TikTok API
+7. Saves sessionid and full cookie set to secrets/
+8. Saves storage state to profile directory
+9. Updates config with username and paths
+
+**Key Features:**
+- Supports SMS/email verification (pauses for user input)
+- Automatic username extraction from profile
+- Cookie validation via test requests
+- Profile directory storage for persistent sessions
+- Atomic writes for all secret files
+- Clears plaintext password from config after login
 
 ### Facebook OAuth Flow
 
@@ -381,9 +395,11 @@ refresh_token_path = "secrets/youtube_refresh_token.txt"
 
 [upload.tiktok]
 enabled = true
-app_id = "your_app_id"
-api_key_path = "secrets/tiktok_api_key.txt"
-app_secret_path = "secrets/tiktok_app_secret.txt"
+username = "your_username"
+session_id_path = "secrets/tiktok_session.txt"
+profile_dir = "profiles/tiktok"
+password = ""  # Will be cleared automatically after login
+
 ```
 
 ## Troubleshooting

@@ -69,26 +69,33 @@ def example_youtube_oauth():
 
 
 def example_tiktok_credentials():
-    """Example: TikTok business API credential flow."""
-    print("\n=== TikTok Credentials Example ===")
+    """Example: TikTok consumer login with cookie capture."""
+    print("\n=== TikTok Login Example ===")
     
     # Configuration
     tiktok_config = {
-        "app_id": "your_tiktok_app_id"
+        "username": "",  # Optional - will be extracted from logged-in session
+        "session_id_path": "secrets/tiktok_session.txt",
+        "profile_dir": "profiles/tiktok"
     }
     
     # Create and run the flow
     flow = TikTokCredentialFlow(tiktok_config)
     manager = get_automation_manager()
     
-    print("Starting TikTok credential flow...")
-    print("A browser window will open. Please log in to TikTok Business.")
+    print("Starting TikTok login flow...")
+    print("A browser window will open. Please:")
+    print("  1. Log in to your TikTok account")
+    print("  2. Complete any SMS/email verification if prompted")
+    print("  3. Wait for the script to detect successful login")
+    print()
+    print("The script will automatically capture your session cookies.")
     
     flow_id = manager.run_flow(
         flow,
-        headless=False,
+        headless=False,  # Must be visible for user login
         reuse_browser=False,
-        timeout=300000
+        timeout=300000  # 5 minutes for user to complete login + MFA
     )
     
     # Monitor progress
@@ -104,8 +111,11 @@ def example_tiktok_credentials():
     
     # Display results
     if result.success:
-        print("✅ TikTok credentials retrieved successfully!")
-        print(f"Credentials: {result.credentials}")
+        print("✅ TikTok session cookies captured successfully!")
+        print(f"Username: {result.credentials.get('username', 'Unknown')}")
+        print(f"Session ID saved to: secrets/tiktok_session.txt")
+        print(f"Profile state saved to: {tiktok_config['profile_dir']}")
+        print(f"Secret files created: {list(result.secret_files.keys())}")
     else:
         print(f"❌ TikTok flow failed: {result.error_message}")
     

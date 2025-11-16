@@ -324,30 +324,50 @@ class YouTubeOAuthFlow(CredentialFlow):
 
 class TikTokCredentialFlow(CredentialFlow):
     """
-    TikTok credential flow for business API access.
+    TikTok credential flow for consumer login with cookie capture.
     
-    Handles browser-based login for TikTok Business API credentials.
+    Handles browser-based login to TikTok, supports MFA/SMS verification,
+    and captures session cookies for upload automation.
     """
     
     def __init__(self, config: Dict[str, Any]):
         super().__init__("tiktok", config)
-        self.login_url = "https://business.tiktok.com/"
+        self.login_url = "https://www.tiktok.com/login"
         self.prepare_called = False
+        self.session_file: Optional[Path] = None
+        self.profile_directory: Optional[Path] = None
     
     def prepare(self) -> bool:
         """Prepare TikTok credential flow."""
         self.prepare_called = True
         self._emit_event("flow_prepare", {"step": "validating_config"})
         
-        # Check required configuration
-        if not self.config.get("app_id"):
-            self.result.error_message = "Missing required field: app_id"
-            self.result.error_category = "validation"
+        # Determine session file path (where sessionid will be stored)
+        session_path_str = self.config.get("session_id_path", "secrets/tiktok_session.txt")
+        self.session_file = Path(session_path_str)
+        
+        # Determine profile directory (where storage state will be stored)
+        profile_dir_str = self.config.get("profile_dir")
+        if profile_dir_str:
+            self.profile_directory = Path(profile_dir_str)
+        else:
+            # Default profile directory under profiles/tiktok
+            self.profile_directory = Path("profiles/tiktok")
+        
+        # Ensure parent directories exist
+        try:
+            self.session_file.parent.mkdir(parents=True, exist_ok=True)
+        except Exception as e:
+            self.result.error_message = f"Failed to create session directory: {e}"
+            self.result.error_category = "file_system"
             return False
         
-        # Ensure secrets directory exists
-        secrets_dir = Path("secrets")
-        secrets_dir.mkdir(exist_ok=True)
+        try:
+            self.profile_directory.mkdir(parents=True, exist_ok=True)
+        except Exception as e:
+            self.result.error_message = f"Failed to create profile directory: {e}"
+            self.result.error_category = "file_system"
+            return False
         
         self._emit_event("flow_prepare", {"step": "config_validated"})
         return True
@@ -356,71 +376,234 @@ class TikTokCredentialFlow(CredentialFlow):
         """Execute TikTok credential flow."""
         self._emit_event("flow_run", {"step": "navigating_to_login"})
         
-        # Navigate to TikTok Business
+        # Navigate to TikTok login page
         page.goto(self.login_url)
         page.wait_for_load_state()
         
-        # Wait for user to log in
+        # Wait for user to complete login (including MFA/SMS verification)
         self._emit_event("flow_run", {"step": "waiting_for_user_login"})
         
         try:
-            # Look for login completion indicators
-            # This would need to be adapted based on actual TikTok Business UI
-            page.wait_for_selector('[data-testid="user-menu"]', timeout=300000)
+            # Wait for login completion indicators - check for user profile elements
+            # TikTok shows user avatar/menu after successful login
+            # Try multiple selectors that indicate successful login
+            selectors_to_try = [
+                '[data-e2e="profile-icon"]',  # User profile icon
+                '[data-e2e="user-avatar"]',   # User avatar
+                'div[data-e2e="browse-user-avatar"]',  # Browse page avatar
+                'div[class*="avatar"]',  # Generic avatar class
+            ]
+            
+            login_detected = False
+            timeout_ms = 300000  # 5 minutes for user to complete login + MFA
+            
+            for selector in selectors_to_try:
+                try:
+                    page.wait_for_selector(selector, timeout=timeout_ms, state="visible")
+                    login_detected = True
+                    self._emit_event("flow_run", {"step": "login_detected", "selector": selector})
+                    break
+                except Exception:
+                    continue
+            
+            if not login_detected:
+                # Fallback: check if we're no longer on the login page
+                current_url = page.url
+                if "login" not in current_url.lower():
+                    login_detected = True
+                    self._emit_event("flow_run", {"step": "login_detected_via_url"})
+            
+            if not login_detected:
+                raise RuntimeError("Login timeout: Could not detect successful login")
             
             self._emit_event("flow_run", {"step": "login_complete"})
             
-            # Navigate to API credentials page
-            page.goto("https://business.tiktok.com/developer/api")
-            page.wait_for_load_state()
+            # Give page a moment to fully load
+            page.wait_for_timeout(2000)
             
-            # Extract API credentials
-            # This is a simplified example - actual implementation would need
-            # to navigate the specific TikTok Business UI
-            api_key = page.locator('[data-testid="api-key"]').input_value()
-            app_secret = page.locator('[data-testid="app-secret"]').input_value()
+            # Extract cookies from browser context
+            self._emit_event("flow_run", {"step": "extracting_cookies"})
+            cookies = context.cookies()
+            
+            # Find required cookies
+            session_id = None
+            tt_chain_token = None
+            cookie_dict = {}
+            
+            for cookie in cookies:
+                cookie_dict[cookie["name"]] = cookie["value"]
+                if cookie["name"] == "sessionid":
+                    session_id = cookie["value"]
+                elif cookie["name"] == "tt_chain_token":
+                    tt_chain_token = cookie["value"]
+            
+            if not session_id:
+                raise RuntimeError("Failed to extract sessionid cookie")
+            
+            self._emit_event("flow_run", {
+                "step": "cookies_extracted",
+                "cookie_count": len(cookies),
+                "has_sessionid": bool(session_id),
+                "has_tt_chain_token": bool(tt_chain_token)
+            })
+            
+            # Try to extract username from page
+            username = self.config.get("username", "")
+            if not username:
+                try:
+                    # Try to get username from profile link or data attribute
+                    username_element = page.locator('[data-e2e="profile-icon"]').first
+                    if username_element:
+                        username_href = username_element.get_attribute("href")
+                        if username_href and "/@" in username_href:
+                            username = username_href.split("/@")[1].split("?")[0]
+                except Exception:
+                    pass
+            
+            if not username:
+                username = "tiktok_user"  # Fallback username
+            
+            self._emit_event("flow_run", {"step": "username_extracted", "username": username})
+            
+            # Get storage state for profile reuse
+            storage_state = context.storage_state()
             
             return {
-                "api_key": api_key,
-                "app_secret": app_secret,
-                "app_id": self.config["app_id"]
+                "sessionid": session_id,
+                "tt_chain_token": tt_chain_token,
+                "cookies": cookie_dict,
+                "storage_state": storage_state,
+                "username": username
             }
             
         except Exception as e:
-            raise RuntimeError(f"TikTok credential flow failed: {e}")
+            raise RuntimeError(f"TikTok login flow failed: {e}")
     
     def persist(self, credentials: Dict[str, Any]) -> Dict[str, Any]:
         """Persist TikTok credentials."""
         self._emit_event("flow_persist", {"step": "saving_credentials"})
         
-        # Save API key to secrets file
-        api_key = credentials.get("api_key")
-        if api_key:
-            key_path = "secrets/tiktok_api_key.txt"
-            if atomic_write_file(key_path, api_key):
-                self.result.secret_files[key_path] = api_key
+        username = credentials.get("username", "tiktok_user")
+        session_id = credentials.get("sessionid")
+        tt_chain_token = credentials.get("tt_chain_token")
+        storage_state = credentials.get("storage_state")
+        cookies = credentials.get("cookies", {})
         
-        # Save app secret to secrets file
-        app_secret = credentials.get("app_secret")
-        if app_secret:
-            secret_path = "secrets/tiktok_app_secret.txt"
-            if atomic_write_file(secret_path, app_secret):
-                self.result.secret_files[secret_path] = app_secret
+        if not session_id:
+            raise RuntimeError("No sessionid in credentials")
+        
+        # Save sessionid to configured path
+        session_path = str(self.session_file) if self.session_file else self.config.get("session_id_path", "secrets/tiktok_session.txt")
+        if atomic_write_file(session_path, session_id):
+            self.result.secret_files[session_path] = session_id
+            self._emit_event("flow_persist", {"step": "sessionid_saved", "path": session_path})
+        else:
+            raise RuntimeError(f"Failed to write sessionid to {session_path}")
+        
+        # Save tt_chain_token if available
+        if tt_chain_token:
+            token_path = "secrets/tiktok_tt_chain_token.txt"
+            if atomic_write_file(token_path, tt_chain_token):
+                self.result.secret_files[token_path] = tt_chain_token
+                self._emit_event("flow_persist", {"step": "tt_chain_token_saved", "path": token_path})
+        
+        # Save full cookie dictionary as JSON for reference
+        cookies_json_path = "secrets/tiktok_cookies.json"
+        cookies_json_content = json.dumps(cookies, indent=2)
+        if atomic_write_file(cookies_json_path, cookies_json_content):
+            self.result.secret_files[cookies_json_path] = cookies_json_content
+            self._emit_event("flow_persist", {"step": "cookies_json_saved", "path": cookies_json_path})
+        
+        # Determine profile directory used for storage state
+        # First priority: use prepared profile directory from prepare()
+        if self.profile_directory:
+            profile_dir = self.profile_directory
+            # If profile_dir is just "profiles/tiktok", add username subdirectory
+            if profile_dir.name.lower() == "tiktok" or str(profile_dir).endswith("profiles/tiktok"):
+                profile_dir = profile_dir / username
+        else:
+            # Fallback: use config or create default
+            profile_dir_config = self.config.get("profile_dir")
+            if profile_dir_config:
+                profile_dir = Path(profile_dir_config)
+                if "{username}" in str(profile_dir):
+                    profile_dir = Path(str(profile_dir).format(username=username))
+                elif profile_dir.name.lower() == "tiktok" or str(profile_dir).endswith("profiles/tiktok"):
+                    profile_dir = profile_dir / username
+            else:
+                profile_dir = Path("profiles") / "tiktok" / username
+        
+        try:
+            profile_dir.mkdir(parents=True, exist_ok=True)
+            storage_state_file = profile_dir / "storage_state.json"
+            storage_state_content = json.dumps(storage_state or {}, indent=2)
+            if atomic_write_file(str(storage_state_file), storage_state_content):
+                self.result.secret_files[str(storage_state_file)] = storage_state_content
+                self._emit_event("flow_persist", {"step": "storage_state_saved", "path": str(storage_state_file)})
+        except Exception as e:
+            logger.warning(f"Failed to save storage state: {e}")
+        
+        # Validate cookies by making a test request
+        self._emit_event("flow_persist", {"step": "validating_cookies"})
+        if not self._validate_cookies(session_id, tt_chain_token):
+            logger.warning("Cookie validation failed, but credentials were saved")
         
         # Prepare config updates
         config_updates = {
             "upload": {
                 "tiktok": {
-                    "app_id": credentials["app_id"],
-                    "api_key_path": "secrets/tiktok_api_key.txt",
-                    "app_secret_path": "secrets/tiktok_app_secret.txt",
-                    "enabled": True
+                    "username": username,
+                    "session_id_path": session_path,
+                    "profile_dir": str(profile_dir),
+                    "enabled": True,
+                    # Clear password from config after successful login
+                    "password": ""
                 }
             }
         }
         
         self._emit_event("flow_persist", {"step": "config_prepared"})
         return config_updates
+    
+    def _validate_cookies(self, session_id: str, tt_chain_token: Optional[str] = None) -> bool:
+        """
+        Validate captured cookies by making a test request to TikTok.
+        
+        Args:
+            session_id: Session ID to validate
+            tt_chain_token: Optional TikTok chain token
+            
+        Returns:
+            True if cookies are valid, False otherwise
+        """
+        import requests
+        
+        try:
+            # Make a simple request to TikTok's API to check if session is valid
+            # Using the user info endpoint
+            headers = {
+                "User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36",
+            }
+            cookies = {
+                "sessionid": session_id
+            }
+            if tt_chain_token:
+                cookies["tt_chain_token"] = tt_chain_token
+            
+            # Try to access a page that requires authentication
+            response = requests.get(
+                "https://www.tiktok.com/api/user/detail/",
+                headers=headers,
+                cookies=cookies,
+                timeout=10
+            )
+            
+            # If we get a response without error, cookies are likely valid
+            return response.status_code in [200, 302]
+            
+        except Exception as e:
+            logger.debug(f"Cookie validation request failed: {e}")
+            return False
 
 
 class FacebookCredentialFlow(CredentialFlow):

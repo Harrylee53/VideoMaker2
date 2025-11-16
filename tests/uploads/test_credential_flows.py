@@ -223,97 +223,247 @@ class TestYouTubeOAuthFlow:
 
 
 class TestTikTokCredentialFlow:
-    """Test TikTok credential flow."""
+    """Test TikTok credential flow for consumer login with cookie capture."""
     
     def test_flow_initialization(self):
         """Test TikTok flow initialization."""
-        config = {"app_id": "test_app_id"}
+        config = {"username": "test_user"}
         flow = TikTokCredentialFlow(config)
         
         assert flow.platform == "tiktok"
         assert flow.config == config
-        assert flow.login_url == "https://business.tiktok.com/"
+        assert flow.login_url == "https://www.tiktok.com/login"
     
-    def test_prepare_success(self):
+    def test_prepare_success(self, tmp_path):
         """Test successful preparation."""
-        config = {"app_id": "test_app_id"}
+        config = {
+            "username": "test_user",
+            "session_id_path": str(tmp_path / "secrets" / "tiktok_session.txt"),
+            "profile_dir": str(tmp_path / "profiles" / "tiktok")
+        }
         flow = TikTokCredentialFlow(config)
         
         result = flow.prepare()
         
         assert result is True
+        assert flow.prepare_called
+        assert flow.session_file == Path(config["session_id_path"])
+        assert flow.profile_directory == Path(config["profile_dir"])
     
-    def test_prepare_missing_config(self):
-        """Test preparation with missing configuration."""
-        config = {}  # Missing app_id
+    def test_prepare_creates_directories(self, tmp_path):
+        """Test preparation creates required directories."""
+        session_path = tmp_path / "nested" / "secrets" / "tiktok_session.txt"
+        profile_dir = tmp_path / "profiles" / "tiktok" / "user"
+        config = {
+            "session_id_path": str(session_path),
+            "profile_dir": str(profile_dir)
+        }
         flow = TikTokCredentialFlow(config)
         
         result = flow.prepare()
         
-        assert result is False
-        assert "Missing required field: app_id" in flow.result.error_message
+        assert result is True
+        assert session_path.parent.exists()
+        assert profile_dir.exists()
     
-    def test_run_success(self):
-        """Test successful credential retrieval."""
-        config = {"app_id": "test_app_id"}
+    def test_run_success_with_cookies(self, tmp_path):
+        """Test successful login with cookie extraction."""
+        config = {
+            "username": "test_user",
+            "session_id_path": str(tmp_path / "secrets" / "tiktok_session.txt"),
+            "profile_dir": str(tmp_path / "profiles" / "tiktok")
+        }
         flow = TikTokCredentialFlow(config)
+        flow.prepare()
         
         # Mock browser page and context
         mock_page = Mock()
         mock_context = Mock()
         
-        # Mock login completion
-        mock_page.wait_for_selector = Mock()
+        # Mock navigation and login detection
+        mock_page.goto = Mock()
         mock_page.wait_for_load_state = Mock()
+        mock_page.wait_for_timeout = Mock()
+        mock_page.url = "https://www.tiktok.com/foryou"
         
-        # Mock API credential extraction
-        mock_api_key_locator = Mock()
-        mock_api_key_locator.input_value.return_value = "test_api_key"
-        mock_app_secret_locator = Mock()
-        mock_app_secret_locator.input_value.return_value = "test_app_secret"
+        # Mock successful login detection
+        mock_page.wait_for_selector = Mock()
         
-        mock_page.locator.side_effect = lambda selector: {
-            '[data-testid="api-key"]': mock_api_key_locator,
-            '[data-testid="app-secret"]': mock_app_secret_locator
-        }[selector]
+        # Mock cookie extraction
+        mock_cookies = [
+            {"name": "sessionid", "value": "test_session_123", "domain": ".tiktok.com"},
+            {"name": "tt_chain_token", "value": "test_token_456", "domain": ".tiktok.com"},
+            {"name": "other_cookie", "value": "other_value", "domain": ".tiktok.com"}
+        ]
+        mock_context.cookies.return_value = mock_cookies
+        
+        # Mock storage state
+        mock_storage_state = {
+            "cookies": mock_cookies,
+            "origins": []
+        }
+        mock_context.storage_state.return_value = mock_storage_state
+        
+        # Mock username extraction
+        mock_username_element = Mock()
+        mock_username_element.get_attribute.return_value = "/@test_user?lang=en"
+        mock_page.locator.return_value.first = mock_username_element
         
         result = flow.run(mock_page, mock_context)
         
-        assert result["api_key"] == "test_api_key"
-        assert result["app_secret"] == "test_app_secret"
-        assert result["app_id"] == "test_app_id"
+        assert result["sessionid"] == "test_session_123"
+        assert result["tt_chain_token"] == "test_token_456"
+        assert result["username"] == "test_user"
+        assert "cookies" in result
+        assert "storage_state" in result
+        assert result["cookies"]["sessionid"] == "test_session_123"
     
-    def test_persist_success(self):
+    def test_run_missing_sessionid(self, tmp_path):
+        """Test run fails when sessionid cookie is missing."""
+        config = {
+            "session_id_path": str(tmp_path / "secrets" / "tiktok_session.txt"),
+            "profile_dir": str(tmp_path / "profiles" / "tiktok")
+        }
+        flow = TikTokCredentialFlow(config)
+        flow.prepare()
+        
+        # Mock browser page and context
+        mock_page = Mock()
+        mock_context = Mock()
+        
+        # Mock navigation and login
+        mock_page.goto = Mock()
+        mock_page.wait_for_load_state = Mock()
+        mock_page.wait_for_selector = Mock()
+        mock_page.wait_for_timeout = Mock()
+        
+        # Mock cookies without sessionid
+        mock_cookies = [
+            {"name": "other_cookie", "value": "other_value", "domain": ".tiktok.com"}
+        ]
+        mock_context.cookies.return_value = mock_cookies
+        
+        with pytest.raises(RuntimeError, match="Failed to extract sessionid cookie"):
+            flow.run(mock_page, mock_context)
+    
+    def test_run_login_timeout(self, tmp_path):
+        """Test run fails on login timeout."""
+        config = {
+            "session_id_path": str(tmp_path / "secrets" / "tiktok_session.txt"),
+            "profile_dir": str(tmp_path / "profiles" / "tiktok")
+        }
+        flow = TikTokCredentialFlow(config)
+        flow.prepare()
+        
+        # Mock browser page and context
+        mock_page = Mock()
+        mock_context = Mock()
+        
+        # Mock navigation
+        mock_page.goto = Mock()
+        mock_page.wait_for_load_state = Mock()
+        mock_page.url = "https://www.tiktok.com/login"
+        
+        # Mock login timeout - selector never appears
+        mock_page.wait_for_selector.side_effect = Exception("Timeout")
+        
+        with pytest.raises(RuntimeError, match="Login timeout"):
+            flow.run(mock_page, mock_context)
+    
+    @patch('uploads.credential_flows.atomic_write_file')
+    @patch('requests.get')
+    def test_persist_success(self, mock_get, mock_atomic_write):
         """Test successful credential persistence."""
-        config = {"app_id": "test_app_id"}
+        config = {
+            "session_id_path": "secrets/tiktok_session.txt",
+            "profile_dir": "profiles/tiktok/test_user"
+        }
         flow = TikTokCredentialFlow(config)
         
         credentials = {
-            "api_key": "test_api_key",
-            "app_secret": "test_app_secret",
-            "app_id": "test_app_id"
+            "sessionid": "test_session_123",
+            "tt_chain_token": "test_token_456",
+            "cookies": {
+                "sessionid": "test_session_123",
+                "tt_chain_token": "test_token_456"
+            },
+            "storage_state": {
+                "cookies": [],
+                "origins": []
+            },
+            "username": "test_user"
         }
         
-        with tempfile.TemporaryDirectory() as temp_dir:
-            with patch('uploads.credential_flows.Path') as mock_path:
-                mock_path.return_value = Path(temp_dir)
-                
-                result = flow.persist(credentials)
-                
-                # Verify config updates
-                assert "upload" in result
-                assert "tiktok" in result["upload"]
-                assert result["upload"]["tiktok"]["enabled"] is True
-                assert result["upload"]["tiktok"]["app_id"] == "test_app_id"
-                
-                # Verify secret files were created
-                api_key_file = Path(temp_dir) / "tiktok_api_key.txt"
-                app_secret_file = Path(temp_dir) / "tiktok_app_secret.txt"
-                
-                assert api_key_file.exists()
-                assert api_key_file.read_text() == "test_api_key"
-                assert app_secret_file.exists()
-                assert app_secret_file.read_text() == "test_app_secret"
+        # Mock atomic_write_file to always succeed
+        mock_atomic_write.return_value = True
+        
+        # Mock cookie validation
+        mock_response = Mock()
+        mock_response.status_code = 200
+        mock_get.return_value = mock_response
+        
+        result = flow.persist(credentials)
+        
+        # Verify config updates
+        assert "upload" in result
+        assert "tiktok" in result["upload"]
+        assert result["upload"]["tiktok"]["enabled"] is True
+        assert result["upload"]["tiktok"]["username"] == "test_user"
+        assert result["upload"]["tiktok"]["session_id_path"] == "secrets/tiktok_session.txt"
+        assert result["upload"]["tiktok"]["profile_dir"] == "profiles/tiktok/test_user"
+        assert result["upload"]["tiktok"]["password"] == ""
+        
+        # Verify atomic_write_file was called for each secret/storage file
+        assert mock_atomic_write.call_count >= 4  # sessionid, tt_chain_token, cookies.json, storage state
+        
+        # Verify secret files were tracked
+        assert config["session_id_path"] in flow.result.secret_files
+    
+    @patch('uploads.credential_flows.atomic_write_file')
+    def test_persist_missing_sessionid(self, mock_atomic_write, tmp_path):
+        """Test persistence fails with missing sessionid."""
+        config = {
+            "session_id_path": str(tmp_path / "secrets" / "tiktok_session.txt"),
+            "profile_dir": str(tmp_path / "profiles" / "tiktok")
+        }
+        flow = TikTokCredentialFlow(config)
+        
+        credentials = {
+            "username": "test_user",
+            "cookies": {}
+        }
+        
+        with pytest.raises(RuntimeError, match="No sessionid in credentials"):
+            flow.persist(credentials)
+    
+    @patch('uploads.credential_flows.atomic_write_file')
+    @patch('requests.get')
+    def test_persist_with_cookie_validation_failure(self, mock_get, mock_atomic_write, tmp_path):
+        """Test persistence continues even if cookie validation fails."""
+        config = {
+            "session_id_path": str(tmp_path / "secrets" / "tiktok_session.txt"),
+            "profile_dir": str(tmp_path / "profiles" / "tiktok")
+        }
+        flow = TikTokCredentialFlow(config)
+        
+        credentials = {
+            "sessionid": "test_session_123",
+            "cookies": {"sessionid": "test_session_123"},
+            "storage_state": {"cookies": [], "origins": []},
+            "username": "test_user"
+        }
+        
+        # Mock atomic_write_file to succeed
+        mock_atomic_write.return_value = True
+        
+        # Mock cookie validation to fail
+        mock_get.side_effect = Exception("Network error")
+        
+        # Should still succeed and return config updates
+        result = flow.persist(credentials)
+        
+        assert "upload" in result
+        assert "tiktok" in result["upload"]
 
 
 class TestFacebookCredentialFlow:
