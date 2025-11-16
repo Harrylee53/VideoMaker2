@@ -101,14 +101,34 @@ python main.py --upload-history
 
 Upload settings are stored in `config/UploadConfig.toml` (modular config) or `config.toml` (legacy).
 
+### Automated Credential Setup
+
+**NEW:** Instead of manually obtaining API keys and tokens, use the automated credential flows:
+
+1. **Install Playwright:**
+   ```bash
+   pip install playwright
+   playwright install chromium
+   ```
+
+2. **Run the GUI and click "Connect / OAuth…"** for each platform you want to use
+
+3. **Follow the browser-based authentication flow** - credentials are automatically extracted and saved
+
+For complete instructions, see **[Credential Automation Guide](docs/CREDENTIAL_AUTOMATION.md)**.
+
+### Configuration Reference
+
 Each platform supports:
 
 ```toml
 [youtube]
 enabled = true
-api_key_path = "secrets/youtube_api_key.txt"
-client_id = "..."
-client_secret = "..."
+client_id = "your_client_id.apps.googleusercontent.com"
+client_secret = "your_client_secret"
+refresh_token_path = "secrets/youtube_refresh_token.txt"
+channel_id = ""  # Populated by automation
+channel_title = ""  # Populated by automation
 output_profile = "youtube_1080p"
 visibility = "unlisted"
 schedule_offset_minutes = 0
@@ -118,7 +138,9 @@ category = "Entertainment"
 
 [tiktok]
 enabled = true
+username = ""  # Populated by automation
 session_id_path = "secrets/tiktok_session.txt"
+profile_dir = "profiles/tiktok"
 output_profile = "tiktok_1080x1920"
 visibility = "public"
 schedule_offset_minutes = 60
@@ -127,24 +149,38 @@ retry_limit = 3
 [instagram]
 enabled = false
 auth_token_path = "secrets/instagram_auth_token.txt"
+business_account_id = ""  # Populated by automation
+username = ""  # Populated by automation
 output_profile = "instagram_1080x1350"
 visibility = "public"
 
 [facebook]
 enabled = false
+app_id = ""  # Populated by automation
+app_secret_path = "secrets/facebook_app_secret.txt"
+page_id = ""  # Populated by automation or configured manually
+page_name = ""  # Populated by automation
 access_token_path = "secrets/facebook_access_token.txt"
 visibility = "EVERYONE"
 ```
 
 ### Schedule Timestamps
 
-The `schedule_offset_minutes` setting converts to absolute upload times:
+You can schedule uploads using either:
+
+1. **Legacy offsets**: `schedule_offset_minutes` (for backward compatibility)
+2. **ISO datetime strings**: `schedule_datetime = "2024-12-25T14:30"`
+
+The workflow prioritizes `schedule_datetime` when present. If only `schedule_offset_minutes` is set, it converts to an absolute timestamp:
 
 ```python
-schedule_time = now + timedelta(minutes=schedule_offset_minutes)
+if schedule_datetime:
+    schedule_time = datetime.fromisoformat(schedule_datetime)
+else:
+    schedule_time = now + timedelta(minutes=schedule_offset_minutes)
 ```
 
-Example: `schedule_offset_minutes = 60` means upload 1 hour from now.
+Example: `schedule_datetime = "2024-12-25T14:30"` schedules the upload for December 25, 2024 at 14:30 local time. `schedule_offset_minutes = 60` schedules the upload 1 hour from now.
 
 ## Python API
 
@@ -364,11 +400,20 @@ pytest tests/test_upload_workflow_integration.py -v
 
 ## Troubleshooting
 
+### Credential Issues
+
+If uploads fail due to authentication:
+1. **Run credential automation again** - Click "Connect / OAuth…" in the GUI
+2. **Check secret files exist** - Verify files in `secrets/` directory
+3. **Check token expiration** - Tokens may need periodic refresh
+4. **See detailed guide** - [Credential Automation Guide](docs/CREDENTIAL_AUTOMATION.md)
+
 ### Uploads Not Queuing
 
 1. Check if platforms are enabled: `python main.py --upload-history`
 2. Check config: `config/UploadConfig.toml` or `config.toml` for enabled flags
 3. Check logs for metadata extraction errors
+4. Verify credentials are set up correctly
 
 ### Videos Not Found
 
@@ -386,4 +431,4 @@ Workflow searches for most recent `.mp4` in `results/{subreddit}/`. Verify:
 
 ### Platform-Specific Issues
 
-See `uploads/README.md` for platform-specific troubleshooting.
+See `uploads/README.md` and [Credential Automation Guide](docs/CREDENTIAL_AUTOMATION.md) for platform-specific troubleshooting.

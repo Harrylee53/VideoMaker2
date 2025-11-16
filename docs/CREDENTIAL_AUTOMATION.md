@@ -1,116 +1,613 @@
-# Credential Automation System
+# Credential Automation Guide
 
 ## Overview
 
-The Credential Automation System provides a centralized orchestration framework for browser-driven credential retrieval across multiple platforms. It offers consistent persistence, error handling, and progress reporting while maintaining thread safety and performance.
+The Credential Automation System provides **automated browser-driven credential retrieval** for all supported upload platforms. Instead of manually copying and pasting API keys, tokens, and credentials from various platform dashboards, you can use the automated flows to handle authentication directly from the GUI or CLI.
 
-## Architecture
+This guide covers:
+- **Prerequisites**: What you need before starting
+- **How to use the automated flows**: Step-by-step GUI and CLI usage
+- **Platform-specific guides**: Detailed instructions for YouTube, TikTok, Instagram, and Facebook
+- **Troubleshooting**: Common issues and solutions
+- **Developer reference**: For those extending the system
 
-### Core Components
+---
 
-#### CredentialAutomationManager
-The main orchestrator that manages credential flows, browser sessions, and event handling.
+## Prerequisites
 
-**Key Features:**
-- Singleton pattern for global access
-- Thread-safe flow execution
-- Browser session management and reuse
-- Event-driven progress reporting
-- Graceful cleanup and cancellation
+Before using credential automation, ensure you have:
 
-#### CredentialFlow (Abstract Base Class)
-Base class for platform-specific credential implementations.
+### 1. Playwright Installation
 
-**Lifecycle Hooks:**
-- `prepare()` - Validate configuration and prerequisites
-- `run(page, context)` - Execute browser automation
-- `persist(credentials)` - Save credentials to storage
+The automation system uses Playwright for browser automation. Install it with:
 
-#### Persistence Helpers
-- `atomic_write_file()` - Atomic file operations with temp files
-- `persist_config_updates()` - Integration with ConfigManager
-
-### Flow Status Tracking
-
-```python
-class CredentialFlowStatus(Enum):
-    PENDING = "pending"
-    PREPARING = "preparing"
-    RUNNING = "running"
-    PERSISTING = "persisting"
-    COMPLETED = "completed"
-    FAILED = "failed"
-    CANCELLED = "cancelled"
+```bash
+pip install playwright
+playwright install chromium
 ```
 
-## Usage Examples
+If you encounter issues, install system dependencies:
 
-### Basic Usage
+```bash
+# Linux
+playwright install-deps
+
+# macOS
+# No additional dependencies usually needed
+
+# Windows
+# Run the installer as Administrator if needed
+```
+
+### 2. Platform Requirements
+
+Each platform has specific prerequisites:
+
+- **YouTube**: Google Cloud project with OAuth2 credentials (client ID and client secret)
+- **TikTok**: Valid TikTok account credentials
+- **Instagram**: Facebook page connected to an Instagram Business Account
+- **Facebook**: Facebook developer app with Graph API access
+
+See the [Platform-Specific Guides](#platform-specific-guides) section for details.
+
+### 3. Headed Mode (Visible Browser)
+
+Most credential flows require a **visible browser window** so you can:
+- Complete login forms
+- Approve OAuth consent screens
+- Handle two-factor authentication (2FA/MFA)
+- Complete CAPTCHAs if prompted
+
+The automation cannot run in headless mode for these flows.
+
+---
+
+## How to Use: GUI Method
+
+The easiest way to set up credentials is through the GUI.
+
+### Step 1: Open the Uploads Tab
+
+1. Launch the GUI:
+   ```bash
+   python GUInew_optimized.py
+   ```
+
+2. Navigate to the **Uploads** tab
+
+### Step 2: Select Your Platform
+
+The Uploads tab shows all four supported platforms:
+- YouTube
+- TikTok
+- Instagram
+- Facebook
+
+Each platform has:
+- **Enable checkbox**: Toggle uploads for this platform
+- **Status indicator**: Shows current credential status
+- **Action buttons**: Manage credentials and connect
+
+### Step 3: Click "Connect / OAuth…"
+
+Click the **"Connect / OAuth…"** button for your desired platform.
+
+A browser window will open automatically. Follow the on-screen instructions:
+
+- **YouTube**: Log in to Google, approve OAuth permissions
+- **TikTok**: Log in to TikTok, complete any verification
+- **Instagram**: Automatically connects via your Facebook page token
+- **Facebook**: Log in to Facebook Developer portal, generate app credentials
+
+### Step 4: Complete Authentication
+
+The automation will guide you through the process:
+- Fill in login forms when prompted
+- Complete 2FA/MFA verification if required
+- Grant permissions on OAuth consent screens
+- Wait for the automation to extract and save credentials
+
+### Step 5: Verify Success
+
+After successful authentication:
+- The status indicator updates to show "Credentials found"
+- The timestamp shows when credentials were last updated
+- You can now enable the platform and start uploading
+
+---
+
+## How to Use: CLI Method
+
+For automation scripts or headless servers, use the CLI.
+
+### Basic CLI Usage
 
 ```python
-from uploads import (
-    CredentialAutomationManager,
-    YouTubeOAuthFlow,
-    get_automation_manager
-)
+from uploads import get_automation_manager, YouTubeOAuthFlow
 
-# Create a YouTube OAuth flow
+# Configure the flow
 config = {
-    "client_id": "your_client_id",
+    "client_id": "your_client_id.apps.googleusercontent.com",
     "client_secret": "your_client_secret"
 }
-flow = YouTubeOAuthFlow(config)
 
-# Get the automation manager and run the flow
+# Create and run the flow
+flow = YouTubeOAuthFlow(config)
 manager = get_automation_manager()
+
 flow_id = manager.run_flow(
     flow,
-    headless=False,  # Show browser for user interaction
-    reuse_browser=False,
-    timeout=300000  # 5 minutes
+    headless=False,  # Must be visible for user interaction
+    timeout=300000   # 5 minutes
 )
 
 # Monitor progress
+import time
 while True:
     result = manager.get_flow_result(flow_id)
     if result and result.status.value in ["completed", "failed", "cancelled"]:
         break
-    
-    for event in manager.get_events():
-        print(f"Event: {event.event_type} - {event.data}")
-    
     time.sleep(0.5)
 
-# Check results
+# Check result
 if result.success:
-    print("Credentials retrieved:", result.credentials)
+    print(f"✅ Success! Credentials saved.")
 else:
-    print("Flow failed:", result.error_message)
+    print(f"❌ Failed: {result.error_message}")
 ```
 
-### Integration with ConfigManager
+---
+
+## Platform-Specific Guides
+
+### YouTube OAuth
+
+**Prerequisites:**
+1. Create a Google Cloud project
+2. Enable YouTube Data API v3
+3. Create OAuth2 credentials (Desktop application type)
+4. Note your client ID and client secret
+
+**Configuration:**
+Add to `config/UploadConfig.toml`:
+```toml
+[youtube]
+enabled = true
+client_id = "your_client_id.apps.googleusercontent.com"
+client_secret = "your_client_secret"
+refresh_token_path = "secrets/youtube_refresh_token.txt"
+```
+
+**Automated Flow:**
+1. Click **"Connect / OAuth…"** for YouTube in the GUI
+2. Browser opens to Google OAuth consent screen
+3. Log in with your Google account
+4. Click **"Allow"** to grant YouTube upload permissions
+5. Automation captures the OAuth callback automatically
+6. Refresh token saved to `secrets/youtube_refresh_token.txt`
+7. Config updated with channel ID and channel title
+
+**Files Created:**
+- `secrets/youtube_refresh_token.txt` - Long-lived refresh token
+
+**What Gets Populated:**
+- `channel_id` - Your YouTube channel ID
+- `channel_title` - Your YouTube channel name
+- `refresh_token_path` - Path to saved refresh token
+
+**Troubleshooting:**
+- **"Invalid client_id"**: Verify your client ID is correct and OAuth credentials are enabled
+- **"Redirect URI mismatch"**: Add `http://localhost:8080/oauth/youtube` to authorized redirect URIs in Google Cloud Console
+- **"Access denied"**: Make sure you clicked "Allow" on the consent screen
+- **Port 8080 in use**: Close other applications using port 8080 or configure a different port
+
+**Manual Fallback:**
+If automation fails, you can manually:
+1. Visit the OAuth URL shown in the error message
+2. Copy the authorization code from the redirect URL
+3. Use the code exchange API manually
+4. Save the refresh token to the configured path
+
+---
+
+### TikTok Session Authentication
+
+**Prerequisites:**
+1. Active TikTok account
+2. Username and password
+
+**Configuration:**
+Add to `config/UploadConfig.toml`:
+```toml
+[tiktok]
+enabled = true
+username = ""  # Will be auto-detected
+session_id_path = "secrets/tiktok_session.txt"
+profile_dir = "profiles/tiktok"
+```
+
+**Automated Flow:**
+1. Click **"Connect / OAuth…"** for TikTok in the GUI
+2. Browser opens to TikTok login page
+3. **You must manually:**
+   - Enter your username/email/phone
+   - Enter your password
+   - Complete SMS/email verification if prompted
+   - Solve any CAPTCHAs
+4. Automation detects successful login
+5. Session cookies extracted and saved
+6. Browser storage state saved for reuse
+7. Username auto-extracted from profile
+
+**Files Created:**
+- `secrets/tiktok_session.txt` - Session ID cookie
+- `secrets/tiktok_tt_chain_token.txt` - TikTok chain token
+- `secrets/tiktok_cookies.json` - Full cookie dictionary
+- `profiles/tiktok/{username}/storage_state.json` - Browser storage state
+
+**What Gets Populated:**
+- `username` - Your TikTok username
+- `session_id_path` - Path to session ID file
+- `profile_dir` - Profile directory for session storage
+
+**Troubleshooting:**
+- **Login timeout**: You have 5 minutes to complete login. Retry if needed.
+- **2FA/SMS verification**: The automation pauses for you to enter verification codes
+- **CAPTCHA required**: Complete the CAPTCHA manually; automation will continue after
+- **Session invalid**: TikTok sessions expire periodically. Re-run the flow to refresh.
+- **Cookies not saved**: Check that `secrets/` directory has write permissions
+
+**Manual Fallback:**
+If automation fails:
+1. Log in to TikTok manually in your browser
+2. Use browser developer tools to extract `sessionid` cookie
+3. Save the cookie value to `secrets/tiktok_session.txt`
+4. Update `username` in config manually
+
+---
+
+### Facebook App Credentials & Page Token
+
+**Prerequisites:**
+1. Facebook developer account
+2. Registered Facebook app
+3. App must have permissions: `pages_manage_posts`, `pages_read_engagement`
+4. Facebook page for posting
+
+**Configuration:**
+Add to `config/UploadConfig.toml`:
+```toml
+[facebook]
+enabled = true
+app_id = ""  # Will be extracted automatically
+app_secret_path = "secrets/facebook_app_secret.txt"
+page_id = ""  # Set if you have multiple pages
+access_token_path = "secrets/facebook_access_token.txt"
+```
+
+**Automated Flow:**
+1. Click **"Connect / OAuth…"** for Facebook in the GUI
+2. Browser opens to Facebook Developers dashboard
+3. **You must manually:**
+   - Log in to your Facebook account
+   - Complete 2FA if prompted
+   - Navigate to your app (or create one)
+4. Automation extracts app ID from the URL
+5. Automation attempts to extract app secret from settings page
+6. Browser navigates to Graph API Explorer
+7. **You must manually:**
+   - Generate a user access token in the Explorer
+   - Grant required permissions
+8. Automation exchanges short-lived token for long-lived (60-day) token
+9. Automation fetches your pages and retrieves page access token
+10. All credentials saved atomically
+
+**Files Created:**
+- `secrets/facebook_app_secret.txt` - App secret
+- `secrets/facebook_access_token.txt` - Page access token
+
+**What Gets Populated:**
+- `app_id` - Your Facebook app ID
+- `page_id` - Your Facebook page ID (auto-selected if you have one page)
+- `page_name` - Your Facebook page name
+- `access_token_updated_at` - ISO timestamp of last token update
+
+**Troubleshooting:**
+- **App secret extraction fails**: If automation can't extract the secret, you'll be prompted to copy it manually from the settings page
+- **No pages found**: Make sure your Facebook account has at least one page
+- **Multiple pages**: Set `page_id` in config to specify which page to use
+- **Missing permissions**: Ensure your app has `pages_manage_posts` and `pages_read_engagement`
+- **Token expired**: Page tokens last 60 days. Re-run the flow to refresh.
+- **2FA delays**: The automation waits up to 5 minutes for you to complete 2FA
+
+**Manual Fallback:**
+If automation fails:
+1. Get app_id and app_secret from https://developers.facebook.com/apps/
+2. Use Graph API Explorer to generate a long-lived page access token
+3. Save app_secret to `secrets/facebook_app_secret.txt`
+4. Save page token to `secrets/facebook_access_token.txt`
+5. Update config with app_id and page_id
+
+---
+
+### Instagram Business Account
+
+**Prerequisites:**
+1. **Facebook automation must be completed first**
+2. Instagram Business Account connected to a Facebook page
+3. Facebook page must have access to Instagram Graph API
+
+**Configuration:**
+Add to `config/UploadConfig.toml`:
+```toml
+[instagram]
+enabled = true
+auth_token_path = "secrets/instagram_auth_token.txt"
+business_account_id = ""  # Will be populated automatically
+```
+
+**Automated Flow:**
+1. **Complete Facebook automation first** (Instagram flow requires Facebook credentials)
+2. Click **"Connect / OAuth…"** for Instagram in the GUI
+3. **No browser interaction needed** - automation uses Facebook credentials
+4. Automation calls Graph API to fetch Instagram business account info
+5. Automation exchanges Facebook page token for Instagram auth token
+6. Token validated against Instagram API
+7. Credentials saved
+
+**Files Created:**
+- `secrets/instagram_auth_token.txt` - Instagram auth token
+
+**What Gets Populated:**
+- `business_account_id` - Instagram business account ID
+- `username` - Instagram username
+- `auth_token_updated_at` - ISO timestamp of last token update
+
+**Troubleshooting:**
+- **"Facebook credentials missing"**: Run Facebook automation first
+- **"No Instagram account connected"**: Connect an Instagram Business Account to your Facebook page
+- **Token validation failed**: Check that your Instagram account has proper permissions
+- **Business account required**: Personal Instagram accounts cannot use the Graph API
+
+**Manual Fallback:**
+If automation fails:
+1. Follow Facebook manual fallback first
+2. Use Graph API to fetch Instagram business account: `GET /{page_id}?fields=connected_instagram_account`
+3. Exchange page token for Instagram token
+4. Save to `secrets/instagram_auth_token.txt`
+
+---
+
+## Configuration Files & Secrets
+
+### Directory Structure
+
+After running credential automation, your project will have:
+
+```
+project/
+├── config/
+│   └── UploadConfig.toml          # Upload configuration
+├── secrets/                        # 🔒 Credential storage
+│   ├── youtube_refresh_token.txt
+│   ├── tiktok_session.txt
+│   ├── tiktok_tt_chain_token.txt
+│   ├── tiktok_cookies.json
+│   ├── facebook_app_secret.txt
+│   ├── facebook_access_token.txt
+│   └── instagram_auth_token.txt
+└── profiles/                       # Browser session storage
+    └── tiktok/
+        └── {username}/
+            └── storage_state.json
+```
+
+**⚠️ Security Note:**
+- The `secrets/` and `profiles/` directories contain sensitive credentials
+- These directories are excluded from version control (`.gitignore`)
+- **Never commit these files to Git**
+- Use environment variables or secret management systems for production deployments
+
+### Secret File Defaults
+
+| Platform | File Path | Purpose |
+|----------|-----------|---------|
+| YouTube | `secrets/youtube_refresh_token.txt` | OAuth refresh token |
+| TikTok | `secrets/tiktok_session.txt` | Session ID cookie |
+| TikTok | `secrets/tiktok_tt_chain_token.txt` | Chain token |
+| TikTok | `secrets/tiktok_cookies.json` | Full cookie set (JSON) |
+| TikTok | `profiles/tiktok/{username}/storage_state.json` | Browser storage |
+| Facebook | `secrets/facebook_app_secret.txt` | App secret |
+| Facebook | `secrets/facebook_access_token.txt` | Page access token |
+| Instagram | `secrets/instagram_auth_token.txt` | Auth token |
+
+### Resetting Credentials
+
+To reset credentials for a platform:
+
+1. **Delete the secret files:**
+   ```bash
+   # YouTube
+   rm secrets/youtube_refresh_token.txt
+   
+   # TikTok
+   rm secrets/tiktok_session.txt secrets/tiktok_tt_chain_token.txt secrets/tiktok_cookies.json
+   rm -rf profiles/tiktok/
+   
+   # Facebook
+   rm secrets/facebook_app_secret.txt secrets/facebook_access_token.txt
+   
+   # Instagram
+   rm secrets/instagram_auth_token.txt
+   ```
+
+2. **Update config** (optional): Clear credential fields in `config/UploadConfig.toml`
+
+3. **Re-run automation**: Use the GUI or CLI to set up credentials again
+
+---
+
+## Logs and Debugging
+
+### Where Logs Are Stored
+
+- **GUI logs**: Shown in real-time in the GUI's log panel and Upload logs window
+- **CLI logs**: Printed to stdout/stderr
+- **Upload history**: Stored in `data/upload_history.json`
+- **Automation events**: Emitted via event callbacks (see Developer Reference)
+
+### Enabling Debug Logging
+
+For detailed automation logs, enable debug mode:
 
 ```python
-from config.manager import ConfigManager
-from utils.playwright_session_manager import get_session_manager
+import logging
+logging.basicConfig(level=logging.DEBUG)
 
-# Initialize managers
-config_manager = ConfigManager()
-config_manager.load()
-
-session_manager = get_session_manager()
-automation_manager = get_automation_manager()
-
-# Set up integration
-automation_manager.set_config_manager(config_manager)
-automation_manager.set_session_manager(session_manager)
-
-# Run flow with automatic config persistence
-flow = YouTubeOAuthFlow(config)
-flow_id = automation_manager.run_flow(flow, reuse_browser=True)
+from uploads import get_automation_manager
+manager = get_automation_manager()
+# Now all automation steps will be logged
 ```
 
+### Common Log Messages
+
+- **"flow_started"**: Automation flow has begun
+- **"flow_preparing"**: Validating configuration and prerequisites
+- **"flow_browser_setup"**: Launching browser
+- **"flow_executing"**: Running platform-specific automation logic
+- **"flow_persisting"**: Saving credentials to disk
+- **"flow_completed"**: Successfully finished
+- **"flow_failed"**: Error occurred (check error_message)
+
+---
+
+## MFA / 2FA Handling
+
+Most platforms support two-factor authentication. The automation handles this gracefully:
+
+### How It Works
+
+1. Automation navigates to the login page
+2. You enter your username/password
+3. Platform prompts for 2FA code (SMS, app, email, etc.)
+4. **You manually enter the code** in the browser window
+5. Automation detects successful login after 2FA completion
+6. Flow continues normally
+
+### Timeouts
+
+- **YouTube OAuth**: 5-minute timeout for completing login + 2FA
+- **TikTok Login**: 5-minute timeout for completing login + 2FA
+- **Facebook Login**: 5-minute timeout for completing login + 2FA
+- **Instagram**: No login required (uses Facebook credentials)
+
+If you need more time, the timeout can be increased in the CLI:
+
+```python
+flow_id = manager.run_flow(flow, timeout=600000)  # 10 minutes
+```
+
+### Troubleshooting 2FA
+
+- **Timeout errors**: Increase the timeout value
+- **2FA not detected**: Make sure you're using the official browser window opened by the automation
+- **Verification loop**: Some platforms may challenge you multiple times; complete all steps
+
+---
+
+## Headless Mode
+
+### When Headless Mode Works
+
+- **Instagram**: Can run headless (uses Graph API, no browser needed)
+
+### When Visible Browser Is Required
+
+- **YouTube**: Must be visible for OAuth consent screen
+- **TikTok**: Must be visible for login form and verification
+- **Facebook**: Must be visible for app navigation and Graph API Explorer
+
+### Disabling Headless Mode
+
+In the GUI, automation always runs in visible mode.
+
+For CLI, explicitly set `headless=False`:
+
+```python
+flow_id = manager.run_flow(flow, headless=False)
+```
+
+---
+
+## Troubleshooting Common Issues
+
+### Browser Launch Failures
+
+**Issue:** "Playwright failed to launch browser"
+
+**Solutions:**
+1. Install Chromium: `playwright install chromium`
+2. Install system dependencies: `playwright install-deps`
+3. Check if port 8080 is available (YouTube OAuth)
+4. Verify you're not in a headless environment (SSH without X11)
+
+### OAuth Callback Issues
+
+**Issue:** "OAuth callback not received"
+
+**Solutions:**
+1. Check firewall settings - allow localhost connections
+2. Verify redirect URI is registered in platform's developer console
+3. Ensure port 8080 is not blocked or in use
+4. Try a different browser profile (`reuse_browser=False`)
+
+### Credential Persistence Failures
+
+**Issue:** "Failed to write credentials to secrets/"
+
+**Solutions:**
+1. Check directory permissions for `secrets/`
+2. Verify available disk space
+3. Ensure no other process is locking the files
+4. Try running with elevated permissions (not recommended for production)
+
+### Timeout Issues
+
+**Issue:** "Flow timeout: Could not detect successful login"
+
+**Solutions:**
+1. Increase timeout value in CLI (default: 5 minutes)
+2. Check internet connection speed
+3. Complete login steps more quickly
+4. Verify platform is not experiencing outages
+
+### Token Validation Failures
+
+**Issue:** "Token validation failed"
+
+**Solutions:**
+1. Check that required permissions are granted
+2. Verify API access is enabled for your account
+3. Re-run automation to regenerate token
+4. Check platform's API status page for outages
+
+---
+
+## Developer Reference
+
+For developers extending the automation system or integrating it into other tools.
+
+### Architecture
+
+**Core Components:**
+
+1. **CredentialAutomationManager**: Singleton orchestrator managing flows, browser sessions, and events
+2. **CredentialFlow**: Abstract base class for platform-specific implementations
+3. **Persistence Helpers**: Atomic file operations and config integration
+
 ### Creating Custom Credential Flows
+
+Extend `CredentialFlow` to add support for new platforms:
 
 ```python
 from uploads.credential_automation import CredentialFlow, CredentialFlowStatus
@@ -122,46 +619,27 @@ class CustomPlatformFlow(CredentialFlow):
     
     def prepare(self) -> bool:
         """Validate configuration and prerequisites."""
-        required_fields = ["api_key", "secret"]
-        for field in required_fields:
-            if not self.config.get(field):
-                self.result.error_message = f"Missing field: {field}"
-                return False
+        # Check required config fields
+        # Create directories
+        # Return True if ready, False otherwise
         return True
     
     def run(self, page: Page, context: BrowserContext) -> dict:
         """Execute browser automation."""
-        # Navigate to login page
-        page.goto("https://platform.com/login")
-        
-        # Fill login form
-        page.fill("#username", self.config["username"])
-        page.fill("#password", self.config["password"])
-        page.click("#login-button")
-        
-        # Wait for successful login
-        page.wait_for_selector("#dashboard", timeout=60000)
-        
-        # Navigate to API credentials page
-        page.goto("https://platform.com/api/credentials")
-        
+        # Navigate to platform
+        # Complete login/OAuth flow
         # Extract credentials
-        api_key = page.input_value("#api-key")
-        api_secret = page.input_value("#api-secret")
-        
-        return {
-            "api_key": api_key,
-            "api_secret": api_secret
-        }
+        # Return credentials dictionary
+        return {"api_key": "...", "api_secret": "..."}
     
     def persist(self, credentials: dict) -> dict:
         """Save credentials to storage."""
         from uploads.credential_automation import atomic_write_file
         
-        # Save API key to secrets file
+        # Save credentials to secrets/
         atomic_write_file("secrets/custom_api_key.txt", credentials["api_key"])
         
-        # Return config updates
+        # Return config updates for ConfigManager
         return {
             "upload": {
                 "custom_platform": {
@@ -172,92 +650,19 @@ class CustomPlatformFlow(CredentialFlow):
         }
 ```
 
-## Platform-Specific Implementations
+### Event System
 
-### YouTube OAuth Flow
-
-Handles OAuth2 authentication for YouTube Data API v3.
-
-**Configuration:**
-```python
-config = {
-    "client_id": "your_client_id.apps.googleusercontent.com",
-    "client_secret": "your_client_secret"
-}
-```
-
-**Process:**
-1. Builds OAuth URL with required scopes
-2. Opens browser for user authentication
-3. Captures authorization code from callback
-4. Exchanges code for refresh token
-5. Saves credentials to secrets file and config
-
-### TikTok Credential Flow
-
-Handles TikTok consumer login with cookie and session capture for uploads. Full details available in [TikTok Credential Flow Implementation](TIKTOK_CREDENTIAL_FLOW.md).
-
-**Configuration:**
-```python
-config = {
-    "username": "",  # Optional - will be extracted from login
-    "session_id_path": "secrets/tiktok_session.txt",
-    "profile_dir": "profiles/tiktok"
-}
-```
-
-**Process:**
-1. Opens TikTok login page (https://www.tiktok.com/login)
-2. Waits for user to complete login (including MFA/SMS verification)
-3. Detects successful login via DOM elements
-4. Extracts session cookies (sessionid, tt_chain_token, etc.)
-5. Captures browser storage state for session reuse
-6. Validates cookies against TikTok API
-7. Saves sessionid and full cookie set to secrets/
-8. Saves storage state to profile directory
-9. Updates config with username and paths
-
-**Key Features:**
-- Supports SMS/email verification (pauses for user input)
-- Automatic username extraction from profile
-- Cookie validation via test requests
-- Profile directory storage for persistent sessions
-- Atomic writes for all secret files
-- Clears plaintext password from config after login
-
-### Facebook OAuth Flow
-
-Handles OAuth2 for Facebook Graph API.
-
-**Configuration:**
-```python
-config = {
-    "app_id": "your_facebook_app_id",
-    "app_secret": "your_facebook_app_secret"
-}
-```
-
-**Process:**
-1. Builds Facebook OAuth URL
-2. Handles user authentication and consent
-3. Captures authorization code
-4. Exchanges for access token
-5. Persists token and configuration
-
-## Event System
-
-The automation system emits structured events throughout the flow lifecycle:
+Subscribe to credential flow events for progress tracking:
 
 ```python
-class CredentialFlowEvent:
-    event_type: str      # e.g., "flow_started", "flow_completed"
-    platform: str        # Platform identifier
-    flow_id: str         # Unique flow identifier
-    timestamp: datetime  # Event timestamp
-    data: dict          # Event-specific data
+def on_credential_event(event):
+    print(f"{event.event_type}: {event.platform} - {event.data}")
+
+manager = get_automation_manager()
+manager.add_event_callback(on_credential_event)
 ```
 
-**Common Event Types:**
+**Event Types:**
 - `flow_started` - Flow execution began
 - `flow_preparing` - Preparation phase
 - `flow_browser_setup` - Browser initialization
@@ -267,236 +672,84 @@ class CredentialFlowEvent:
 - `flow_failed` - Error occurred
 - `flow_cancelled` - User cancellation
 
-## Error Handling
+### Testing
 
-### Error Categories
-
-```python
-class CredentialFlowError:
-    VALIDATION = "validation"      # Configuration errors
-    AUTHENTICATION = "authentication"  # Login failures
-    NETWORK = "network"           # Connection issues
-    PLATFORM = "platform"        # Platform-specific errors
-    EXECUTION = "execution"       # Runtime errors
-```
-
-### Error Recovery
-
-The system provides several error recovery mechanisms:
-
-1. **Automatic Retries** - For transient network errors
-2. **Graceful Degradation** - Continue with partial success
-3. **User Guidance** - Clear error messages and next steps
-4. **Cleanup** - Automatic resource cleanup on failure
-
-## Security Considerations
-
-### Credential Storage
-
-1. **Atomic Writes** - Uses temp files to prevent corruption
-2. **Secrets Directory** - Isolates sensitive files
-3. **File Permissions** - Appropriate access controls
-4. **No In-Memory Storage** - Credentials not retained unnecessarily
-
-### Browser Security
-
-1. **Isolated Contexts** - Each flow gets separate browser context
-2. **Session Cleanup** - Automatic cleanup of cookies and storage
-3. **Headless Options** - Configurable visibility for security
-4. **Timeout Protection** - Prevents hanging browser sessions
-
-## Performance Optimizations
-
-### Lazy Loading
-
-Playwright and browser resources are loaded only when needed:
-
-```python
-def _ensure_playwright_imported(self) -> None:
-    """Lazy import of Playwright modules."""
-    if not self._playwright_imported:
-        from playwright.sync_api import sync_playwright
-        self._playwright_sync = sync_playwright
-        self._playwright_imported = True
-```
-
-### Browser Reuse
-
-Multiple flows can share browser instances when configured:
-
-```python
-# Reuse existing browser session
-flow_id = manager.run_flow(flow, reuse_browser=True)
-```
-
-### Thread Safety
-
-All operations are thread-safe with proper synchronization:
-
-```python
-class CredentialAutomationManager:
-    _instance: Optional["CredentialAutomationManager"] = None
-    _lock = threading.Lock()
-    
-    @classmethod
-    def get_instance(cls) -> CredentialAutomationManager:
-        if cls._instance is None:
-            with cls._lock:
-                if cls._instance is None:
-                    cls._instance = cls()
-        return cls._instance
-```
-
-## Testing
-
-### Unit Tests
-
-Comprehensive test coverage with mocked Playwright objects:
+Run the comprehensive test suite:
 
 ```bash
-# Run credential automation tests
-pytest tests/uploads/test_credential_automation.py
+# All credential automation tests
+pytest tests/uploads/test_credential_automation.py -v
 
-# Run credential flow tests
-pytest tests/uploads/test_credential_flows.py
+# Specific platform
+pytest tests/uploads/test_credential_flows.py::TestYouTubeOAuthFlow -v
+pytest tests/uploads/test_credential_flows.py::TestTikTokCredentialFlow -v
+pytest tests/uploads/test_credential_flows.py::TestFacebookCredentialFlow -v
+pytest tests/uploads/test_credential_flows.py::TestInstagramCredentialFlow -v
 ```
 
-### Test Features
+**Test Features:**
+- Mocked browser interactions (no actual browser required)
+- Atomic file operation testing
+- Error scenario coverage
+- Concurrent execution testing
+- Integration validation
 
-- **Mocked Browser Interactions** - No actual browser required
-- **Atomic File Operations** - Test persistence logic
-- **Error Scenarios** - Verify error handling
-- **Concurrent Execution** - Test thread safety
-- **Integration Tests** - End-to-end validation
+### API Reference
 
-## Configuration
+See existing documentation for detailed API reference:
+- [YouTube OAuth Implementation](../YOUTUBE_OAUTH_IMPLEMENTATION.md)
+- [TikTok Credential Flow](TIKTOK_CREDENTIAL_FLOW.md)
+- [Instagram Credential Flow Implementation](../INSTAGRAM_CREDENTIAL_FLOW_IMPLEMENTATION.md)
 
-### Browser Settings
-
-Configure browser behavior through settings:
-
-```toml
-[settings.playwright]
-reuse_browser = true          # Reuse browser instances
-launch_timeout = 30000       # Launch timeout (ms)
-headless = false            # Default headless mode
-```
-
-### Platform Configuration
-
-Each platform has specific configuration in UploadConfig.toml:
-
-```toml
-[upload.youtube]
-enabled = true
-client_id = "your_client_id"
-client_secret = "your_client_secret"
-refresh_token_path = "secrets/youtube_refresh_token.txt"
-
-[upload.tiktok]
-enabled = true
-username = "your_username"
-session_id_path = "secrets/tiktok_session.txt"
-profile_dir = "profiles/tiktok"
-password = ""  # Will be cleared automatically after login
-
-```
-
-## Troubleshooting
-
-### Common Issues
-
-1. **Browser Launch Failures**
-   - Check Playwright installation: `playwright install chromium`
-   - Verify system dependencies
-   - Check headless/headed mode settings
-
-2. **OAuth Callback Issues**
-   - Ensure callback URLs match configuration
-   - Check firewall/proxy settings
-   - Verify redirect URI registration
-
-3. **Credential Persistence Failures**
-   - Check directory permissions for secrets/
-   - Verify ConfigManager integration
-   - Check available disk space
-
-4. **Timeout Issues**
-   - Increase timeout values for slow networks
-   - Check system resource utilization
-   - Verify platform availability
-
-### Debug Mode
-
-Enable detailed logging for troubleshooting:
-
-```python
-import logging
-logging.basicConfig(level=logging.DEBUG)
-
-# Enable verbose flow events
-def debug_event_callback(event):
-    print(f"DEBUG: {event.event_type} - {event.data}")
-
-flow.set_event_callback(debug_event_callback)
-```
+---
 
 ## Best Practices
 
-1. **Configuration Management**
-   - Store sensitive values in secrets/ directory
-   - Use environment variables for deployment
-   - Regularly rotate credentials
+### Security
 
-2. **Error Handling**
-   - Always check flow results
-   - Implement user-friendly error messages
-   - Provide clear recovery instructions
+1. **Never commit secrets:** Ensure `.gitignore` excludes `secrets/` and `profiles/`
+2. **Rotate credentials regularly:** Re-run automation flows periodically to refresh tokens
+3. **Use environment variables:** For production, inject credentials via env vars instead of files
+4. **Limit permissions:** Grant only required OAuth scopes/permissions
+5. **Audit access:** Review platform API access logs regularly
 
-3. **Performance**
-   - Reuse browser instances when possible
-   - Set appropriate timeouts
-   - Clean up resources properly
+### Performance
 
-4. **Security**
-   - Never log credentials
-   - Use atomic file operations
-   - Implement proper access controls
+1. **Reuse browser sessions:** Enable `reuse_browser=True` for multiple flows
+2. **Set appropriate timeouts:** Balance between user convenience and resource usage
+3. **Clean up sessions:** Call `manager.cleanup()` when done to release resources
 
-## Migration Guide
+### Reliability
 
-### From Manual Credential Setup
+1. **Handle errors gracefully:** Always check `result.success` before proceeding
+2. **Implement retries:** Use retry logic for transient network errors
+3. **Monitor token expiration:** Set up alerts for expiring tokens
+4. **Test in staging:** Validate automation with test accounts before production use
 
-1. **Identify Current Process**
-   - Document existing credential retrieval
-   - Note manual steps and requirements
+---
 
-2. **Create Custom Flow**
-   - Implement CredentialFlow subclass
-   - Map manual steps to automation
+## Related Documentation
 
-3. **Test Thoroughly**
-   - Use staging environments
-   - Test error scenarios
-   - Verify persistence
+- [Upload Workflow Integration](../UPLOAD_WORKFLOW_INTEGRATION.md) - End-to-end upload pipeline
+- [Modular Configuration](../MODULAR_CONFIG.md) - Configuration system overview
+- [Upload Configuration Template](../config/templates/UploadConfig.toml) - Config file reference
+- [YouTube OAuth Implementation](../YOUTUBE_OAUTH_IMPLEMENTATION.md) - Technical details for YouTube
+- [TikTok Credential Flow](TIKTOK_CREDENTIAL_FLOW.md) - Technical details for TikTok
+- [Instagram Credential Flow Implementation](../INSTAGRAM_CREDENTIAL_FLOW_IMPLEMENTATION.md) - Technical details for Instagram
 
-4. **Gradual Rollout**
-   - Start with non-production accounts
-   - Monitor for issues
-   - Full deployment after validation
+---
 
-### Integration with Existing Code
+## Getting Help
 
-```python
-# Existing credential checking
-def check_youtube_credentials():
-    config = load_config()
-    if not config.get("youtube", {}).get("refresh_token"):
-        # Launch automation flow
-        manager = get_automation_manager()
-        flow = YouTubeOAuthFlow(config["youtube"])
-        flow_id = manager.run_flow(flow)
-        # Wait for completion and update config
-```
+If you encounter issues not covered in this guide:
 
-This comprehensive system provides a robust foundation for browser-driven credential management across multiple platforms while maintaining security, performance, and usability.
+1. **Check logs:** Enable debug logging to see detailed automation steps
+2. **Review error messages:** Error messages include category and actionable information
+3. **Search documentation:** Use your editor's search to find relevant sections
+4. **Test with manual methods:** Use manual fallback steps to isolate automation issues
+5. **Report bugs:** If automation consistently fails, file a bug report with logs
+
+---
+
+**Last Updated:** November 2024  
+**Version:** 2.0 (Multi-platform credential automation with GUI integration)
