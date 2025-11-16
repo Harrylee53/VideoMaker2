@@ -1050,3 +1050,298 @@ class FacebookCredentialFlow(CredentialFlow):
         
         self._emit_event("flow_persist", {"step": "config_prepared"})
         return config_updates
+
+
+class InstagramCredentialFlow(CredentialFlow):
+    """
+    Instagram credential flow that leverages existing Facebook credentials.
+    
+    Retrieves Instagram business account information using the Facebook Graph API
+    and obtains long-lived access tokens for Instagram content publishing.
+    
+    This flow assumes Facebook app credentials and page tokens already exist.
+    """
+    
+    def __init__(self, config: Dict[str, Any]):
+        super().__init__("instagram", config)
+        self.graph_api_version = "v18.0"
+        self.graph_api_url = f"https://graph.facebook.com/{self.graph_api_version}"
+        self.prepare_called = False
+        self.auth_token_file: Optional[Path] = None
+        self.facebook_config: Dict[str, Any] = {}
+    
+    def prepare(self) -> bool:
+        """Prepare Instagram credential flow."""
+        self.prepare_called = True
+        self._emit_event("flow_prepare", {"step": "validating_config"})
+        
+        # Ensure auth_token directory exists
+        auth_token_path_str = self.config.get("auth_token_path", "secrets/instagram_auth_token.txt")
+        self.auth_token_file = Path(auth_token_path_str)
+        try:
+            self.auth_token_file.parent.mkdir(parents=True, exist_ok=True)
+        except Exception as e:
+            self.result.error_message = f"Failed to create auth token directory: {e}"
+            self.result.error_category = "file_system"
+            return False
+        
+        # Ensure secrets directory exists
+        try:
+            Path("secrets").mkdir(parents=True, exist_ok=True)
+        except Exception as e:
+            self.result.error_message = f"Failed to create secrets directory: {e}"
+            self.result.error_category = "file_system"
+            return False
+        
+        self._emit_event("flow_prepare", {"step": "config_validated"})
+        return True
+    
+    def run(self, page: Page, context: BrowserContext) -> Dict[str, Any]:
+        """
+        Execute Instagram credential flow.
+        
+        This flow retrieves Instagram business account information from the
+        Facebook Graph API using existing Facebook credentials.
+        """
+        import datetime
+        
+        self._emit_event("flow_run", {"step": "loading_facebook_credentials"})
+        
+        # Load Facebook credentials from the config or files
+        # The Facebook flow should have already set these up
+        from config.manager import ConfigManager
+        from utils.settings import config_manager as global_config_manager
+        
+        config_manager = global_config_manager
+        if not config_manager:
+            config_manager = ConfigManager()
+            config_manager.load()
+        
+        # Get Facebook configuration
+        upload_config = config_manager.get_module("upload") or {}
+        self.facebook_config = upload_config.get("facebook", {})
+        
+        if not self.facebook_config:
+            raise RuntimeError(
+                "Facebook configuration not found. Please complete Facebook credential automation first."
+            )
+        
+        # Read Facebook credentials
+        app_id = self.facebook_config.get("app_id", "").strip()
+        app_secret_path = self.facebook_config.get("app_secret_path", "secrets/facebook_app_secret.txt")
+        page_access_token_path = self.facebook_config.get("access_token_path", "secrets/facebook_access_token.txt")
+        page_id = self.facebook_config.get("page_id", "").strip()
+        
+        if not app_id:
+            raise RuntimeError("Facebook app_id not configured. Complete Facebook automation first.")
+        
+        if not page_id:
+            raise RuntimeError("Facebook page_id not configured. Complete Facebook automation first.")
+        
+        # Read app_secret from file
+        app_secret = self._read_secret_file(app_secret_path)
+        if not app_secret:
+            raise RuntimeError(f"Facebook app_secret not found at {app_secret_path}")
+        
+        # Read page access token from file
+        page_access_token = self._read_secret_file(page_access_token_path)
+        if not page_access_token:
+            raise RuntimeError(f"Facebook page access token not found at {page_access_token_path}")
+        
+        self._emit_event("flow_run", {"step": "facebook_credentials_loaded"})
+        
+        # Fetch connected Instagram account from Facebook page
+        self._emit_event("flow_run", {"step": "fetching_instagram_account"})
+        ig_account = self._fetch_instagram_account(page_id, page_access_token)
+        
+        if not ig_account:
+            raise RuntimeError(
+                "No Instagram business account connected to this Facebook page. "
+                "Connect an Instagram business account to your Facebook page and try again."
+            )
+        
+        ig_business_account_id = ig_account.get("id")
+        ig_username = ig_account.get("username", "")
+        
+        if not ig_business_account_id:
+            raise RuntimeError("Failed to retrieve Instagram business account ID")
+        
+        self._emit_event("flow_run", {
+            "step": "instagram_account_found",
+            "account_id": ig_business_account_id,
+            "username": ig_username
+        })
+        
+        # Attempt to exchange token for a long-lived Instagram token
+        self._emit_event("flow_run", {"step": "exchanging_instagram_token"})
+        instagram_token = self._exchange_for_long_lived_instagram_token(page_access_token, app_secret)
+        
+        if not instagram_token:
+            instagram_token = page_access_token
+        
+        # Validate the token works with Instagram API
+        self._emit_event("flow_run", {"step": "validating_instagram_token"})
+        if not self._validate_instagram_token(ig_business_account_id, instagram_token):
+            raise RuntimeError("Instagram token validation failed. Check permissions.")
+        
+        auth_token_updated_at = datetime.datetime.utcnow().replace(microsecond=0).isoformat() + "Z"
+        
+        return {
+            "business_account_id": ig_business_account_id,
+            "username": ig_username,
+            "auth_token": instagram_token,
+            "auth_token_updated_at": auth_token_updated_at
+        }
+    
+    def _read_secret_file(self, file_path: str) -> str:
+        """Read secret from file."""
+        try:
+            path = Path(file_path)
+            if path.exists():
+                return path.read_text(encoding="utf-8").strip()
+        except Exception as e:
+            logger.debug(f"Failed to read secret file {file_path}: {e}")
+        return ""
+    
+    def _fetch_instagram_account(self, page_id: str, page_access_token: str) -> Optional[Dict[str, Any]]:
+        """
+        Fetch connected Instagram business account from Facebook page.
+        
+        Args:
+            page_id: Facebook page ID
+            page_access_token: Page access token
+            
+        Returns:
+            Dictionary with Instagram account info or None
+        """
+        import requests
+        
+        try:
+            response = requests.get(
+                f"{self.graph_api_url}/{page_id}",
+                params={
+                    "fields": "connected_instagram_account{id,username}",
+                    "access_token": page_access_token
+                },
+                timeout=10
+            )
+            response.raise_for_status()
+            data = response.json()
+            
+            ig_account = data.get("connected_instagram_account")
+            return ig_account
+            
+        except requests.exceptions.RequestException as e:
+            raise RuntimeError(f"Failed to fetch Instagram account from Facebook page: {e}")
+    
+    def _exchange_for_long_lived_instagram_token(self, page_token: str, app_secret: str) -> Optional[str]:
+        """
+        Attempt to exchange page token for a long-lived Instagram token.
+        
+        Note: Instagram uses the page access token directly for API calls.
+        This method is provided for potential future token exchange requirements.
+        
+        Args:
+            page_token: Facebook page access token
+            app_secret: Facebook app secret
+            
+        Returns:
+            Long-lived token or None if exchange not needed/failed
+        """
+        import requests
+        
+        try:
+            response = requests.get(
+                "https://graph.instagram.com/access_token",
+                params={
+                    "grant_type": "ig_exchange_token",
+                    "client_secret": app_secret,
+                    "access_token": page_token
+                },
+                timeout=10
+            )
+            response.raise_for_status()
+            data = response.json()
+            token = data.get("access_token")
+            if token:
+                return token
+        except requests.exceptions.RequestException as e:
+            logger.debug(f"Instagram token exchange failed: {e}")
+        except Exception as e:
+            logger.debug(f"Unexpected error during Instagram token exchange: {e}")
+        
+        return page_token
+    
+    def _validate_instagram_token(self, business_account_id: str, access_token: str) -> bool:
+        """
+        Validate Instagram access token by making a test API call.
+        
+        Args:
+            business_account_id: Instagram business account ID
+            access_token: Access token to validate
+            
+        Returns:
+            True if token is valid, False otherwise
+        """
+        import requests
+        
+        try:
+            # Make a simple API call to verify token works
+            response = requests.get(
+                f"{self.graph_api_url}/{business_account_id}",
+                params={
+                    "fields": "id,username",
+                    "access_token": access_token
+                },
+                timeout=10
+            )
+            response.raise_for_status()
+            data = response.json()
+            
+            # Check if we got valid data
+            return "id" in data and data["id"] == business_account_id
+            
+        except Exception as e:
+            logger.debug(f"Instagram token validation failed: {e}")
+            return False
+    
+    def persist(self, credentials: Dict[str, Any]) -> Dict[str, Any]:
+        """Persist Instagram credentials."""
+        self._emit_event("flow_persist", {"step": "saving_credentials"})
+        
+        business_account_id = credentials.get("business_account_id")
+        username = credentials.get("username", "")
+        auth_token = credentials.get("auth_token")
+        auth_token_updated_at = credentials.get("auth_token_updated_at", "")
+        
+        if not business_account_id:
+            raise RuntimeError("Missing business_account_id in credentials")
+        
+        if not auth_token:
+            raise RuntimeError("Missing auth_token in credentials")
+        
+        # Save auth token to file
+        token_path = str(self.auth_token_file) if self.auth_token_file else "secrets/instagram_auth_token.txt"
+        if atomic_write_file(token_path, auth_token):
+            self.result.secret_files[token_path] = auth_token
+            self._emit_event("flow_persist", {"step": "auth_token_saved", "path": token_path})
+        else:
+            raise RuntimeError(f"Failed to write auth token to {token_path}")
+        
+        # Prepare config updates
+        config_updates = {
+            "upload": {
+                "instagram": {
+                    "business_account_id": business_account_id,
+                    "username": username,
+                    "auth_token_path": token_path,
+                    "auth_token_updated_at": auth_token_updated_at,
+                    "enabled": True,
+                    # Clear password from config if present
+                    "password": ""
+                }
+            }
+        }
+        
+        self._emit_event("flow_persist", {"step": "config_prepared"})
+        return config_updates

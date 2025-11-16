@@ -40,7 +40,8 @@ from uploads.credential_automation import (
 from uploads.credential_flows import (
     YouTubeOAuthFlow,
     TikTokCredentialFlow,
-    FacebookCredentialFlow
+    FacebookCredentialFlow,
+    InstagramCredentialFlow
 )
 
 __all__ = [
@@ -83,6 +84,7 @@ __all__ = [
     "YouTubeOAuthFlow",
     "TikTokCredentialFlow",
     "FacebookCredentialFlow",
-]
+    "InstagramCredentialFlow",
+    ]
 
-__version__ = "1.0.0"
+    __version__ = "1.0.0"

@@ -112,9 +112,11 @@ def get_upload_settings() -> Dict:
         },
         "instagram": {
             "enabled": False,
+            "business_account_id": "",
             "username": "",
             "password": "",
             "auth_token_path": "secrets/instagram_auth_token.txt",
+            "auth_token_updated_at": "",
             "output_profile": "instagram_1080x1350",
             "visibility": "public",
             "schedule_offset_minutes": 0,

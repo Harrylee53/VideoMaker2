@@ -581,6 +581,12 @@ upload_checks = {
         "options": [True, False],
         "explanation": "Enable Instagram uploads",
     },
+    "instagram.business_account_id": {
+        "optional": True,
+        "default": "",
+        "example": "17841400001234567",
+        "explanation": "Instagram business account ID (populated by credential automation)",
+    },
     "instagram.username": {
         "optional": True,
         "default": "",
@@ -598,6 +604,12 @@ upload_checks = {
         "default": "secrets/instagram_auth_token.txt",
         "example": "secrets/instagram_auth_token.txt",
         "explanation": "Path to Instagram authentication token file",
+    },
+    "instagram.auth_token_updated_at": {
+        "optional": True,
+        "default": "",
+        "example": "2024-01-15T10:30:00Z",
+        "explanation": "Timestamp when Instagram auth token was last updated (ISO format)",
     },
     "instagram.output_profile": {
         "optional": True,
