@@ -608,120 +608,441 @@ class TikTokCredentialFlow(CredentialFlow):
 
 class FacebookCredentialFlow(CredentialFlow):
     """
-    Facebook credential flow for Graph API access.
+    Facebook credential flow for Graph API access with app credentials and page token automation.
     
-    Handles OAuth flow for Facebook page/album access.
+    Handles browser-based navigation to developers.facebook.com to extract app credentials,
+    then uses Graph API to obtain a long-lived page access token for video uploads.
     """
     
     def __init__(self, config: Dict[str, Any]):
         super().__init__("facebook", config)
-        self.auth_url = "https://www.facebook.com/v18.0/dialog/oauth"
+        self.developers_url = "https://developers.facebook.com"
+        self.graph_api_version = "v18.0"
+        self.graph_api_url = f"https://graph.facebook.com/{self.graph_api_version}"
         self.prepare_called = False
+        self.app_secret_file: Optional[Path] = None
     
     def prepare(self) -> bool:
         """Prepare Facebook credential flow."""
         self.prepare_called = True
         self._emit_event("flow_prepare", {"step": "validating_config"})
         
-        # Check required configuration
-        required_fields = ["app_id", "app_secret"]
-        for field in required_fields:
-            if not self.config.get(field):
-                self.result.error_message = f"Missing required field: {field}"
-                self.result.error_category = "validation"
-                return False
+        app_secret_path_str = self.config.get("app_secret_path", "secrets/facebook_app_secret.txt")
+        self.app_secret_file = Path(app_secret_path_str)
+        try:
+            self.app_secret_file.parent.mkdir(parents=True, exist_ok=True)
+        except Exception as e:
+            self.result.error_message = f"Failed to create app secret directory: {e}"
+            self.result.error_category = "file_system"
+            return False
         
-        # Ensure secrets directory exists
-        secrets_dir = Path("secrets")
-        secrets_dir.mkdir(exist_ok=True)
+        access_token_path_str = self.config.get("access_token_path", "secrets/facebook_access_token.txt")
+        access_token_path = Path(access_token_path_str)
+        try:
+            access_token_path.parent.mkdir(parents=True, exist_ok=True)
+        except Exception as e:
+            self.result.error_message = f"Failed to create access token directory: {e}"
+            self.result.error_category = "file_system"
+            return False
+        
+        try:
+            Path("secrets").mkdir(parents=True, exist_ok=True)
+        except Exception as e:
+            self.result.error_message = f"Failed to create secrets directory: {e}"
+            self.result.error_category = "file_system"
+            return False
         
         self._emit_event("flow_prepare", {"step": "config_validated"})
         return True
     
     def run(self, page: Page, context: BrowserContext) -> Dict[str, Any]:
         """Execute Facebook credential flow."""
-        self._emit_event("flow_run", {"step": "starting_oauth"})
+        import datetime
         
-        # Build OAuth URL
-        auth_params = {
-            "client_id": self.config["app_id"],
-            "redirect_uri": "http://localhost:8080/fb/callback",
-            "scope": "pages_manage_posts,pages_read_engagement",
-            "response_type": "code"
-        }
-        
-        auth_url = f"{self.auth_url}?" + "&".join([f"{k}={v}" for k, v in auth_params.items()])
-        
-        # Navigate to OAuth URL
-        page.goto(auth_url)
+        self._emit_event("flow_run", {"step": "navigating_to_developers"})
+        page.goto(f"{self.developers_url}/apps")
         page.wait_for_load_state()
         
-        # Wait for user to complete OAuth flow
-        self._emit_event("flow_run", {"step": "waiting_for_user"})
+        try:
+            self._wait_for_login(page)
+            
+            app_id = (self.config.get("app_id") or "").strip()
+            if app_id:
+                self._emit_event("flow_run", {"step": "using_configured_app", "app_id": app_id})
+                page.goto(f"{self.developers_url}/apps/{app_id}/dashboard/")
+                page.wait_for_load_state()
+            else:
+                self._emit_event(
+                    "flow_run",
+                    {
+                        "step": "awaiting_app_selection",
+                        "message": "Select an app (or create one) and open its dashboard to continue."
+                    }
+                )
+                page.wait_for_url("**/apps/*/dashboard/**", timeout=300000)
+                app_id = self._extract_app_id_from_url(page.url)
+                if not app_id:
+                    raise RuntimeError("Could not determine the Facebook app ID from the dashboard URL")
+                self._emit_event("flow_run", {"step": "app_id_extracted", "app_id": app_id})
+            
+            app_secret = (self.config.get("app_secret") or "").strip()
+            if not app_secret and self.app_secret_file and self.app_secret_file.exists():
+                try:
+                    stored_secret = self.app_secret_file.read_text(encoding="utf-8").strip()
+                    if stored_secret:
+                        app_secret = stored_secret
+                        self._emit_event("flow_run", {"step": "app_secret_loaded_from_file"})
+                except Exception:
+                    pass
+            
+            if not app_secret:
+                app_secret = self._retrieve_app_secret_via_ui(page, app_id)
+            
+            if not app_secret:
+                raise RuntimeError("Unable to obtain Facebook app secret")
+            
+            user_token = self._collect_user_access_token(page, app_id)
+            if not user_token:
+                raise RuntimeError("Timed out waiting for a user access token from Graph API Explorer")
+            
+            self._emit_event("flow_run", {"step": "exchanging_user_token"})
+            long_lived_user_token = self._exchange_for_long_lived_user_token(app_id, app_secret, user_token)
+            self._emit_event("flow_run", {"step": "long_lived_user_token_obtained"})
+            
+            pages = self._fetch_user_pages(long_lived_user_token)
+            if not pages:
+                raise RuntimeError("No Facebook pages found for this account. Verify page access and permissions.")
+            
+            sanitized_pages = [
+                {
+                    "id": str(p.get("id", "")),
+                    "name": p.get("name", ""),
+                    "perms": [perm for perm in (p.get("perms") or [])]
+                }
+                for p in pages
+            ]
+            self._emit_event("flow_run", {"step": "pages_fetched", "pages": sanitized_pages})
+            
+            configured_page_id = (self.config.get("page_id") or "").strip()
+            selected_page = None
+            if configured_page_id:
+                selected_page = next((p for p in pages if str(p.get("id")) == configured_page_id), None)
+                if not selected_page:
+                    raise RuntimeError(f"Configured page_id {configured_page_id} not found among accessible pages")
+            elif len(pages) == 1:
+                selected_page = pages[0]
+            else:
+                self._emit_event(
+                    "flow_run",
+                    {
+                        "step": "page_selection_required",
+                        "message": "Multiple pages detected. Specify the desired page_id in the Upload configuration.",
+                        "pages": sanitized_pages
+                    }
+                )
+                raise RuntimeError("Multiple pages found. Set the Facebook page_id in your configuration and retry.")
+            
+            page_id = str(selected_page.get("id"))
+            page_name = selected_page.get("name", "")
+            self._emit_event("flow_run", {"step": "page_selected", "page_id": page_id, "page_name": page_name})
+            
+            required_scopes = {"pages_manage_posts", "pages_read_engagement"}
+            granted_scopes = {str(scope).lower() for scope in (selected_page.get("perms") or [])}
+            missing_scopes = [scope for scope in required_scopes if scope not in granted_scopes]
+            if granted_scopes and missing_scopes:
+                raise RuntimeError(
+                    "The selected page token is missing required permissions: " + ", ".join(missing_scopes)
+                )
+            
+            page_access_token = selected_page.get("access_token")
+            if not page_access_token:
+                page_access_token = self._fetch_page_access_token(page_id, long_lived_user_token)
+            
+            if not page_access_token:
+                raise RuntimeError("Failed to retrieve a page access token from the Graph API")
+            
+            access_token_updated_at = datetime.datetime.utcnow().replace(microsecond=0).isoformat() + "Z"
+            
+            return {
+                "app_id": app_id,
+                "app_secret": app_secret,
+                "page_access_token": page_access_token,
+                "page_id": page_id,
+                "page_name": page_name,
+                "access_token_updated_at": access_token_updated_at
+            }
+        except Exception as e:
+            raise RuntimeError(f"Facebook credential flow failed: {e}")
+    
+    def _wait_for_login(self, page: Page, timeout_seconds: int = 300) -> None:
+        """Wait for Facebook Developers login, emitting MFA instructions as needed."""
+        login_selectors = ['a[href*="/apps"]', 'div[aria-label="Account"]']
+        challenge_selectors = [
+            'input[name="approvals_code"]',
+            'input#approvals_code',
+            'input[name="code"]',
+            '[data-testid="captcha_enter_code"]'
+        ]
+        start_time = time.time()
+        challenge_notified = False
+        
+        while time.time() - start_time < timeout_seconds:
+            if self._cancelled:
+                raise RuntimeError("Facebook credential flow was cancelled")
+            for selector in login_selectors:
+                try:
+                    locator = page.locator(selector)
+                    if locator.count() > 0 and locator.first.is_visible():
+                        self._emit_event("flow_run", {"step": "login_detected", "selector": selector})
+                        self._emit_event("flow_run", {"step": "login_complete"})
+                        return
+                except Exception:
+                    continue
+            if not challenge_notified:
+                for selector in challenge_selectors:
+                    try:
+                        challenge = page.locator(selector)
+                        if challenge.count() > 0 and challenge.first.is_visible():
+                            self._emit_event(
+                                "flow_run",
+                                {
+                                    "step": "mfa_challenge_detected",
+                                    "message": "Two-factor authentication detected. Complete the verification to continue."
+                                }
+                            )
+                            challenge_notified = True
+                            break
+                    except Exception:
+                        continue
+            page.wait_for_timeout(1000)
+        raise RuntimeError("Login timeout: Could not detect successful authentication on developers.facebook.com")
+    
+    def _extract_app_id_from_url(self, url: str) -> str:
+        """Extract Facebook app ID from a dashboard URL."""
+        if "/apps/" not in url:
+            return ""
+        try:
+            return url.split("/apps/")[1].split("/")[0]
+        except Exception:
+            return ""
+    
+    def _retrieve_app_secret_via_ui(self, page: Page, app_id: str) -> str:
+        """Navigate to settings/basic and extract the app secret."""
+        self._emit_event("flow_run", {"step": "navigating_to_settings"})
+        page.goto(f"{self.developers_url}/apps/{app_id}/settings/basic/")
+        page.wait_for_load_state()
+        page.wait_for_timeout(2000)
+        
+        show_button_selectors = [
+            'button:has-text("Show")',
+            'a:has-text("Show")',
+            '[data-testid="app-secret-show-button"]',
+            '[data-testid="app-secret-reveal-button"]'
+        ]
+        for selector in show_button_selectors:
+            try:
+                locator = page.locator(selector)
+                if locator.count() > 0:
+                    locator.first.click()
+                    page.wait_for_timeout(500)
+                    break
+            except Exception:
+                continue
+        
+        secret_selectors = [
+            'input[name="app_secret"]',
+            'input[id="app_secret"]',
+            'input[data-testid="app-secret-value"]',
+            '[data-testid="app-secret-value"]'
+        ]
+        for selector in secret_selectors:
+            try:
+                locator = page.locator(selector)
+                if locator.count() > 0:
+                    try:
+                        value = locator.first.input_value().strip()
+                    except Exception:
+                        value = (locator.first.text_content() or "").strip()
+                    if value:
+                        self._emit_event("flow_run", {"step": "app_secret_extracted"})
+                        return value
+            except Exception:
+                continue
         
         try:
-            # Wait for redirect to callback URL
-            page.wait_for_url("**/fb/callback*", timeout=300000)
-            
-            # Extract authorization code
-            url = page.url
-            if "code=" in url:
-                auth_code = url.split("code=")[1].split("&")[0]
-                
-                self._emit_event("flow_run", {"step": "got_auth_code"})
-                
-                # Exchange code for access token
-                token_data = self._exchange_code_for_token(auth_code)
-                
-                self._emit_event("flow_run", {"step": "token_exchanged"})
-                
-                return {
-                    "access_token": token_data.get("access_token"),
-                    "expires_in": token_data.get("expires_in"),
-                    "app_id": self.config["app_id"],
-                    "app_secret": self.config["app_secret"]
-                }
-            else:
-                raise RuntimeError("No authorization code found in callback")
-                
-        except Exception as e:
-            raise RuntimeError(f"Facebook OAuth flow failed: {e}")
+            secret_value = page.evaluate(
+                "() => {\n"
+                "  const el = document.querySelector('input[name=\\"app_secret\\"], input#app_secret, input[data-testid=\\"app-secret-value\\"], [data-testid=\\"app-secret-value\\"]');\n"
+                "  if (!el) return '';\n"
+                "  return el.value || el.textContent || '';\n"
+                "}"
+            )
+            if secret_value and secret_value.strip():
+                self._emit_event("flow_run", {"step": "app_secret_extracted"})
+                return secret_value.strip()
+        except Exception:
+            pass
+        
+        self._emit_event(
+            "flow_run",
+            {
+                "step": "manual_secret_required",
+                "message": "Could not automatically reveal the App Secret. Copy it manually and update your configuration."
+            }
+        )
+        return ""
     
-    def _exchange_code_for_token(self, auth_code: str) -> Dict[str, Any]:
-        """Exchange authorization code for access token."""
+    def _collect_user_access_token(self, page: Page, app_id: str) -> str:
+        """Guide the user through Graph API Explorer to capture a user access token."""
+        explorer_url = f"{self.developers_url}/tools/explorer/{app_id}/"
+        page.goto(explorer_url)
+        page.wait_for_load_state()
+        page.wait_for_timeout(2000)
+        
+        self._emit_event(
+            "flow_run",
+            {
+                "step": "awaiting_token_generation",
+                "message": (
+                    "In Graph API Explorer, choose your app and click 'Get User Access Token'. "
+                    "Enable 'pages_manage_posts' and 'pages_read_engagement', approve prompts, then click 'Generate Access Token'."
+                )
+            }
+        )
+        
+        token_selectors = [
+            'input[placeholder*="Access Token"]',
+            'input[name="access_token"]',
+            'textarea[placeholder*="Access Token"]',
+            '#access_token'
+        ]
+        
+        start_time = time.time()
+        timeout_seconds = 300
+        while time.time() - start_time < timeout_seconds:
+            if self._cancelled:
+                raise RuntimeError("Facebook credential flow was cancelled")
+            for selector in token_selectors:
+                try:
+                    locator = page.locator(selector)
+                    if locator.count() > 0:
+                        token_value = ""
+                        try:
+                            token_value = locator.first.input_value().strip()
+                        except Exception:
+                            token_value = (locator.first.text_content() or "").strip()
+                        if token_value:
+                            self._emit_event("flow_run", {"step": "user_token_captured"})
+                            return token_value
+                except Exception:
+                    continue
+            page.wait_for_timeout(1000)
+        return ""
+    
+    def _exchange_for_long_lived_user_token(self, app_id: str, app_secret: str, user_token: str) -> str:
+        """Exchange a user token for a long-lived user token."""
         import requests
         
-        data = {
-            "code": auth_code,
-            "client_id": self.config["app_id"],
-            "client_secret": self.config["app_secret"],
-            "redirect_uri": "http://localhost:8080/fb/callback",
-            "grant_type": "authorization_code"
-        }
+        try:
+            response = requests.get(
+                f"{self.graph_api_url}/oauth/access_token",
+                params={
+                    "grant_type": "fb_exchange_token",
+                    "client_id": app_id,
+                    "client_secret": app_secret,
+                    "fb_exchange_token": user_token
+                },
+                timeout=10
+            )
+            response.raise_for_status()
+            data = response.json()
+            long_token = data.get("access_token")
+            if not long_token:
+                raise RuntimeError("Graph API did not return a long-lived user access token")
+            return long_token
+        except requests.exceptions.RequestException as e:
+            raise RuntimeError(f"Failed to exchange user access token: {e}")
+    
+    def _fetch_user_pages(self, user_token: str) -> list:
+        """Fetch user's Facebook pages using Graph API."""
+        import requests
         
-        response = requests.post("https://graph.facebook.com/v18.0/oauth/access_token", data=data)
-        response.raise_for_status()
+        try:
+            response = requests.get(
+                f"{self.graph_api_url}/me/accounts",
+                params={"access_token": user_token},
+                timeout=10
+            )
+            response.raise_for_status()
+            data = response.json()
+            
+            return data.get("data", [])
+        except requests.exceptions.RequestException as e:
+            raise RuntimeError(f"Failed to fetch user pages: {e}")
+    
+    def _fetch_page_access_token(self, page_id: str, user_token: str) -> str:
+        """Retrieve the page access token using a long-lived user token."""
+        import requests
         
-        return response.json()
+        try:
+            response = requests.get(
+                f"{self.graph_api_url}/{page_id}",
+                params={
+                    "fields": "access_token,name,id",
+                    "access_token": user_token
+                },
+                timeout=10
+            )
+            response.raise_for_status()
+            data = response.json()
+            return data.get("access_token", "")
+        except requests.exceptions.RequestException as e:
+            raise RuntimeError(f"Failed to fetch page access token: {e}")
     
     def persist(self, credentials: Dict[str, Any]) -> Dict[str, Any]:
         """Persist Facebook credentials."""
-        self._emit_event("flow_persist", {"step": "saving_tokens"})
+        self._emit_event("flow_persist", {"step": "saving_credentials"})
         
-        # Save access token to secrets file
-        access_token = credentials.get("access_token")
-        if access_token:
-            token_path = "secrets/facebook_access_token.txt"
-            if atomic_write_file(token_path, access_token):
-                self.result.secret_files[token_path] = access_token
+        app_id = credentials.get("app_id")
+        app_secret = credentials.get("app_secret")
+        page_access_token = credentials.get("page_access_token")
+        page_id = credentials.get("page_id")
+        page_name = credentials.get("page_name", "")
+        access_token_updated_at = credentials.get("access_token_updated_at", "")
         
-        # Prepare config updates
+        if not app_id or not app_secret:
+            raise RuntimeError("Missing app_id or app_secret in credentials")
+        
+        if not page_access_token:
+            raise RuntimeError("Missing page_access_token in credentials")
+        
+        # Save app_secret to file
+        app_secret_path = str(self.app_secret_file) if self.app_secret_file else "secrets/facebook_app_secret.txt"
+        if atomic_write_file(app_secret_path, app_secret):
+            self.result.secret_files[app_secret_path] = app_secret
+            self._emit_event("flow_persist", {"step": "app_secret_saved", "path": app_secret_path})
+        else:
+            raise RuntimeError(f"Failed to write app_secret to {app_secret_path}")
+        
+        # Save page access token to configured path
+        token_path = self.config.get("access_token_path", "secrets/facebook_access_token.txt")
+        if atomic_write_file(token_path, page_access_token):
+            self.result.secret_files[token_path] = page_access_token
+            self._emit_event("flow_persist", {"step": "access_token_saved", "path": token_path})
+        else:
+            raise RuntimeError(f"Failed to write access token to {token_path}")
+        
+        # Prepare config updates (clear app_secret from config, use file path instead)
         config_updates = {
             "upload": {
                 "facebook": {
-                    "app_id": credentials["app_id"],
-                    "app_secret": credentials["app_secret"],
-                    "access_token_path": "secrets/facebook_access_token.txt",
+                    "app_id": app_id,
+                    "app_secret": "",  # Clear from config for security
+                    "app_secret_path": app_secret_path,
+                    "access_token_path": token_path,
+                    "page_id": page_id,
+                    "page_name": page_name,
+                    "access_token_updated_at": access_token_updated_at,
                     "enabled": True
                 }
             }

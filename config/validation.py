@@ -684,17 +684,35 @@ upload_checks = {
         "example": "",
         "explanation": "Facebook application secret",
     },
+    "facebook.app_secret_path": {
+        "optional": True,
+        "default": "secrets/facebook_app_secret.txt",
+        "example": "secrets/facebook_app_secret.txt",
+        "explanation": "Path to Facebook application secret file",
+    },
     "facebook.access_token_path": {
         "optional": True,
         "default": "secrets/facebook_access_token.txt",
         "example": "secrets/facebook_access_token.txt",
-        "explanation": "Path to Facebook access token file",
+        "explanation": "Path to Facebook page access token file",
     },
     "facebook.page_id": {
         "optional": True,
         "default": "",
         "example": "",
         "explanation": "Facebook page ID for uploads",
+    },
+    "facebook.page_name": {
+        "optional": True,
+        "default": "",
+        "example": "",
+        "explanation": "Facebook page name for display in the GUI",
+    },
+    "facebook.access_token_updated_at": {
+        "optional": True,
+        "default": "",
+        "example": "2024-01-01T12:00:00Z",
+        "explanation": "ISO timestamp when the page access token was last updated",
     },
     "facebook.output_profile": {
         "optional": True,

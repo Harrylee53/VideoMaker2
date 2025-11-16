@@ -70,8 +70,12 @@ enabled = false
 # Credential storage
 app_id = ""
 app_secret = ""
+app_secret_path = "secrets/facebook_app_secret.txt"
 access_token_path = "secrets/facebook_access_token.txt"
 page_id = ""
+# Page metadata (populated by credential automation)
+page_name = ""
+access_token_updated_at = ""
 # Output and visibility settings
 output_profile = "facebook_1080x1920"
 visibility = "EVERYONE"
