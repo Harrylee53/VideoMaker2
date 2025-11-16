@@ -112,33 +112,52 @@ Common flags:
 
 The bot supports automatic uploads to YouTube, TikTok, Instagram, and Facebook after video generation. Each platform has its own configuration section in `config/UploadConfig.toml`.
 
-### Quick Setup
+### Quick Setup with Automated Credentials
 
-1. **Configure credentials** - Store API keys and tokens securely in the `secrets/` directory
-2. **Enable platforms** - Set `enabled = true` for desired platforms in `UploadConfig.toml`
-3. **Run with uploads** - Use `python main.py --enable-uploads` to automatically upload generated videos
+**NEW:** The bot now includes **automated credential retrieval** that handles authentication through a browser-driven flow—no more manual copy-paste of API keys!
+
+1. **Install Playwright** (required for automation):
+   ```bash
+   pip install playwright
+   playwright install chromium
+   ```
+
+2. **Launch the GUI and navigate to the Uploads tab**:
+   ```bash
+   python GUInew_optimized.py
+   ```
+
+3. **Click "Connect / OAuth…"** for your desired platform and follow the on-screen instructions
+
+4. **Enable platforms** - Check the box for platforms you want to use
+
+5. **Start generating and uploading** - Use `python main.py --enable-uploads`
 
 ### Platform-Specific Setup
 
 #### YouTube
-- Requires Google API credentials (OAuth2 flow)
-- Store API key in `secrets/youtube_api_key.txt`
-- Automatic token refresh handled by the system
+- **Automated OAuth2 flow** - Log in with Google, grant permissions, done!
+- Credentials: Google Cloud OAuth2 client ID and secret
+- Refresh token automatically saved to `secrets/youtube_refresh_token.txt`
+- Manual fallback available if automation fails
 
 #### TikTok  
-- Session-based authentication
-- Store session ID in `secrets/tiktok_session.txt`
-- Supports hashtags, captions, and privacy settings
+- **Automated login with cookie capture** - Log in once, credentials saved
+- Supports SMS/email verification and 2FA
+- Session cookies saved to `secrets/tiktok_session.txt`
+- Manual cookie extraction available as fallback
 
 #### Instagram
-- Instagram Graph API access
-- Store auth token in `secrets/instagram_auth_token.txt`
-- Supports posts, stories, and reels
+- **Leverages Facebook credentials** - No separate login needed
+- Requires Facebook page connected to Instagram Business Account
+- Auth token saved to `secrets/instagram_auth_token.txt`
+- Must complete Facebook automation first
 
 #### Facebook
-- Facebook Graph API with page access
-- Store access token in `secrets/facebook_access_token.txt`
-- Supports various post types and visibility settings
+- **Automated app credential retrieval** - Guided flow through Facebook Developer portal
+- App secret and page access token automatically extracted
+- Supports 2FA and multiple pages
+- Tokens saved to `secrets/` directory
 
 ### Upload Workflow
 
@@ -153,7 +172,13 @@ python main.py --enable-uploads --target-platforms youtube,tiktok
 python main.py --upload-only --upload-wait --upload-workers 2
 ```
 
-For detailed setup instructions and API credential acquisition, see [UPLOAD_WORKFLOW_INTEGRATION.md](UPLOAD_WORKFLOW_INTEGRATION.md).
+### Documentation
+
+- **[Credential Automation Guide](docs/CREDENTIAL_AUTOMATION.md)** - Complete guide to automated credential setup (GUI + CLI)
+- [UPLOAD_WORKFLOW_INTEGRATION.md](UPLOAD_WORKFLOW_INTEGRATION.md) - Upload pipeline and workflow details
+- [YouTube OAuth Implementation](YOUTUBE_OAUTH_IMPLEMENTATION.md) - Technical details for YouTube
+- [TikTok Credential Flow](docs/TIKTOK_CREDENTIAL_FLOW.md) - Technical details for TikTok
+- [Instagram Credential Flow](INSTAGRAM_CREDENTIAL_FLOW_IMPLEMENTATION.md) - Technical details for Instagram
 
 ## Dependencies
 
@@ -178,5 +203,6 @@ For complete dependency list and installation instructions, see [uploads/README.
 
 - [MIGRATION.md](MIGRATION.md) – Deep dive into migration options and troubleshooting.
 - [MODULAR_CONFIG.md](MODULAR_CONFIG.md) – Detailed module reference and advanced workflows.
+- [docs/CREDENTIAL_AUTOMATION.md](docs/CREDENTIAL_AUTOMATION.md) – Step-by-step credential automation guide.
 - [config/README.md](config/README.md) – Developer-focused notes about the configuration package.
 - [config/templates/](config/templates/) – Default templates ready to copy and edit.

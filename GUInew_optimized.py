@@ -1951,7 +1951,7 @@ class OptimizedRedditVideoMakerGUI:
             "- Or open 'config.toml' directly in an editor.\n",
             "- After changes, click 'Reload Config' in the Config tab or restart the app.\n\n",
             "Uploads Tab\n",
-            "- Configure platform credentials in UploadConfig.toml (see MODULAR_CONFIG.md).\n",
+            "- Run automated credential flows with the Connect / OAuth… buttons (see docs/CREDENTIAL_AUTOMATION.md).\n",
             "- Select videos from Available list and add to queue with metadata.\n",
             "- Set platform-specific overrides for caption, hashtags, and scheduling.\n",
             "- Start parallel upload workers and monitor progress in real-time.\n",
@@ -1960,7 +1960,7 @@ class OptimizedRedditVideoMakerGUI:
             "- For fastest compiles on NVIDIA: encoder='nvidia', fast_ffmpeg=true, decode_hw='cuda', nvenc_preset='p1', nvenc_cq≈20-23.\n",
             "- Keep results on an SSD and minimize scanning large folders.\n",
             "- Use the Compilation Progress panel to monitor ETA and logs.\n",
-            "- Store API credentials in secrets/ directory for security.\n",
+            "- Secret files are saved in the secrets/ directory; keep it out of version control.\n",
             "- Use platform-specific output profiles for optimal video formats.\n"
         ]
 
