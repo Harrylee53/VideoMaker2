@@ -467,7 +467,7 @@ class TestTikTokCredentialFlow:
 
 
 class TestFacebookCredentialFlow:
-    """Test Facebook credential flow."""
+    """Test Facebook credential flow with enhanced implementation."""
     
     def test_flow_initialization(self):
         """Test Facebook flow initialization."""
@@ -479,97 +479,255 @@ class TestFacebookCredentialFlow:
         
         assert flow.platform == "facebook"
         assert flow.config == config
-        assert flow.auth_url == "https://www.facebook.com/v18.0/dialog/oauth"
+        assert flow.developers_url == "https://developers.facebook.com"
+        assert flow.graph_api_version == "v18.0"
+        assert flow.graph_api_url == "https://graph.facebook.com/v18.0"
     
     def test_prepare_success(self):
         """Test successful preparation."""
+        config = {}
+        flow = FacebookCredentialFlow(config)
+        
+        result = flow.prepare()
+        
+        assert result is True
+        assert flow.prepare_called
+        assert flow.app_secret_file is not None
+    
+    def test_prepare_with_custom_paths(self, tmp_path):
+        """Test preparation with custom secret paths."""
+        app_secret_path = tmp_path / "custom" / "fb_app_secret.txt"
         config = {
-            "app_id": "test_app_id",
-            "app_secret": "test_app_secret"
+            "app_secret_path": str(app_secret_path)
         }
         flow = FacebookCredentialFlow(config)
         
         result = flow.prepare()
         
         assert result is True
+        assert flow.app_secret_file == Path(str(app_secret_path))
+        assert app_secret_path.parent.exists()
     
-    def test_prepare_missing_config(self):
-        """Test preparation with missing configuration."""
-        config = {
-            "app_id": "test_app_id"
-            # Missing app_secret
-        }
+    @patch('requests.get')
+    def test_fetch_user_pages_success(self, mock_get):
+        """Test fetching user's Facebook pages."""
+        config = {}
         flow = FacebookCredentialFlow(config)
         
-        result = flow.prepare()
-        
-        assert result is False
-        assert "Missing required field: app_secret" in flow.result.error_message
-    
-    @patch('requests.post')
-    def test_run_success(self, mock_post):
-        """Test successful OAuth flow execution."""
-        config = {
-            "app_id": "test_app_id",
-            "app_secret": "test_app_secret"
-        }
-        flow = FacebookCredentialFlow(config)
-        
-        # Mock browser page and context
-        mock_page = Mock()
-        mock_context = Mock()
-        
-        # Mock OAuth callback
-        mock_page.url = "http://localhost:8080/fb/callback?code=test_auth_code"
-        mock_page.wait_for_url = Mock()
-        
-        # Mock token exchange
+        # Mock Graph API response
         mock_response = Mock()
         mock_response.json.return_value = {
-            "access_token": "test_access_token",
-            "expires_in": 3600
+            "data": [
+                {
+                    "id": "123456789",
+                    "name": "Test Page",
+                    "access_token": "page_token_123"
+                },
+                {
+                    "id": "987654321",
+                    "name": "Another Page",
+                    "access_token": "page_token_456"
+                }
+            ]
         }
         mock_response.raise_for_status = Mock()
-        mock_post.return_value = mock_response
+        mock_get.return_value = mock_response
         
-        result = flow.run(mock_page, mock_context)
+        pages = flow._fetch_user_pages("user_token_123")
         
-        assert result["access_token"] == "test_access_token"
-        assert result["expires_in"] == 3600
-        assert result["app_id"] == "test_app_id"
-        assert result["app_secret"] == "test_app_secret"
+        assert len(pages) == 2
+        assert pages[0]["id"] == "123456789"
+        assert pages[0]["name"] == "Test Page"
+        assert pages[0]["access_token"] == "page_token_123"
     
-    def test_persist_success(self):
-        """Test successful credential persistence."""
-        config = {
-            "app_id": "test_app_id",
-            "app_secret": "test_app_secret"
-        }
+    @patch('requests.get')
+    def test_fetch_user_pages_no_pages(self, mock_get):
+        """Test handling no pages found."""
+        config = {}
         flow = FacebookCredentialFlow(config)
         
+        # Mock empty response
+        mock_response = Mock()
+        mock_response.json.return_value = {"data": []}
+        mock_response.raise_for_status = Mock()
+        mock_get.return_value = mock_response
+        
+        pages = flow._fetch_user_pages("user_token_123")
+        
+        assert len(pages) == 0
+    
+    @patch('requests.get')
+    def test_fetch_user_pages_error(self, mock_get):
+        """Test error handling when fetching pages."""
+        config = {}
+        flow = FacebookCredentialFlow(config)
+        
+        # Mock request failure
+        mock_get.side_effect = Exception("Network error")
+        
+        with pytest.raises(RuntimeError, match="Failed to fetch user pages"):
+            flow._fetch_user_pages("user_token_123")
+    
+    @patch('requests.get')
+    def test_exchange_for_long_lived_user_token_success(self, mock_get):
+        """Test exchanging user token for long-lived version."""
+        config = {}
+        flow = FacebookCredentialFlow(config)
+        
+        # Mock token exchange response
+        mock_response = Mock()
+        mock_response.json.return_value = {
+            "access_token": "long_lived_user_token_123",
+            "expires_in": 5184000  # 60 days
+        }
+        mock_response.raise_for_status = Mock()
+        mock_get.return_value = mock_response
+        
+        long_lived_token = flow._exchange_for_long_lived_user_token(
+            "test_app_id",
+            "test_app_secret",
+            "short_lived_user_token"
+        )
+        
+        assert long_lived_token == "long_lived_user_token_123"
+    
+    @patch('requests.get')
+    def test_exchange_for_long_lived_user_token_failure(self, mock_get):
+        """Test error handling on token exchange failure."""
+        config = {}
+        flow = FacebookCredentialFlow(config)
+        
+        # Mock exchange failure
+        mock_get.side_effect = Exception("Exchange failed")
+        
+        with pytest.raises(RuntimeError, match="Failed to exchange user access token"):
+            flow._exchange_for_long_lived_user_token(
+                "test_app_id",
+                "test_app_secret",
+                "short_lived_user_token"
+            )
+    
+    @patch('requests.get')
+    def test_fetch_page_access_token_success(self, mock_get):
+        """Test fetching page access token."""
+        config = {}
+        flow = FacebookCredentialFlow(config)
+        
+        # Mock page token response
+        mock_response = Mock()
+        mock_response.json.return_value = {
+            "id": "987654321",
+            "name": "Test Page",
+            "access_token": "page_token_123"
+        }
+        mock_response.raise_for_status = Mock()
+        mock_get.return_value = mock_response
+        
+        page_token = flow._fetch_page_access_token("987654321", "user_token_123")
+        
+        assert page_token == "page_token_123"
+    
+    @patch('requests.get')
+    def test_fetch_page_access_token_error(self, mock_get):
+        """Test error handling when fetching page token."""
+        config = {}
+        flow = FacebookCredentialFlow(config)
+        
+        mock_get.side_effect = Exception("Graph API failure")
+        
+        with pytest.raises(RuntimeError, match="Failed to fetch page access token"):
+            flow._fetch_page_access_token("987654321", "user_token_123")
+    
+    @patch('uploads.credential_flows.atomic_write_file')
+    def test_persist_success(self, mock_atomic_write):
+        """Test successful credential persistence with new metadata."""
+        config = {
+            "access_token_path": "secrets/facebook_access_token.txt"
+        }
+        flow = FacebookCredentialFlow(config)
+        flow.prepare()
+        
         credentials = {
-            "access_token": "test_access_token",
-            "expires_in": 3600,
-            "app_id": "test_app_id",
-            "app_secret": "test_app_secret"
+            "app_id": "123456789",
+            "app_secret": "app_secret_xyz",
+            "page_access_token": "page_token_long_lived",
+            "page_id": "987654321",
+            "page_name": "My Test Page",
+            "access_token_updated_at": "2024-01-01T12:00:00Z"
         }
         
-        with tempfile.TemporaryDirectory() as temp_dir:
-            with patch('uploads.credential_flows.Path') as mock_path:
-                mock_path.return_value = Path(temp_dir)
-                
-                result = flow.persist(credentials)
-                
-                # Verify config updates
-                assert "upload" in result
-                assert "facebook" in result["upload"]
-                assert result["upload"]["facebook"]["enabled"] is True
-                assert result["upload"]["facebook"]["app_id"] == "test_app_id"
-                
-                # Verify secret file was created
-                token_file = Path(temp_dir) / "facebook_access_token.txt"
-                assert token_file.exists()
-                assert token_file.read_text() == "test_access_token"
+        # Mock atomic_write_file to succeed
+        mock_atomic_write.return_value = True
+        
+        result = flow.persist(credentials)
+        
+        # Verify config updates include new metadata
+        assert "upload" in result
+        assert "facebook" in result["upload"]
+        assert result["upload"]["facebook"]["enabled"] is True
+        assert result["upload"]["facebook"]["app_id"] == "123456789"
+        assert result["upload"]["facebook"]["app_secret"] == ""  # Should be cleared
+        assert result["upload"]["facebook"]["app_secret_path"] == "secrets/facebook_app_secret.txt"
+        assert result["upload"]["facebook"]["page_id"] == "987654321"
+        assert result["upload"]["facebook"]["page_name"] == "My Test Page"
+        assert result["upload"]["facebook"]["access_token_updated_at"] == "2024-01-01T12:00:00Z"
+        
+        # Verify atomic_write_file was called for both app_secret and access_token
+        assert mock_atomic_write.call_count == 2
+        
+        # Verify secret files were tracked
+        assert len(flow.result.secret_files) == 2
+    
+    @patch('uploads.credential_flows.atomic_write_file')
+    def test_persist_missing_app_credentials(self, mock_atomic_write):
+        """Test persistence fails with missing app credentials."""
+        config = {}
+        flow = FacebookCredentialFlow(config)
+        flow.prepare()
+        
+        credentials = {
+            "page_access_token": "page_token_123",
+            # Missing app_id and app_secret
+        }
+        
+        with pytest.raises(RuntimeError, match="Missing app_id or app_secret"):
+            flow.persist(credentials)
+    
+    @patch('uploads.credential_flows.atomic_write_file')
+    def test_persist_missing_page_token(self, mock_atomic_write):
+        """Test persistence fails with missing page token."""
+        config = {}
+        flow = FacebookCredentialFlow(config)
+        flow.prepare()
+        
+        credentials = {
+            "app_id": "123456789",
+            "app_secret": "app_secret_xyz",
+            # Missing page_access_token
+        }
+        
+        with pytest.raises(RuntimeError, match="Missing page_access_token"):
+            flow.persist(credentials)
+    
+    @patch('uploads.credential_flows.atomic_write_file')
+    def test_persist_write_failure(self, mock_atomic_write):
+        """Test persistence handles write failures."""
+        config = {}
+        flow = FacebookCredentialFlow(config)
+        flow.prepare()
+        
+        credentials = {
+            "app_id": "123456789",
+            "app_secret": "app_secret_xyz",
+            "page_access_token": "page_token_123",
+            "page_id": "987654321"
+        }
+        
+        # Mock write failure
+        mock_atomic_write.return_value = False
+        
+        with pytest.raises(RuntimeError, match="Failed to write"):
+            flow.persist(credentials)
 
 
 class TestCredentialFlowsIntegration:
