@@ -456,6 +456,18 @@ upload_checks = {
         "explanation": "Number of retry attempts for failed uploads",
         "oob_error": "Retry limit must be between 1 and 10",
     },
+    "youtube.channel_id": {
+        "optional": True,
+        "default": "",
+        "example": "UCxxxxxxxxxxxxxxxxxx",
+        "explanation": "YouTube channel ID (populated by credential automation)",
+    },
+    "youtube.channel_title": {
+        "optional": True,
+        "default": "",
+        "example": "My YouTube Channel",
+        "explanation": "YouTube channel title (populated by credential automation)",
+    },
     "youtube.playlist_id": {
         "optional": True,
         "default": "",
