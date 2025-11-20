@@ -5,11 +5,17 @@ These demonstrate how to implement platform-specific credential flows
 using the CredentialAutomationManager framework.
 """
 
+import base64
+import hashlib
 import json
 import logging
+import os
+import platform
+import secrets
 import socket
 import threading
 import time
+import webbrowser
 from http.server import BaseHTTPRequestHandler, HTTPServer
 from pathlib import Path
 from textwrap import dedent
@@ -68,11 +74,15 @@ class YouTubeCallbackHandler(BaseHTTPRequestHandler):
 
 class YouTubeOAuthFlow(CredentialFlow):
     """
-    YouTube OAuth2 credential flow using browser automation.
+    YouTube OAuth2 credential flow with system browser support.
     
     This flow handles the OAuth2 dance for YouTube API access,
     storing both refresh tokens and API keys as needed.
     Includes support for 2FA, channel metadata validation, and atomic persistence.
+    
+    By default, opens OAuth URL in the user's default system browser to avoid
+    Google's "This browser or app may not be secure" error. Fallback to Playwright
+    automation if system browser mode is disabled.
     """
     
     def __init__(self, config: Dict[str, Any]):
@@ -84,6 +94,20 @@ class YouTubeOAuthFlow(CredentialFlow):
         self.prepare_called = False
         self.callback_port = 8080
         self.redirect_uri = f"http://localhost:{self.callback_port}/oauth/youtube"
+        
+        # System browser mode: open OAuth URL in user's default browser
+        # This avoids Google's security warnings about automated browsers
+        system_name = platform.system().lower()
+        default_system_browser = system_name.startswith("win")
+        config_browser_flag = config.get("use_system_browser")
+        if config_browser_flag is None:
+            self.use_system_browser = default_system_browser
+        else:
+            self.use_system_browser = bool(config_browser_flag)
+        
+        # PKCE support for increased security with loopback redirect
+        self.code_verifier = None
+        self.code_challenge = None
     
     def prepare(self) -> bool:
         """Prepare YouTube OAuth flow."""
@@ -113,44 +137,108 @@ class YouTubeOAuthFlow(CredentialFlow):
             self.result.error_category = "network"
             return False
         
-        self._emit_event("flow_prepare", {"step": "config_validated"})
+        # Generate PKCE code verifier and challenge for enhanced security
+        self._generate_pkce_codes()
+        
+        mode_desc = "system browser" if self.use_system_browser else "Playwright automation"
+        self._emit_event("flow_prepare", {"step": "config_validated", "mode": mode_desc})
         return True
     
     def run(self, page: Page, context: BrowserContext) -> Dict[str, Any]:
         """Execute YouTube OAuth flow."""
         self._emit_event("flow_run", {"step": "starting_oauth"})
         
+        # Reset callback handler state
+        YouTubeCallbackHandler.oauth_code = None
+        YouTubeCallbackHandler.oauth_error = None
+        
         # Start local HTTP server for callback
         oauth_code = None
         oauth_error = None
         server = None
         server_thread = None
+        auth_url = ""
+        used_system_browser = False
         
         try:
             # Start callback server
             self._emit_event("flow_run", {"step": "starting_callback_server"})
             server, server_thread = self._start_callback_server()
             
-            # Build OAuth URL with proper encoding
+            # Build OAuth URL with PKCE parameters
             auth_params = {
                 "client_id": self.config["client_id"],
                 "redirect_uri": self.redirect_uri,
                 "scope": self.scope,
                 "response_type": "code",
                 "access_type": "offline",
-                "prompt": "consent"
+                "prompt": "consent",
+                "include_granted_scopes": "true",
+                "code_challenge": self.code_challenge,
+                "code_challenge_method": "S256"
             }
-            
             auth_url = f"{self.auth_url}?" + urlencode(auth_params)
+            self._emit_event("flow_run", {"step": "oauth_url_ready", "mode": "system" if self.use_system_browser else "embedded"})
             
-            self._emit_event("flow_run", {"step": "navigating_to_oauth"})
+            navigate_with_playwright = not self.use_system_browser
             
-            # Navigate to OAuth URL
-            page.goto(auth_url)
-            page.wait_for_load_state()
+            if self.use_system_browser:
+                try:
+                    opened = webbrowser.open(auth_url, new=1, autoraise=True)
+                    if opened:
+                        used_system_browser = True
+                        self._emit_event(
+                            "flow_run",
+                            {
+                                "step": "system_browser_opened",
+                                "message": "Complete Google sign-in in your default browser. The app will continue automatically once authorization succeeds.",
+                                "url": auth_url
+                            }
+                        )
+                    else:
+                        self._emit_event(
+                            "flow_run",
+                            {
+                                "step": "system_browser_failed",
+                                "message": "Could not launch the system browser. Falling back to embedded Playwright browser."
+                            }
+                        )
+                        navigate_with_playwright = True
+                except Exception as browser_error:
+                    self._emit_event(
+                        "flow_run",
+                        {
+                            "step": "system_browser_failed",
+                            "message": f"System browser launch failed: {browser_error}. Falling back to embedded browser."
+                        }
+                    )
+                    navigate_with_playwright = True
             
-            # Wait for user to complete OAuth flow
-            self._emit_event("flow_run", {"step": "waiting_for_user_authorization"})
+            if navigate_with_playwright:
+                used_system_browser = False
+                self._emit_event("flow_run", {"step": "navigating_to_oauth", "mode": "embedded"})
+                page.goto(auth_url)
+                page.wait_for_load_state()
+                self._emit_event(
+                    "flow_run",
+                    {
+                        "step": "waiting_for_user_authorization",
+                        "message": "Sign in to your Google account in the Playwright window and approve access."
+                    }
+                )
+            else:
+                # Close the Playwright page to avoid confusing blank window
+                try:
+                    context.close()
+                except Exception:
+                    pass
+                self._emit_event(
+                    "flow_run",
+                    {
+                        "step": "waiting_for_user_authorization",
+                        "message": "Waiting for Google to redirect back to the application..."
+                    }
+                )
             
             # Wait for callback with timeout (5 minutes)
             oauth_code, oauth_error = self._wait_for_callback(timeout=300)
@@ -159,9 +247,9 @@ class YouTubeOAuthFlow(CredentialFlow):
                 raise RuntimeError(f"User denied authorization: {oauth_error}")
             
             if not oauth_code:
-                raise RuntimeError("OAuth flow timeout: no authorization code received")
+                raise RuntimeError(self._build_timeout_error_message(auth_url, used_system_browser))
             
-            self._emit_event("flow_run", {"step": "authorization_received", "code": oauth_code[:10] + "..."})
+            self._emit_event("flow_run", {"step": "authorization_received"})
             
             # Exchange code for tokens
             tokens = self._exchange_code_for_tokens(oauth_code)
@@ -180,7 +268,8 @@ class YouTubeOAuthFlow(CredentialFlow):
                 "client_id": self.config["client_id"],
                 "client_secret": self.config["client_secret"],
                 "channel_id": channel_info.get("id"),
-                "channel_title": channel_info.get("title")
+                "channel_title": channel_info.get("title"),
+                "used_system_browser": used_system_browser
             }
             
         except Exception as e:
@@ -194,6 +283,35 @@ class YouTubeOAuthFlow(CredentialFlow):
                         server_thread.join(timeout=2)
                 except Exception as e:
                     logger.debug(f"Error shutting down callback server: {e}")
+    
+    def _generate_pkce_codes(self) -> None:
+        """Generate PKCE code verifier and challenge for OAuth2 security."""
+        self.code_verifier = base64.urlsafe_b64encode(secrets.token_bytes(32)).decode("utf-8").rstrip("=")
+        challenge = hashlib.sha256(self.code_verifier.encode("utf-8")).digest()
+        self.code_challenge = base64.urlsafe_b64encode(challenge).decode("utf-8").rstrip("=")
+    
+    def _build_timeout_error_message(self, auth_url: str, used_system_browser: bool) -> str:
+        """Build helpful error message for authorization timeout."""
+        base_msg = "OAuth flow timeout: no authorization code received within 5 minutes."
+        if used_system_browser:
+            return (
+                f"{base_msg}\n\n"
+                "Possible reasons:\n"
+                "• You didn't complete the authorization in your browser\n"
+                "• The redirect to localhost failed due to firewall or network configuration\n"
+                f"• Port {self.callback_port} was blocked or unavailable\n\n"
+                "Troubleshooting:\n"
+                "• Try the authorization again within 5 minutes\n"
+                f"• Ensure port {self.callback_port} is not blocked by a firewall\n"
+                "• Check that no other application is using this port\n"
+                f"• If issues persist, manually copy the authorization URL:\n{auth_url}"
+            )
+        else:
+            return (
+                f"{base_msg}\n\n"
+                "Please complete the authorization in the Playwright browser window.\n"
+                f"Alternatively, set use_system_browser=true in config or try this URL manually:\n{auth_url}"
+            )
     
     def _is_port_available(self, port: int) -> bool:
         """Check if port is available."""
@@ -243,7 +361,8 @@ class YouTubeOAuthFlow(CredentialFlow):
             "client_id": self.config["client_id"],
             "client_secret": self.config["client_secret"],
             "redirect_uri": self.redirect_uri,
-            "grant_type": "authorization_code"
+            "grant_type": "authorization_code",
+            "code_verifier": self.code_verifier,
         }
         
         try:
@@ -657,12 +776,54 @@ class FacebookCredentialFlow(CredentialFlow):
         return True
     
     def run(self, page: Page, context: BrowserContext) -> Dict[str, Any]:
-        """Execute Facebook credential flow."""
+        """Execute Facebook credential flow with error page detection and retry."""
         import datetime
         
-        self._emit_event("flow_run", {"step": "navigating_to_developers"})
-        page.goto(f"{self.developers_url}/apps")
-        page.wait_for_load_state()
+        max_retries = 3
+        retry_delay = 2  # seconds
+        
+        for attempt in range(max_retries):
+            try:
+                if attempt > 0:
+                    self._emit_event("flow_run", {
+                        "step": "retrying_after_error",
+                        "attempt": attempt + 1,
+                        "max_retries": max_retries
+                    })
+                    time.sleep(retry_delay * attempt)
+                
+                self._emit_event("flow_run", {"step": "navigating_to_developers"})
+                page.goto(f"{self.developers_url}/apps", wait_until="networkidle", timeout=30000)
+                page.wait_for_load_state("domcontentloaded")
+                
+                # Check for error page
+                if self._detect_facebook_error_page(page):
+                    self._emit_event("flow_run", {
+                        "step": "error_page_detected",
+                        "message": "Facebook error page detected. Retrying...",
+                        "attempt": attempt + 1
+                    })
+                    if attempt < max_retries - 1:
+                        page.reload(wait_until="networkidle", timeout=30000)
+                        time.sleep(1)
+                        continue
+                    else:
+                        raise RuntimeError(
+                            "Facebook repeatedly showed an error page. "
+                            "Please try again later or check your network connection."
+                        )
+                
+                break  # Success, exit retry loop
+            except Exception as e:
+                if attempt < max_retries - 1 and "timeout" in str(e).lower():
+                    self._emit_event("flow_run", {
+                        "step": "navigation_timeout",
+                        "message": f"Navigation timeout. Retrying... (attempt {attempt + 1}/{max_retries})"
+                    })
+                    continue
+                elif attempt == max_retries - 1:
+                    raise RuntimeError(f"Failed to load developers.facebook.com after {max_retries} attempts: {e}")
+                raise
         
         try:
             self._wait_for_login(page)
@@ -775,17 +936,56 @@ class FacebookCredentialFlow(CredentialFlow):
         except Exception as e:
             raise RuntimeError(f"Facebook credential flow failed: {e}")
     
+    def _detect_facebook_error_page(self, page: Page) -> bool:
+        """
+        Detect if Facebook is showing a generic error page.
+        
+        Returns:
+            True if error page detected, False otherwise
+        """
+        try:
+            # Common error indicators on Facebook pages
+            error_indicators = [
+                'text="Sorry, something went wrong"',
+                'text="Sorry, this content isn\'t available right now"',
+                'text="Something went wrong"',
+                'h1:has-text("Sorry")',
+                'div:has-text("We\'re working on getting this fixed")',
+            ]
+            
+            for selector in error_indicators:
+                try:
+                    locator = page.locator(selector)
+                    if locator.count() > 0:
+                        return True
+                except Exception:
+                    continue
+            
+            # Check page title
+            try:
+                title = page.title()
+                if title and ("error" in title.lower() or "sorry" in title.lower()):
+                    return True
+            except Exception:
+                pass
+            
+            return False
+        except Exception:
+            return False
+    
     def _wait_for_login(self, page: Page, timeout_seconds: int = 300) -> None:
         """Wait for Facebook Developers login, emitting MFA instructions as needed."""
-        login_selectors = ['a[href*="/apps"]', 'div[aria-label="Account"]']
+        login_selectors = ['a[href*="/apps"]', 'div[aria-label="Account"]', '[data-testid="nav_menu_header"]']
         challenge_selectors = [
             'input[name="approvals_code"]',
             'input#approvals_code',
             'input[name="code"]',
-            '[data-testid="captcha_enter_code"]'
+            '[data-testid="captcha_enter_code"]',
+            'input[aria-label*="code"]'
         ]
         start_time = time.time()
         challenge_notified = False
+        last_mfa_message_time = 0
         
         while time.time() - start_time < timeout_seconds:
             if self._cancelled:
@@ -804,17 +1004,31 @@ class FacebookCredentialFlow(CredentialFlow):
                     try:
                         challenge = page.locator(selector)
                         if challenge.count() > 0 and challenge.first.is_visible():
+                            last_mfa_message_time = time.time()
                             self._emit_event(
                                 "flow_run",
                                 {
                                     "step": "mfa_challenge_detected",
-                                    "message": "Two-factor authentication detected. Complete the verification to continue."
+                                    "message": (
+                                        "Two-factor authentication detected. Approve the login request or enter the security code "
+                                        "in the Facebook window. Once verification completes, the automation will continue automatically."
+                                    )
                                 }
                             )
                             challenge_notified = True
                             break
                     except Exception:
                         continue
+            else:
+                if time.time() - last_mfa_message_time > 30:
+                    last_mfa_message_time = time.time()
+                    self._emit_event(
+                        "flow_run",
+                        {
+                            "step": "waiting_for_mfa_completion",
+                            "message": "Still waiting for Facebook to confirm two-factor authentication. Complete the challenge to continue."
+                        }
+                    )
             page.wait_for_timeout(1000)
         raise RuntimeError("Login timeout: Could not detect successful authentication on developers.facebook.com")
     
