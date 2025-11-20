@@ -49,6 +49,24 @@ except ImportError:
     VOICE_MANAGER_AVAILABLE = False
     print("Warning: piper_voice_manager not found. TTS Models tab will not be available.")
 
+# Import credential automation components
+try:
+    from uploads.credential_automation import (
+        CredentialAutomationManager,
+        CredentialFlowStatus,
+        persist_config_updates
+    )
+    from uploads.credential_flows import (
+        YouTubeOAuthFlow,
+        FacebookCredentialFlow,
+        InstagramCredentialFlow,
+        TikTokCredentialFlow
+    )
+    CREDENTIAL_AUTOMATION_AVAILABLE = True
+except ImportError as e:
+    CREDENTIAL_AUTOMATION_AVAILABLE = False
+    print(f"Warning: Credential automation not available: {e}")
+
 # Import yt_dlp with error handling
 try:
     import yt_dlp
@@ -2872,22 +2890,76 @@ Note: Page tokens have specific expiration policies."""
         return content.get(platform, "Automation features are not yet available for this platform.")
     
     def _launch_oauth_flow(self, platform):
-        """Launch OAuth2 flow for platform (placeholder)."""
+        """Launch OAuth2 flow for platform."""
+        if not CREDENTIAL_AUTOMATION_AVAILABLE:
+            messagebox.showerror(
+                "Credential Automation Unavailable",
+                "Credential automation components are not available. Please check your installation."
+            )
+            return
+        
         platform_name = UPLOAD_PLATFORM_DISPLAY[platform]
-        messagebox.showinfo(
-            "OAuth2 Flow",
-            f"{platform_name} OAuth2 flow\n\nThis feature will be available when the automation manager is integrated.\n\nFor now, please follow the manual setup instructions in the documentation."
-        )
-        # TODO: Integrate with automation manager when available
+        
+        # Get platform config
+        upload_settings = self._get_upload_settings_for_ui()
+        platform_config = upload_settings.get(platform, {})
+        
+        # Create flow instance based on platform
+        if platform == "youtube":
+            # Check if client credentials are configured
+            if not platform_config.get("client_id") or not platform_config.get("client_secret"):
+                messagebox.showerror(
+                    "Missing Credentials",
+                    "Please configure YouTube Client ID and Client Secret in the 'Manage credentials' dialog first."
+                )
+                return
+            
+            flow = YouTubeOAuthFlow(platform_config)
+            
+        else:
+            messagebox.showwarning(
+                "Unsupported Platform",
+                f"OAuth flow for {platform_name} is not yet implemented."
+            )
+            return
+        
+        # Run the flow in a separate thread to avoid blocking UI
+        self._run_credential_flow(flow, platform)
     
     def _open_token_generator(self, platform):
-        """Open token generator for platform (placeholder)."""
+        """Open token generator for platform."""
+        if not CREDENTIAL_AUTOMATION_AVAILABLE:
+            messagebox.showerror(
+                "Credential Automation Unavailable",
+                "Credential automation components are not available. Please check your installation."
+            )
+            return
+        
         platform_name = UPLOAD_PLATFORM_DISPLAY[platform]
-        messagebox.showinfo(
-            "Token Generator",
-            f"{platform_name} Token Generator\n\nThis feature will be available when the automation manager is integrated.\n\nFor now, please generate tokens manually through the platform's developer console."
-        )
-        # TODO: Integrate with automation manager when available
+        upload_settings = self._get_upload_settings_for_ui()
+        platform_config = upload_settings.get(platform, {})
+        
+        if platform == "facebook":
+            # Ensure app ID or credentials exist or can be collected
+            flow = FacebookCredentialFlow(platform_config)
+        elif platform == "instagram":
+            # Ensure Facebook credentials exist first
+            fb_settings = upload_settings.get("facebook", {})
+            if not fb_settings.get("page_id") and not fb_settings.get("access_token_path"):
+                messagebox.showerror(
+                    "Facebook Credentials Required",
+                    "Instagram automation requires an existing Facebook page access token and app credentials."
+                )
+                return
+            flow = InstagramCredentialFlow(platform_config)
+        else:
+            messagebox.showwarning(
+                "Unsupported Platform",
+                f"Token generator for {platform_name} is not yet implemented."
+            )
+            return
+        
+        self._run_credential_flow(flow, platform)
     
     def _test_connection(self, platform):
         """Test platform connection (placeholder)."""
@@ -2973,6 +3045,144 @@ Note: Page tokens have specific expiration policies."""
                 self.add_log(f"Failed to open browser for {platform}: {e}", level="warning")
         else:
             messagebox.showinfo("Documentation", f"Documentation for {UPLOAD_PLATFORM_DISPLAY[platform]} is not available yet.")
+
+    def _run_credential_flow(self, flow, platform):
+        """
+        Execute a credential flow with Playwright.
+        
+        This method runs the credential flow in a separate thread to avoid blocking
+        the UI, shows progress dialog, and handles the result.
+        """
+        from playwright.sync_api import sync_playwright
+        
+        platform_name = UPLOAD_PLATFORM_DISPLAY[platform]
+        
+        # Create progress dialog
+        progress_dialog = tk.Toplevel(self.root)
+        progress_dialog.title(f"{platform_name} Authentication")
+        progress_dialog.transient(self.root)
+        progress_dialog.grab_set()
+        progress_dialog.geometry("500x200")
+        progress_dialog.columnconfigure(0, weight=1)
+        
+        # Status elements
+        ttk.Label(
+            progress_dialog,
+            text=f"Setting up {platform_name} authentication...",
+            font=("TkDefaultFont", 11, "bold")
+        ).grid(row=0, column=0, pady=15, padx=20)
+        
+        status_var = tk.StringVar(value="Initializing...")
+        status_label = ttk.Label(progress_dialog, textvariable=status_var, wraplength=450)
+        status_label.grid(row=1, column=0, pady=10, padx=20)
+        
+        progress_bar = ttk.Progressbar(progress_dialog, mode='indeterminate')
+        progress_bar.grid(row=2, column=0, sticky="ew", padx=20, pady=10)
+        progress_bar.start(10)
+        
+        cancel_button = ttk.Button(progress_dialog, text="Cancel", command=lambda: self._cancel_credential_flow(flow, progress_dialog))
+        cancel_button.grid(row=3, column=0, pady=10)
+        
+        def run_flow_thread():
+            """Run the credential flow in a background thread."""
+            try:
+                # Update status
+                self.root.after(0, lambda: status_var.set("Starting browser automation..."))
+                
+                # Prepare the flow
+                if not flow.prepare():
+                    error_msg = flow.result.error_message or "Flow preparation failed"
+                    self.root.after(0, lambda: self._flow_failed(progress_dialog, progress_bar, platform, error_msg))
+                    return
+                
+                self.root.after(0, lambda: status_var.set("Opening browser for authentication..."))
+                
+                # Execute flow with Playwright
+                with sync_playwright() as p:
+                    browser = p.chromium.launch(headless=False)
+                    context = browser.new_context(
+                        viewport={"width": 1280, "height": 720},
+                        user_agent="Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36"
+                    )
+                    page = context.new_page()
+                    
+                    try:
+                        self.root.after(0, lambda: status_var.set("Please complete authentication in the browser..."))
+                        
+                        # Run the flow
+                        credentials = flow.run(page, context)
+                        
+                        self.root.after(0, lambda: status_var.set("Saving credentials..."))
+                        
+                        # Persist credentials
+                        config_updates = flow.persist(credentials)
+                        
+                        # Apply config updates
+                        if config_updates and self.config_manager:
+                            persist_config_updates(config_updates, self.config_manager)
+                            # Reload config to UI
+                            self.config = self.config_manager.load()
+                        
+                        # Success
+                        self.root.after(0, lambda: self._flow_succeeded(progress_dialog, progress_bar, platform, flow.result))
+                        
+                    finally:
+                        try:
+                            context.close()
+                            browser.close()
+                        except Exception:
+                            pass
+                        
+            except Exception as e:
+                error_msg = str(e)
+                self.root.after(0, lambda: self._flow_failed(progress_dialog, progress_bar, platform, error_msg))
+        
+        # Start flow in background thread
+        flow_thread = threading.Thread(target=run_flow_thread, daemon=True)
+        flow_thread.start()
+    
+    def _cancel_credential_flow(self, flow, dialog):
+        """Cancel a credential flow."""
+        if hasattr(flow, 'cancel'):
+            flow.cancel()
+        dialog.destroy()
+        self.add_log("Credential flow cancelled by user", level="warning")
+    
+    def _flow_succeeded(self, dialog, progress_bar, platform, result):
+        """Handle successful credential flow completion."""
+        progress_bar.stop()
+        dialog.destroy()
+        
+        platform_name = UPLOAD_PLATFORM_DISPLAY[platform]
+        
+        # Build success message with details
+        success_details = []
+        if hasattr(result, 'secret_files') and result.secret_files:
+            success_details.append(f"Saved {len(result.secret_files)} credential file(s)")
+        if hasattr(result, 'config_updates') and result.config_updates:
+            success_details.append("Updated configuration")
+        
+        message = f"{platform_name} authentication completed successfully!\n\n"
+        if success_details:
+            message += "\n".join(f"✓ {detail}" for detail in success_details)
+        
+        messagebox.showinfo(f"{platform_name} Connected", message)
+        self.add_log(f"Successfully authenticated with {platform_name}", level="success")
+        
+        # Refresh platform status
+        self._refresh_platform_status(target_platform=platform)
+    
+    def _flow_failed(self, dialog, progress_bar, platform, error_message):
+        """Handle failed credential flow."""
+        progress_bar.stop()
+        dialog.destroy()
+        
+        platform_name = UPLOAD_PLATFORM_DISPLAY[platform]
+        messagebox.showerror(
+            f"{platform_name} Authentication Failed",
+            f"Failed to authenticate with {platform_name}:\n\n{error_message}"
+        )
+        self.add_log(f"Failed to authenticate with {platform_name}: {error_message}", level="error")
 
     def _set_platform_badge(self, platform, text, color="#1a73e8"):
         """Update the badge text and color for a platform."""
