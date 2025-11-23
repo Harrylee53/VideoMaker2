@@ -2969,6 +2969,8 @@ Note: Page tokens have specific expiration policies."""
     
     def _launch_oauth_flow(self, platform):
         """Launch OAuth2 flow for platform."""
+        self.add_log(f"Uploads: OAuth Flow button pressed for {platform}", level="info")
+        self.add_log_to_advanced(f"Uploads: Starting OAuth flow for {UPLOAD_PLATFORM_DISPLAY[platform]}", tag="info")
         if not CREDENTIAL_AUTOMATION_AVAILABLE:
             messagebox.showerror(
                 "Credential Automation Unavailable",
@@ -3006,6 +3008,9 @@ Note: Page tokens have specific expiration policies."""
     
     def _open_token_generator(self, platform):
         """Open token generator for platform."""
+        self.add_log(f"Uploads: Token Generator button pressed for {platform}", level="info")
+        self.add_log_to_advanced(f"Uploads: Opening token generator for {UPLOAD_PLATFORM_DISPLAY[platform]}", tag="info")
+        
         if not CREDENTIAL_AUTOMATION_AVAILABLE:
             messagebox.showerror(
                 "Credential Automation Unavailable",
@@ -3482,13 +3487,18 @@ Note: Page tokens have specific expiration policies."""
 
         if queued:
             self.status_bar.config(text=f"Queued {queued} video(s) for upload.")
+            self.add_log(f"Uploads: Successfully queued {queued} video(s) for upload", level="info")
+            self.add_log_to_advanced(f"Uploads: Queue process completed - {queued} videos queued, {len(errors)} errors", tag="info")
         if errors:
             messagebox.showerror("Queue errors", "\n".join(errors))
 
     def _queue_video_for_platforms(self, file_path, platforms, upload_settings):
         """Create UI rows and UploadManager jobs for a video."""
+        self.add_log_to_advanced(f"Uploads: Processing video {Path(file_path).name} for platforms: {', '.join(platforms)}", tag="info")
+        
         resolved_path = Path(file_path).expanduser().resolve()
         if not resolved_path.exists():
+            self.add_log(f"Uploads: File not found: {resolved_path}", level="error")
             raise FileNotFoundError(f"File not found: {resolved_path}")
 
         title, subreddit, is_compilation = self._extract_metadata_for_path(str(resolved_path))
@@ -3636,14 +3646,21 @@ Note: Page tokens have specific expiration policies."""
 
     def _remove_selected_queue_items(self):
         """Remove selected queue entries and cancel their jobs."""
+        self.add_log("Uploads: Remove Selected button pressed", level="info")
+        self.add_log_to_advanced("Uploads: Removing selected items from upload queue", tag="info")
+
         selection = self.upload_queue_tree.selection()
         if not selection:
+            self.add_log("Uploads: No items selected for removal", level="warning")
             return
+
+        self.add_log_to_advanced(f"Uploads: Removing {len(selection)} items from queue", tag="info")
 
         for item_id in selection:
             if item_id in self.upload_queue_groups:
                 group = self.upload_queue_groups.pop(item_id)
                 for platform_data in group.get("platforms", {}).values():
+                    self.add_log_to_advanced(f"Uploads: Cancelling job {platform_data.get('job_id')} on {platform_data.get('platform')}", tag="info")
                     self._cancel_job_by_id(platform_data.get("job_id"))
                 self.upload_queue_tree.delete(item_id)
             else:
@@ -3691,6 +3708,10 @@ Note: Page tokens have specific expiration policies."""
         except (TypeError, ValueError):
             workers = 1
         workers = max(1, min(4, workers))
+        
+        self.add_log(f"Uploads: Starting {workers} upload workers", level="info")
+        self.add_log_to_advanced(f"Uploads: Worker count set to {workers}", tag="info")
+        
         self.upload_manager.start_workers(num_workers=workers)
         self.upload_start_btn.config(state=tk.DISABLED)
         self.upload_stop_btn.config(state=tk.NORMAL)
@@ -3698,11 +3719,16 @@ Note: Page tokens have specific expiration policies."""
 
     def _stop_upload_pipeline(self):
         """Stop upload worker threads."""
+        self.add_log("Uploads: Stop Upload Pipeline button pressed", level="info")
+        self.add_log_to_advanced("Uploads: Stopping upload worker threads", tag="info")
+        
         if self.upload_manager:
             try:
                 self.upload_manager.stop_workers()
+                self.add_log("Uploads: Upload workers stopped successfully", level="info")
+                self.add_log_to_advanced("Uploads: All worker threads stopped", tag="info")
             except Exception as exc:  # pylint: disable=broad-except
-                self.add_log(f"Failed to stop upload workers: {exc}", level="warning")
+                self.add_log(f"Uploads: Failed to stop upload workers: {exc}", level="warning")
         self.upload_start_btn.config(state=tk.NORMAL)
         self.upload_stop_btn.config(state=tk.DISABLED)
         self.status_bar.config(text="Uploads paused")
@@ -5488,14 +5514,21 @@ Note: Page tokens have specific expiration policies."""
     
     def clear_upload_events(self):
         """Clear all upload events."""
+        self.add_log("Uploads: Clear Events button pressed", level="info")
+        self.add_log_to_advanced("Uploads: Clearing all upload events from display", tag="info")
+        
         self.upload_events_data.clear()
         self.upload_events_filtered_data.clear()
         for item in self.upload_events_tree.get_children():
             self.upload_events_tree.delete(item)
+        
+        self.add_log("Uploads: Upload events cleared", level="info")
         self.add_log("Upload events cleared by user", level="info")
     
     def _refresh_upload_events(self):
         """Refresh the upload events display."""
+        self.add_log("Uploads: Refresh Events button pressed", level="info")
+        self.add_log_to_advanced("Uploads: Refreshing upload events display", tag="info")
         self._filter_upload_events()
 
     def open_results_folder(self):
@@ -6536,6 +6569,15 @@ Note: Page tokens have specific expiration policies."""
     def _select_all(self, listbox):
         """Select all items in a listbox."""
         listbox.select_set(0, tk.END)
+        # Log which listbox is being operated on
+        widget_name = getattr(listbox, '_name', 'unknown_listbox')
+        if hasattr(listbox, 'master') and hasattr(listbox.master, 'winfo_class'):
+            parent_class = listbox.master.winfo_class()
+            if 'upload' in str(listbox).lower() or 'available' in str(listbox).lower():
+                self.add_log("Uploads: Select All button pressed", level="info")
+                self.add_log_to_advanced(f"Uploads: Selected all items in {widget_name}", tag="info")
+                selected_count = listbox.size()
+                self.add_log(f"Uploads: Selected {selected_count} items", level="info")
 
     def _add_selected_from_available(self):
         """Move selected items from available to selected (avoid duplicates)."""
@@ -7069,18 +7111,34 @@ Note: Page tokens have specific expiration policies."""
 
     def _browse_upload_source(self):
         """Browse for upload source directory."""
+        self.add_log("Uploads: Browse source button pressed", level="info")
+        self.add_log_to_advanced("Uploads: Opening directory browser for source selection", tag="info")
+        
         path = filedialog.askdirectory(initialdir=self.upload_source_var.get() or str(BASE_DIR))
         if path:
+            self.add_log_to_advanced(f"Uploads: Selected source directory: {path}", tag="info")
             self.upload_source_var.set(path)
             self._scan_upload_source()
 
     def _scan_upload_source(self):
         """Scan upload source directory for videos."""
+        self.add_log("Uploads: Scan source button pressed", level="info")
+        self.add_log_to_advanced("Uploads: Starting scan of upload source directory", tag="info")
+        
         folder = Path(self.upload_source_var.get()).resolve()
+        self.add_log_to_advanced(f"Uploads: Scanning folder: {folder}", tag="info")
+        
         self.upload_available.delete(0, tk.END)
+        video_count = 0
         if folder.exists():
             for p in folder.rglob("*.mp4"):
                 self.upload_available.insert(tk.END, str(p))
+                video_count += 1
+            self.add_log_to_advanced(f"Uploads: Found {video_count} MP4 videos", tag="info")
+        else:
+            self.add_log_to_advanced("Uploads: Source folder does not exist", tag="warning")
+        
+        self.add_log(f"Uploads: Scan complete - found {video_count} videos", level="info")
 
     def _auto_generate_hashtags(self):
         """Auto-generate hashtags for upload."""
@@ -7576,6 +7634,9 @@ Note: Page tokens have specific expiration policies."""
 
     def _start_tiktok_login(self):
         """Start the TikTok login process by opening a browser for manual login."""
+        self.add_log("Uploads: Start TikTok Login button pressed", level="info")
+        self.add_log_to_advanced("Uploads: Starting TikTok login process", tag="info")
+        
         # Launch Playwright persistent context for user to login once
         try:
             from playwright.sync_api import sync_playwright
