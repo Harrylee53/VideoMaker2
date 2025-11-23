@@ -20,6 +20,7 @@ import tkinter.simpledialog as simpledialog
 import copy
 from functools import partial
 from typing import Dict, Any, Tuple, Optional
+import csv
 
 # Import ConfigManager for modular config support
 try:
@@ -254,6 +255,11 @@ class OptimizedRedditVideoMakerGUI:
         self.upload_worker_count_var = tk.IntVar(value=1)
         self.upload_log_window = None
         self.upload_log_text_widget = None
+
+        # Upload events tracking
+        self.upload_events_data = []
+        self.upload_events_filtered_data = []
+        self.upload_events_sort_state = {}
 
         # Background management
         self.encoder_presets = {
@@ -1241,7 +1247,7 @@ class OptimizedRedditVideoMakerGUI:
     # ==================== LOGS TAB ====================
 
     def _setup_logs_tab(self):
-        """Setup the logs tab with basic and advanced log views."""
+        """Setup the logs tab with basic, advanced, and upload event views."""
         logs_frame = ttk.Frame(self.notebook)
         self.notebook.add(logs_frame, text="Logs")
 
@@ -1257,6 +1263,11 @@ class OptimizedRedditVideoMakerGUI:
         self.advanced_logs_frame = ttk.Frame(self.logs_notebook)
         self.logs_notebook.add(self.advanced_logs_frame, text="Advanced Log")
         self._setup_advanced_log_ui(self.advanced_logs_frame)
+
+        # Upload Events
+        self.upload_events_frame = ttk.Frame(self.logs_notebook)
+        self.logs_notebook.add(self.upload_events_frame, text="Upload Events")
+        self._setup_upload_events_ui(self.upload_events_frame)
 
         # Control buttons
         log_controls = ttk.Frame(logs_frame)
@@ -1284,6 +1295,72 @@ class OptimizedRedditVideoMakerGUI:
         self.advanced_log_text.tag_configure("success", foreground="green")
         self.advanced_log_text.tag_configure("info", foreground="blue")
         self.advanced_log_text.tag_configure("warning", foreground="orange")
+
+    def _setup_upload_events_ui(self, parent_frame):
+        """Setup upload events display with filters."""
+        # Filters frame
+        filters_frame = ttk.Frame(parent_frame)
+        filters_frame.pack(fill=tk.X, padx=5, pady=5)
+        
+        ttk.Label(filters_frame, text="Platform:").pack(side=tk.LEFT, padx=(0, 5))
+        self.upload_platform_filter = ttk.Combobox(filters_frame, values=["All", "YouTube", "TikTok", "Instagram", "Facebook"], width=15, state="readonly")
+        self.upload_platform_filter.set("All")
+        self.upload_platform_filter.pack(side=tk.LEFT, padx=(0, 15))
+        self.upload_platform_filter.bind("<<ComboboxSelected>>", self._filter_upload_events)
+        
+        ttk.Label(filters_frame, text="Event Type:").pack(side=tk.LEFT, padx=(0, 5))
+        self.upload_event_filter = ttk.Combobox(filters_frame, values=["All", "job_queued", "job_started", "auth_start", "progress", "job_completed", "job_failed", "job_cancelled", "test_started", "test_passed", "test_failed"], width=20, state="readonly")
+        self.upload_event_filter.set("All")
+        self.upload_event_filter.pack(side=tk.LEFT, padx=(0, 15))
+        self.upload_event_filter.bind("<<ComboboxSelected>>", self._filter_upload_events)
+        
+        ttk.Button(filters_frame, text="Clear Events", command=self.clear_upload_events).pack(side=tk.RIGHT, padx=5)
+        ttk.Button(filters_frame, text="Refresh", command=self._refresh_upload_events).pack(side=tk.RIGHT, padx=5)
+        
+        # Treeview for events
+        tree_frame = ttk.Frame(parent_frame)
+        tree_frame.pack(fill=tk.BOTH, expand=True, padx=5, pady=5)
+        
+        columns = ("timestamp", "platform", "event_type", "job_id", "details")
+        self.upload_events_tree = ttk.Treeview(tree_frame, columns=columns, show="headings", height=20)
+        
+        # Configure columns
+        self.upload_events_tree.heading("timestamp", text="Timestamp", command=lambda: self._sort_upload_events("timestamp"))
+        self.upload_events_tree.heading("platform", text="Platform", command=lambda: self._sort_upload_events("platform"))
+        self.upload_events_tree.heading("event_type", text="Event", command=lambda: self._sort_upload_events("event_type"))
+        self.upload_events_tree.heading("job_id", text="Job ID", command=lambda: self._sort_upload_events("job_id"))
+        self.upload_events_tree.heading("details", text="Details", command=lambda: self._sort_upload_events("details"))
+        
+        self.upload_events_tree.column("timestamp", width=140, anchor='center')
+        self.upload_events_tree.column("platform", width=100, anchor='center')
+        self.upload_events_tree.column("event_type", width=120, anchor='center')
+        self.upload_events_tree.column("job_id", width=200, anchor='w')
+        self.upload_events_tree.column("details", width=300, anchor='w')
+        
+        # Scrollbars
+        events_scrollbar_y = ttk.Scrollbar(tree_frame, orient="vertical", command=self.upload_events_tree.yview)
+        events_scrollbar_x = ttk.Scrollbar(tree_frame, orient="horizontal", command=self.upload_events_tree.xview)
+        self.upload_events_tree.configure(yscrollcommand=events_scrollbar_y.set, xscrollcommand=events_scrollbar_x.set)
+        
+        # Pack widgets
+        self.upload_events_tree.grid(row=0, column=0, sticky="nsew")
+        events_scrollbar_y.grid(row=0, column=1, sticky="ns")
+        events_scrollbar_x.grid(row=1, column=0, sticky="ew")
+        
+        tree_frame.grid_rowconfigure(0, weight=1)
+        tree_frame.grid_columnconfigure(0, weight=1)
+        
+        # Configure tags for coloring
+        self.upload_events_tree.tag_configure("job_queued", foreground="blue")
+        self.upload_events_tree.tag_configure("job_started", foreground="purple")
+        self.upload_events_tree.tag_configure("auth_start", foreground="orange")
+        self.upload_events_tree.tag_configure("progress", foreground="gray")
+        self.upload_events_tree.tag_configure("job_completed", foreground="green")
+        self.upload_events_tree.tag_configure("job_failed", foreground="red")
+        self.upload_events_tree.tag_configure("job_cancelled", foreground="orange")
+        self.upload_events_tree.tag_configure("test_started", foreground="purple")
+        self.upload_events_tree.tag_configure("test_passed", foreground="green")
+        self.upload_events_tree.tag_configure("test_failed", foreground="red")
 
     # ==================== COMPLETED VIDEOS TAB ====================
 
@@ -2965,7 +3042,15 @@ Note: Page tokens have specific expiration policies."""
     def _test_connection(self, platform):
         """Test platform connection (placeholder)."""
         platform_name = UPLOAD_PLATFORM_DISPLAY[platform]
-        
+
+        # Add test started event
+        self.add_upload_event(
+            event_type="test_started",
+            platform=platform_name,
+            job_id="test-" + str(int(time.time())),
+            details="Connection test initiated"
+        )
+
         # Create progress dialog for testing
         test_dialog = tk.Toplevel(self.root)
         test_dialog.title(f"Testing {platform_name} Connection")
@@ -3081,8 +3166,22 @@ Note: Page tokens have specific expiration policies."""
             # Log result
             if success:
                 self.add_log(f"{platform_name} connection test passed", level="success")
+                # Add test event to Upload Events tab
+                self.add_upload_event(
+                    event_type="test_passed",
+                    platform=platform_name,
+                    job_id="test-" + str(int(time.time())),
+                    details=message
+                )
             else:
                 self.add_log(f"{platform_name} connection test failed: {message}", level="error")
+                # Add test event to Upload Events tab
+                self.add_upload_event(
+                    event_type="test_failed",
+                    platform=platform_name,
+                    job_id="test-" + str(int(time.time())),
+                    details=message
+                )
             
         except Exception as e:
             self.add_log(f"Error completing test: {e}", level="error")
@@ -3814,6 +3913,14 @@ Note: Page tokens have specific expiration policies."""
         job_info = self.upload_job_rows.get(event.job_id)
         job = self.upload_manager.get_job(event.job_id) if self.upload_manager else None
         event_type = event.event_type
+
+        # Add event to Upload Events tab
+        self.add_upload_event(
+            event_type=event_type,
+            platform=platform_name,
+            job_id=event.job_id,
+            data=event.data
+        )
 
         if event_type == "job_queued":
             self._update_queue_child(event.job_id, next_action="Queued")
@@ -5212,6 +5319,11 @@ Note: Page tokens have specific expiration policies."""
                 self.advanced_log_text.delete(1.0, tk.END)
             except Exception:
                 pass
+        if hasattr(self, 'upload_events_tree') and self.upload_events_tree is not None:
+            try:
+                self.clear_upload_events()
+            except Exception:
+                pass
         self.add_log("Logs cleared by user.", level="info")
         self.add_log_to_advanced("Logs cleared by user.", tag="info")
 
@@ -5239,26 +5351,152 @@ Note: Page tokens have specific expiration policies."""
             else:
                 messagebox.showerror("Error", "Advanced log tab not initialized yet.")
                 return
+        elif current_tab_index == 2:
+            # Upload Events tab
+            if hasattr(self, 'upload_events_tree') and self.upload_events_tree is not None:
+                log_type_name = "Upload Events"
+                file_path = filedialog.asksaveasfilename(
+                    title=f"Save {log_type_name}",
+                    defaultextension=".csv",
+                    filetypes=[("CSV files", "*.csv"), ("Text files", "*.txt"), ("All files", "*.*")]
+                )
+                if file_path:
+                    try:
+                        with open(file_path, "w", newline="") as f:
+                            if file_path.endswith('.csv'):
+                                # Save as CSV
+                                import csv
+                                writer = csv.writer(f)
+                                writer.writerow(["Timestamp", "Platform", "Event Type", "Job ID", "Details"])
+                                for event_data in self.upload_events_data:
+                                    writer.writerow([
+                                        event_data["timestamp"],
+                                        event_data["platform"],
+                                        event_data["event_type"],
+                                        event_data["job_id"],
+                                        event_data["details"]
+                                    ])
+                            else:
+                                # Save as text
+                                f.write("Upload Events Log\n")
+                                f.write("=" * 50 + "\n\n")
+                                for event_data in self.upload_events_data:
+                                    f.write(f"[{event_data['timestamp']}] [{event_data['platform']}] {event_data['event_type']}")
+                                    if event_data['job_id']:
+                                        f.write(f" - Job: {event_data['job_id']}")
+                                    f.write(f"\n  Details: {event_data['details']}\n\n")
+                        
+                        messagebox.showinfo("Success", f"{log_type_name} saved to {file_path}")
+                        self.add_log(f"{log_type_name} saved to {file_path}", level="info")
+                        self.add_log_to_advanced(f"{log_type_name} saved to {file_path}", tag="info")
+                    except Exception as e:
+                        error_msg = f"Error saving {log_type_name}: {e}"
+                        messagebox.showerror("Error", error_msg)
+                        self.add_log(error_msg, level="error")
+                        self.add_log_to_advanced(error_msg, tag="error")
+                return
         else:
             messagebox.showerror("Error", "Unknown log tab selected.")
             return
-        file_path = filedialog.asksaveasfilename(
-            title=f"Save {log_type_name} Logs",
-            defaultextension=".txt",
-            filetypes=[("Text files", "*.txt"), ("All files", "*.*")]
+
+    # ==================== UPLOAD EVENTS HANDLING ====================
+
+    def add_upload_event(self, event_type, platform, job_id="", details="", data=None):
+        """Add an upload event to the events display."""
+        timestamp = datetime.datetime.now().strftime("%Y-%m-%d %H:%M:%S")
+        
+        # Format details from data if provided
+        if data and not details:
+            if event_type == "progress":
+                details = f"{data.get('percentage', 0):.1f}% - {data.get('status_message', '')}"
+            elif event_type == "job_completed":
+                details = f"Upload successful - {data.get('platform_url', '')}"
+            elif event_type == "job_failed":
+                details = f"Error: {data.get('error', '')}"
+            elif event_type == "job_queued":
+                details = f"Position in queue: {data.get('position', 0)}"
+        
+        event_data = {
+            "timestamp": timestamp,
+            "platform": platform,
+            "event_type": event_type,
+            "job_id": job_id,
+            "details": details,
+            "data": data or {}
+        }
+        
+        self.upload_events_data.append(event_data)
+        self._filter_upload_events()
+        
+    def _filter_upload_events(self, event=None):
+        """Filter upload events based on selected criteria."""
+        platform_filter = self.upload_platform_filter.get()
+        event_filter = self.upload_event_filter.get()
+        
+        # Clear current display
+        for item in self.upload_events_tree.get_children():
+            self.upload_events_tree.delete(item)
+        
+        # Filter events
+        self.upload_events_filtered_data = []
+        for event_data in self.upload_events_data:
+            platform_match = platform_filter == "All" or event_data["platform"] == platform_filter
+            event_match = event_filter == "All" or event_data["event_type"] == event_filter
+            
+            if platform_match and event_match:
+                self.upload_events_filtered_data.append(event_data)
+        
+        # Display filtered events (newest first)
+        for event_data in reversed(self.upload_events_filtered_data):
+            self.upload_events_tree.insert("", tk.END, values=(
+                event_data["timestamp"],
+                event_data["platform"],
+                event_data["event_type"],
+                event_data["job_id"],
+                event_data["details"]
+            ), tags=(event_data["event_type"],))
+    
+    def _sort_upload_events(self, column):
+        """Sort upload events by specified column."""
+        if not hasattr(self, 'upload_events_sort_state'):
+            self.upload_events_sort_state = {}
+        
+        # Toggle sort direction
+        current_state = self.upload_events_sort_state.get(column, 'asc')
+        new_state = 'desc' if current_state == 'asc' else 'asc'
+        self.upload_events_sort_state[column] = new_state
+        
+        # Sort the filtered data
+        reverse = new_state == 'desc'
+        self.upload_events_filtered_data.sort(
+            key=lambda x: x.get(column, ""), 
+            reverse=reverse
         )
-        if file_path:
-            try:
-                with open(file_path, "w") as f:
-                    f.write(log_text_widget.get(1.0, tk.END))
-                messagebox.showinfo("Success", f"{log_type_name} logs saved to {file_path}")
-                self.add_log(f"{log_type_name} logs saved to {file_path}", level="info")
-                self.add_log_to_advanced(f"{log_type_name} logs saved to {file_path}", tag="info")
-            except Exception as e:
-                error_msg = f"Error saving {log_type_name.lower()} logs: {e}"
-                messagebox.showerror("Error", error_msg)
-                self.add_log(error_msg, level="error")
-                self.add_log_to_advanced(error_msg, tag="error")
+        
+        # Refresh display
+        for item in self.upload_events_tree.get_children():
+            self.upload_events_tree.delete(item)
+        
+        for event_data in self.upload_events_filtered_data:
+            self.upload_events_tree.insert("", tk.END, values=(
+                event_data["timestamp"],
+                event_data["platform"],
+                event_data["event_type"],
+                event_data["job_id"],
+                event_data["details"]
+            ), tags=(event_data["event_type"],))
+    
+    def clear_upload_events(self):
+        """Clear all upload events."""
+        self.upload_events_data.clear()
+        self.upload_events_filtered_data.clear()
+        for item in self.upload_events_tree.get_children():
+            self.upload_events_tree.delete(item)
+        self.add_log("Upload events cleared by user", level="info")
+    
+    def _refresh_upload_events(self):
+        """Refresh the upload events display."""
+        self._filter_upload_events()
 
     def open_results_folder(self):
         """Open the results folder in the system file explorer."""
