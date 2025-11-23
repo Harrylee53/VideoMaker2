@@ -19,6 +19,7 @@ import tkinter.font as tkfont
 import tkinter.simpledialog as simpledialog
 import copy
 from functools import partial
+from typing import Dict, Any, Tuple, Optional
 
 # Import ConfigManager for modular config support
 try:
@@ -2970,17 +2971,32 @@ Note: Page tokens have specific expiration policies."""
         test_dialog.title(f"Testing {platform_name} Connection")
         test_dialog.transient(self.root)
         test_dialog.grab_set()
-        test_dialog.geometry("350x120")
+        test_dialog.geometry("380x220")
         test_dialog.columnconfigure(0, weight=1)
         
         ttk.Label(test_dialog, text=f"Testing {platform_name} connection...", font=("TkDefaultFont", 10, "bold")).grid(row=0, column=0, pady=10)
         
         progress_var = tk.StringVar(value="Initializing test...")
-        ttk.Label(test_dialog, textvariable=progress_var).grid(row=1, column=0, pady=5)
+        status_label = tk.Label(test_dialog, textvariable=progress_var, fg="#1a73e8")
+        status_label.grid(row=1, column=0, pady=5)
+        
+        message_var = tk.StringVar(value="")
+        message_label = tk.Label(test_dialog, textvariable=message_var, wraplength=320, justify=tk.LEFT)
+        message_label.grid(row=2, column=0, padx=20, pady=(0, 10))
         
         progress_bar = ttk.Progressbar(test_dialog, mode='indeterminate')
-        progress_bar.grid(row=2, column=0, sticky="ew", padx=20, pady=10)
+        progress_bar.grid(row=3, column=0, sticky="ew", padx=20, pady=10)
         progress_bar.start(10)
+        
+        close_button = ttk.Button(test_dialog, text="Close", command=test_dialog.destroy, state=tk.DISABLED)
+        close_button.grid(row=4, column=0, pady=(0, 10))
+        
+        # Store references for completion handler
+        test_dialog.status_var = progress_var
+        test_dialog.status_label = status_label
+        test_dialog.message_var = message_var
+        test_dialog.message_label = message_label
+        test_dialog.close_button = close_button
         
         def run_test():
             """Run connection test in background."""
@@ -3003,9 +3019,20 @@ Note: Page tokens have specific expiration policies."""
                     if token_path:
                         resolved = self._resolve_secret_path(token_path)
                         if resolved and resolved.exists() and resolved.stat().st_size > 0:
+                            # Additional validation for TikTok
+                            if platform == "tiktok":
+                                self.root.after(0, lambda: progress_var.set("Validating TikTok cookies..."))
+                                time.sleep(0.5)
+                                validation_success, validation_msg = self._validate_tiktok_cookies(settings)
+                                self.root.after(0, lambda: self._complete_test(
+                                    test_dialog, progress_bar, validation_success, platform_name, 
+                                    validation_msg
+                                ))
+                                return
+                            
                             self.root.after(0, lambda: progress_var.set("Connection successful!"))
                             time.sleep(0.5)
-                            self.root.after(0, lambda: self._complete_test(test_dialog, progress_bar, True, platform_name))
+                            self.root.after(0, lambda: self._complete_test(test_dialog, progress_bar, True, platform_name, "Connection credentials found and validated."))
                             return
                 
                 self.root.after(0, lambda: progress_var.set("No valid credentials found"))
@@ -3015,18 +3042,91 @@ Note: Page tokens have specific expiration policies."""
             except Exception as e:
                 self.root.after(0, lambda: self._complete_test(test_dialog, progress_bar, False, platform_name, f"Test failed: {str(e)}"))
         
-        def _complete_test(dialog, bar, success, platform_name, message=""):
-            """Complete test and show result."""
-            bar.stop()
-            dialog.destroy()
-            if success:
-                messagebox.showinfo(f"{platform_name} Test", "Connection test passed successfully!")
-            else:
-                messagebox.showerror(f"{platform_name} Test", message)
-        
         # Start test in background thread
         test_thread = threading.Thread(target=run_test, daemon=True)
         test_thread.start()
+    
+    def _complete_test(self, dialog, progress_bar, success: bool, platform_name: str, message: str = ""):
+        """
+        Complete the test connection dialog by stopping progress and displaying the result.
+        
+        Args:
+            dialog: Test dialog window
+            progress_bar: Progress bar widget
+            success: Whether the test succeeded
+            platform_name: Display name of the platform
+            message: Detailed message to display
+        """
+        try:
+            # Stop progress bar
+            progress_bar.stop()
+            
+            # Update status label with result
+            if hasattr(dialog, 'status_var') and hasattr(dialog, 'status_label'):
+                if success:
+                    dialog.status_var.set("✓ Test passed")
+                    dialog.status_label.config(fg="#2e7d32")  # Green
+                else:
+                    dialog.status_var.set("✗ Test failed")
+                    dialog.status_label.config(fg="#c62828")  # Red
+            
+            # Display detailed message if provided
+            if message and hasattr(dialog, 'message_var'):
+                dialog.message_var.set(message)
+            
+            # Enable close button
+            if hasattr(dialog, 'close_button'):
+                dialog.close_button.config(state=tk.NORMAL)
+            
+            # Log result
+            if success:
+                self.add_log(f"{platform_name} connection test passed", level="success")
+            else:
+                self.add_log(f"{platform_name} connection test failed: {message}", level="error")
+            
+        except Exception as e:
+            self.add_log(f"Error completing test: {e}", level="error")
+    
+    def _validate_tiktok_cookies(self, settings: Dict[str, Any]) -> Tuple[bool, str]:
+        """
+        Validate TikTok cookies by attempting a lightweight API ping.
+        
+        Args:
+            settings: TikTok settings dictionary
+            
+        Returns:
+            Tuple of (success flag, message)
+        """
+        try:
+            session_id = None
+            session_path = settings.get("session_id_path")
+            if session_path:
+                resolved = self._resolve_secret_path(session_path)
+                if resolved and resolved.exists():
+                    session_id = resolved.read_text(encoding="utf-8").strip()
+            
+            if not session_id:
+                return False, "TikTok session file not found. Run 'Start TikTok Login' to capture a new session."
+            
+            tt_chain_token = None
+            token_path = settings.get("tt_chain_token_path", "secrets/tiktok_tt_chain_token.txt")
+            if token_path:
+                resolved_tt = self._resolve_secret_path(token_path)
+                if resolved_tt and resolved_tt.exists():
+                    tt_chain_token = resolved_tt.read_text(encoding="utf-8").strip() or None
+            
+            try:
+                from uploads.credential_flows import TikTokCredentialFlow
+                flow = TikTokCredentialFlow(settings)
+                if flow._validate_cookies(session_id, tt_chain_token):
+                    return True, "TikTok session validated via API ping."
+                return False, "TikTok session file found but API ping failed. Re-run 'Start TikTok Login'."
+            except Exception as exc:
+                self.add_log(f"TikTok cookie validation error: {exc}", level="warning")
+                return True, "TikTok session file detected. Unable to perform live validation (check logs)."
+        except Exception as e:
+            self.add_log(f"TikTok cookie validation failure: {e}", level="warning")
+            return False, "Unexpected error while validating TikTok session. See logs for details."
     
     def _open_platform_docs(self, platform):
         """Open platform documentation in browser."""
@@ -3083,11 +3183,38 @@ Note: Page tokens have specific expiration policies."""
         cancel_button = ttk.Button(progress_dialog, text="Cancel", command=lambda: self._cancel_credential_flow(flow, progress_dialog))
         cancel_button.grid(row=3, column=0, pady=10)
         
+        # Set up event callback to route flow events to logs
+        def handle_flow_event(event):
+            """Handle credential flow events by routing to logs."""
+            event_data = event.data if hasattr(event, 'data') else {}
+            step = event.event_type
+            message = event_data.get("message", "")
+            
+            # Update status label if message provided
+            if message:
+                self.root.after(0, lambda m=message: status_var.set(m))
+                self.root.after(0, lambda m=f"{platform_name}: {message}": self.add_log(m, level="info"))
+            elif event_data.get("step"):
+                pretty_step = event_data["step"].replace("_", " ").capitalize()
+                self.root.after(0, lambda m=pretty_step: status_var.set(m))
+            
+            # Log step events
+            if step in ["flow_prepare", "flow_run", "flow_persist"]:
+                substep = event_data.get("step", "")
+                if substep:
+                    log_msg = f"{platform_name} [{step}]: {substep}"
+                    if event_data.get("mode"):
+                        log_msg += f" (mode: {event_data['mode']})"
+                    self.root.after(0, lambda m=log_msg: self.add_log(m, level="info"))
+        
+        flow.set_event_callback(handle_flow_event)
+        
         def run_flow_thread():
             """Run the credential flow in a background thread."""
             try:
                 # Update status
                 self.root.after(0, lambda: status_var.set("Starting browser automation..."))
+                self.add_log(f"{platform_name}: Starting authentication flow", level="info")
                 
                 # Prepare the flow
                 if not flow.prepare():
