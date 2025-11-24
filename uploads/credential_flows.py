@@ -493,35 +493,39 @@ class TikTokCredentialFlow(CredentialFlow):
         return True
     
     def run(self, page: Page, context: BrowserContext) -> Dict[str, Any]:
-        """Execute TikTok credential flow."""
-        self._emit_event("flow_run", {"step": "navigating_to_login"})
+        """Execute TikTok credential flow with detailed logging."""
+        self._emit_event("flow_run", {"step": "navigating_to_login", "message": "Navigating to TikTok login page"})
         
         # Navigate to TikTok login page
         page.goto(self.login_url)
         page.wait_for_load_state()
         
         # Wait for user to complete login (including MFA/SMS verification)
-        self._emit_event("flow_run", {"step": "waiting_for_user_login"})
+        self._emit_event("flow_run", {"step": "waiting_for_user_login", "message": "Waiting for user to complete login (including MFA if required)"})
         
         try:
             # Wait for login completion indicators - check for user profile elements
             # TikTok shows user avatar/menu after successful login
-            # Try multiple selectors that indicate successful login
+            # Try multiple selectors that indicate successful login, including upload/studio pages
             selectors_to_try = [
                 '[data-e2e="profile-icon"]',  # User profile icon
                 '[data-e2e="user-avatar"]',   # User avatar
                 'div[data-e2e="browse-user-avatar"]',  # Browse page avatar
                 'div[class*="avatar"]',  # Generic avatar class
+                '[data-e2e="upload-btn"]',  # Upload button (on upload page)
+                '[data-e2e="studio-header"]',  # Studio header
             ]
             
             login_detected = False
             timeout_ms = 300000  # 5 minutes for user to complete login + MFA
             
+            self._emit_event("flow_run", {"step": "detecting_login", "message": f"Checking for login indicators (timeout: {timeout_ms/1000}s)"})
+            
             for selector in selectors_to_try:
                 try:
                     page.wait_for_selector(selector, timeout=timeout_ms, state="visible")
                     login_detected = True
-                    self._emit_event("flow_run", {"step": "login_detected", "selector": selector})
+                    self._emit_event("flow_run", {"step": "login_detected", "selector": selector, "message": f"Login detected via selector: {selector}"})
                     break
                 except Exception:
                     continue
@@ -529,20 +533,23 @@ class TikTokCredentialFlow(CredentialFlow):
             if not login_detected:
                 # Fallback: check if we're no longer on the login page
                 current_url = page.url
-                if "login" not in current_url.lower():
+                self._emit_event("flow_run", {"step": "checking_url", "message": f"Checking URL for login success: {current_url}"})
+                if "login" not in current_url.lower() and ("tiktok.com" in current_url or "upload" in current_url):
                     login_detected = True
-                    self._emit_event("flow_run", {"step": "login_detected_via_url"})
+                    self._emit_event("flow_run", {"step": "login_detected_via_url", "message": "Login detected via URL change"})
             
             if not login_detected:
-                raise RuntimeError("Login timeout: Could not detect successful login")
+                self._emit_event("flow_run", {"step": "login_timeout", "message": "Timeout: Could not detect successful login"})
+                raise RuntimeError("Login timeout: Could not detect successful login within 5 minutes")
             
-            self._emit_event("flow_run", {"step": "login_complete"})
+            self._emit_event("flow_run", {"step": "login_complete", "message": "Login completed successfully"})
             
-            # Give page a moment to fully load
+            # Give page a moment to fully load and stabilize
+            self._emit_event("flow_run", {"step": "stabilizing", "message": "Waiting for page to stabilize before extracting cookies"})
             page.wait_for_timeout(2000)
             
             # Extract cookies from browser context
-            self._emit_event("flow_run", {"step": "extracting_cookies"})
+            self._emit_event("flow_run", {"step": "extracting_cookies", "message": "Extracting cookies from browser context"})
             cookies = context.cookies()
             
             # Find required cookies
@@ -558,18 +565,24 @@ class TikTokCredentialFlow(CredentialFlow):
                     tt_chain_token = cookie["value"]
             
             if not session_id:
-                raise RuntimeError("Failed to extract sessionid cookie")
+                self._emit_event("flow_run", {
+                    "step": "missing_sessionid", 
+                    "message": f"sessionid cookie not found. Found {len(cookies)} cookies total. Available cookies: {', '.join(cookie_dict.keys())}"
+                })
+                raise RuntimeError(f"Failed to extract sessionid cookie. Found {len(cookies)} cookies but no sessionid. This may indicate an incomplete login.")
             
             self._emit_event("flow_run", {
                 "step": "cookies_extracted",
                 "cookie_count": len(cookies),
                 "has_sessionid": bool(session_id),
-                "has_tt_chain_token": bool(tt_chain_token)
+                "has_tt_chain_token": bool(tt_chain_token),
+                "message": f"Successfully extracted {len(cookies)} cookies including sessionid" + (" and tt_chain_token" if tt_chain_token else "")
             })
             
             # Try to extract username from page
             username = self.config.get("username", "")
             if not username:
+                self._emit_event("flow_run", {"step": "extracting_username", "message": "Attempting to extract username from page"})
                 try:
                     # Try to get username from profile link or data attribute
                     username_element = page.locator('[data-e2e="profile-icon"]').first
@@ -577,16 +590,24 @@ class TikTokCredentialFlow(CredentialFlow):
                         username_href = username_element.get_attribute("href")
                         if username_href and "/@" in username_href:
                             username = username_href.split("/@")[1].split("?")[0]
-                except Exception:
-                    pass
+                            self._emit_event("flow_run", {"step": "username_extracted_from_href", "username": username})
+                except Exception as e:
+                    self._emit_event("flow_run", {"step": "username_extraction_failed", "message": f"Could not extract username: {str(e)}"})
             
             if not username:
                 username = "tiktok_user"  # Fallback username
-            
-            self._emit_event("flow_run", {"step": "username_extracted", "username": username})
+                self._emit_event("flow_run", {"step": "username_fallback", "username": username, "message": "Using fallback username"})
+            else:
+                self._emit_event("flow_run", {"step": "username_extracted", "username": username, "message": f"Using username: {username}"})
             
             # Get storage state for profile reuse
+            self._emit_event("flow_run", {"step": "extracting_storage_state", "message": "Extracting full browser storage state"})
             storage_state = context.storage_state()
+            
+            self._emit_event("flow_run", {
+                "step": "credentials_ready",
+                "message": f"Credentials ready: sessionid + {len(cookies)} cookies + storage state"
+            })
             
             return {
                 "sessionid": session_id,
@@ -597,7 +618,9 @@ class TikTokCredentialFlow(CredentialFlow):
             }
             
         except Exception as e:
-            raise RuntimeError(f"TikTok login flow failed: {e}")
+            error_msg = str(e)
+            self._emit_event("flow_run", {"step": "flow_error", "message": f"TikTok login flow failed: {error_msg}"})
+            raise RuntimeError(f"TikTok login flow failed: {error_msg}")
     
     def persist(self, credentials: Dict[str, Any]) -> Dict[str, Any]:
         """Persist TikTok credentials."""

@@ -2268,14 +2268,14 @@ class OptimizedRedditVideoMakerGUI:
 
             ttk.Button(
                 button_row,
-                text="Connect / OAuth…",
-                command=partial(self._handle_platform_connect, platform)
+                text="Manage credentials (automated)",
+                command=partial(self._launch_automated_credential_flow, platform)
             ).grid(row=0, column=1, padx=(0, 6))
 
             ttk.Button(
                 button_row,
                 text="Test status",
-                command=partial(self._refresh_single_platform_status, platform)
+                command=partial(self._test_connection, platform)
             ).grid(row=0, column=2, padx=(0, 6))
 
     def _refresh_single_platform_status(self, platform):
@@ -2963,8 +2963,11 @@ Note: Page tokens have specific expiration policies."""
         self._run_credential_flow(flow, platform)
     
     def _test_connection(self, platform):
-        """Test platform connection (placeholder)."""
+        """Test platform connection with comprehensive logging."""
         platform_name = UPLOAD_PLATFORM_DISPLAY[platform]
+        
+        # Log test start
+        self._log_upload_event(platform, "TEST", f"Starting connection test", level="info")
         
         # Create progress dialog for testing
         test_dialog = tk.Toplevel(self.root)
@@ -3001,12 +3004,21 @@ Note: Page tokens have specific expiration policies."""
         def run_test():
             """Run connection test in background."""
             try:
-                time.sleep(1)  # Simulate test
+                self._log_upload_event(platform, "TEST", "Checking configuration", level="info")
+                time.sleep(0.5)
+                
+                self.root.after(0, lambda: progress_var.set("Checking configuration..."))
+                
+                # Get platform settings
+                settings = self._get_upload_settings_for_ui().get(platform, {})
+                self._log_upload_event(platform, "TEST", "Configuration loaded", level="info", 
+                                     details={"enabled": settings.get("enabled", False)})
+                
+                time.sleep(0.5)
                 self.root.after(0, lambda: progress_var.set("Validating credentials..."))
-                time.sleep(1)
+                self._log_upload_event(platform, "TEST", "Validating credential files", level="info")
                 
                 # Check if credentials exist
-                settings = self._get_upload_settings_for_ui().get(platform, {})
                 token_paths = {
                     "youtube": "refresh_token_path",
                     "tiktok": "session_id_path", 
@@ -3014,33 +3026,85 @@ Note: Page tokens have specific expiration policies."""
                     "facebook": "access_token_path",
                 }
                 path_key = token_paths.get(platform)
-                if path_key:
-                    token_path = settings.get(path_key)
-                    if token_path:
-                        resolved = self._resolve_secret_path(token_path)
-                        if resolved and resolved.exists() and resolved.stat().st_size > 0:
-                            # Additional validation for TikTok
-                            if platform == "tiktok":
-                                self.root.after(0, lambda: progress_var.set("Validating TikTok cookies..."))
-                                time.sleep(0.5)
-                                validation_success, validation_msg = self._validate_tiktok_cookies(settings)
-                                self.root.after(0, lambda: self._complete_test(
-                                    test_dialog, progress_bar, validation_success, platform_name, 
-                                    validation_msg
-                                ))
-                                return
-                            
-                            self.root.after(0, lambda: progress_var.set("Connection successful!"))
-                            time.sleep(0.5)
-                            self.root.after(0, lambda: self._complete_test(test_dialog, progress_bar, True, platform_name, "Connection credentials found and validated."))
-                            return
                 
-                self.root.after(0, lambda: progress_var.set("No valid credentials found"))
+                if not path_key:
+                    self._log_upload_event(platform, "TEST", f"Platform not supported for testing", level="error")
+                    self.root.after(0, lambda: self._complete_test(test_dialog, progress_bar, False, platform_name, "Platform not yet supported for automated testing."))
+                    return
+                
+                token_path = settings.get(path_key)
+                if not token_path:
+                    self._log_upload_event(platform, "TEST", f"No credential path configured", level="warning", 
+                                         details={"expected_key": path_key})
+                    self.root.after(0, lambda: progress_var.set("No credential path configured"))
+                    time.sleep(0.5)
+                    self.root.after(0, lambda: self._complete_test(test_dialog, progress_bar, False, platform_name, 
+                                                                   f"No {path_key} configured. Please set up credentials first."))
+                    return
+                
+                self._log_upload_event(platform, "TEST", f"Checking credential file", level="info", 
+                                     details={"path": token_path})
+                
+                resolved = self._resolve_secret_path(token_path)
+                if not resolved:
+                    self._log_upload_event(platform, "TEST", f"Failed to resolve credential path", level="error", 
+                                         details={"path": token_path})
+                    self.root.after(0, lambda: self._complete_test(test_dialog, progress_bar, False, platform_name, 
+                                                                   f"Failed to resolve path: {token_path}"))
+                    return
+                
+                if not resolved.exists():
+                    self._log_upload_event(platform, "TEST", f"Credential file not found", level="warning", 
+                                         details={"resolved_path": str(resolved)})
+                    self.root.after(0, lambda: self._complete_test(test_dialog, progress_bar, False, platform_name, 
+                                                                   f"Credential file not found at: {resolved}"))
+                    return
+                
+                file_size = resolved.stat().st_size
+                if file_size == 0:
+                    self._log_upload_event(platform, "TEST", f"Credential file is empty", level="warning", 
+                                         details={"path": str(resolved)})
+                    self.root.after(0, lambda: self._complete_test(test_dialog, progress_bar, False, platform_name, 
+                                                                   "Credential file exists but is empty."))
+                    return
+                
+                self._log_upload_event(platform, "TEST", f"Credential file found", level="info", 
+                                     details={"size_bytes": file_size})
+                
+                # Platform-specific validation
+                if platform == "tiktok":
+                    self.root.after(0, lambda: progress_var.set("Validating TikTok cookies..."))
+                    self._log_upload_event(platform, "TEST", "Running TikTok cookie validation", level="info")
+                    time.sleep(0.5)
+                    validation_success, validation_msg = self._validate_tiktok_cookies(settings)
+                    
+                    if validation_success:
+                        self._log_upload_event(platform, "TEST", "TikTok validation passed", level="success", 
+                                             details={"message": validation_msg})
+                    else:
+                        self._log_upload_event(platform, "TEST", "TikTok validation failed", level="error", 
+                                             details={"message": validation_msg})
+                    
+                    self.root.after(0, lambda: self._complete_test(
+                        test_dialog, progress_bar, validation_success, platform_name, 
+                        validation_msg
+                    ))
+                    return
+                
+                # For other platforms, basic file check is sufficient for now
+                self.root.after(0, lambda: progress_var.set("Connection successful!"))
+                self._log_upload_event(platform, "TEST", "Test completed successfully", level="success", 
+                                     details={"credential_file": str(resolved)})
                 time.sleep(0.5)
-                self.root.after(0, lambda: self._complete_test(test_dialog, progress_bar, False, platform_name, "No valid credentials found. Please configure credentials first."))
+                self.root.after(0, lambda: self._complete_test(test_dialog, progress_bar, True, platform_name, 
+                                                               "Credentials found and validated."))
                 
             except Exception as e:
-                self.root.after(0, lambda: self._complete_test(test_dialog, progress_bar, False, platform_name, f"Test failed: {str(e)}"))
+                error_msg = str(e)
+                self._log_upload_event(platform, "TEST", f"Test failed with exception", level="error", 
+                                     details={"error": error_msg})
+                self.root.after(0, lambda: self._complete_test(test_dialog, progress_bar, False, platform_name, 
+                                                               f"Test failed: {error_msg}"))
         
         # Start test in background thread
         test_thread = threading.Thread(target=run_test, daemon=True)
@@ -3059,7 +3123,8 @@ Note: Page tokens have specific expiration policies."""
         """
         try:
             # Stop progress bar
-            progress_bar.stop()
+            if progress_bar:
+                progress_bar.stop()
             
             # Update status label with result
             if hasattr(dialog, 'status_var') and hasattr(dialog, 'status_label'):
@@ -3078,11 +3143,22 @@ Note: Page tokens have specific expiration policies."""
             if hasattr(dialog, 'close_button'):
                 dialog.close_button.config(state=tk.NORMAL)
             
-            # Log result
+            # Determine platform key for logging
+            platform_key = None
+            for key, display in UPLOAD_PLATFORM_DISPLAY.items():
+                if display == platform_name:
+                    platform_key = key
+                    break
+            if platform_key is None:
+                platform_key = "uploads"
+            
+            # Log result with structured logging
             if success:
-                self.add_log(f"{platform_name} connection test passed", level="success")
+                self._log_upload_event(platform_key, "TEST", f"{platform_name} connection test passed", level="success", 
+                                       details={"message": message} if message else None)
             else:
-                self.add_log(f"{platform_name} connection test failed: {message}", level="error")
+                self._log_upload_event(platform_key, "TEST", f"{platform_name} connection test failed", level="error", 
+                                       details={"message": message} if message else None)
             
         except Exception as e:
             self.add_log(f"Error completing test: {e}", level="error")
@@ -3146,6 +3222,82 @@ Note: Page tokens have specific expiration policies."""
         else:
             messagebox.showinfo("Documentation", f"Documentation for {UPLOAD_PLATFORM_DISPLAY[platform]} is not available yet.")
 
+    def _launch_automated_credential_flow(self, platform):
+        """Launch the automated credential flow for the platform."""
+        if not CREDENTIAL_AUTOMATION_AVAILABLE:
+            messagebox.showerror(
+                "Credential Automation Unavailable",
+                "Credential automation components are not available. Please check your installation."
+            )
+            return
+        
+        platform_name = UPLOAD_PLATFORM_DISPLAY[platform]
+        self._log_upload_event(platform, "CREDENTIAL_FLOW", f"Launching automated credential flow", level="info")
+        
+        # Get platform config
+        upload_settings = self._get_upload_settings_for_ui()
+        platform_config = upload_settings.get(platform, {})
+        
+        # Create flow instance based on platform
+        flow = None
+        try:
+            if platform == "youtube":
+                # Check if client credentials are configured
+                if not platform_config.get("client_id") or not platform_config.get("client_secret"):
+                    self._log_upload_event(platform, "CREDENTIAL_FLOW", 
+                                          "Missing client credentials", level="error")
+                    messagebox.showerror(
+                        "Missing Credentials",
+                        "Please configure YouTube Client ID and Client Secret in the 'Manage credentials' dialog first."
+                    )
+                    return
+                
+                flow = YouTubeOAuthFlow(platform_config)
+                self._log_upload_event(platform, "CREDENTIAL_FLOW", "Initialized YouTube OAuth flow", level="info")
+                
+            elif platform == "tiktok":
+                flow = TikTokCredentialFlow(platform_config)
+                self._log_upload_event(platform, "CREDENTIAL_FLOW", "Initialized TikTok credential flow", level="info")
+                
+            elif platform == "facebook":
+                flow = FacebookCredentialFlow(platform_config)
+                self._log_upload_event(platform, "CREDENTIAL_FLOW", "Initialized Facebook credential flow", level="info")
+                
+            elif platform == "instagram":
+                # Check if Facebook credentials exist
+                fb_settings = upload_settings.get("facebook", {})
+                if not fb_settings.get("page_id") and not fb_settings.get("access_token_path"):
+                    self._log_upload_event(platform, "CREDENTIAL_FLOW", 
+                                          "Missing Facebook prerequisites", level="error")
+                    messagebox.showerror(
+                        "Facebook Credentials Required",
+                        "Instagram automation requires an existing Facebook page access token and app credentials.\n\n"
+                        "Please complete Facebook credential setup first."
+                    )
+                    return
+                
+                flow = InstagramCredentialFlow(platform_config)
+                self._log_upload_event(platform, "CREDENTIAL_FLOW", "Initialized Instagram credential flow", level="info")
+                
+            else:
+                self._log_upload_event(platform, "CREDENTIAL_FLOW", f"Platform not supported", level="warning")
+                messagebox.showwarning(
+                    "Unsupported Platform",
+                    f"Automated credential flow for {platform_name} is not yet implemented."
+                )
+                return
+            
+            # Run the credential flow
+            self._run_credential_flow(flow, platform)
+            
+        except Exception as e:
+            self._log_upload_event(platform, "CREDENTIAL_FLOW", 
+                                  f"Failed to initialize flow: {str(e)}", level="error")
+            messagebox.showerror(
+                "Flow Initialization Failed",
+                f"Failed to initialize credential flow for {platform_name}:\n\n{str(e)}"
+            )
+    
     def _run_credential_flow(self, flow, platform):
         """
         Execute a credential flow with Playwright.
@@ -3193,19 +3345,31 @@ Note: Page tokens have specific expiration policies."""
             # Update status label if message provided
             if message:
                 self.root.after(0, lambda m=message: status_var.set(m))
-                self.root.after(0, lambda m=f"{platform_name}: {message}": self.add_log(m, level="info"))
+                # Log to both logs with structured format
+                self.root.after(0, lambda m=message: self._log_upload_event(
+                    platform, "CREDENTIAL_FLOW", m, level="info"
+                ))
             elif event_data.get("step"):
-                pretty_step = event_data["step"].replace("_", " ").capitalize()
+                pretty_step = event_data["step"].replace("_", " ").title()
                 self.root.after(0, lambda m=pretty_step: status_var.set(m))
             
-            # Log step events
+            # Log step events with structured logging
             if step in ["flow_prepare", "flow_run", "flow_persist"]:
                 substep = event_data.get("step", "")
                 if substep:
-                    log_msg = f"{platform_name} [{step}]: {substep}"
+                    details = {}
                     if event_data.get("mode"):
-                        log_msg += f" (mode: {event_data['mode']})"
-                    self.root.after(0, lambda m=log_msg: self.add_log(m, level="info"))
+                        details["mode"] = event_data["mode"]
+                    
+                    # Add other relevant details from event data
+                    for key in ["selector", "cookie_count", "has_sessionid", "username"]:
+                        if key in event_data:
+                            details[key] = event_data[key]
+                    
+                    self.root.after(0, lambda s=substep, d=details: self._log_upload_event(
+                        platform, "CREDENTIAL_FLOW", f"Step: {s.replace('_', ' ').title()}", 
+                        level="info", details=d if d else None
+                    ))
         
         flow.set_event_callback(handle_flow_event)
         
@@ -3214,17 +3378,21 @@ Note: Page tokens have specific expiration policies."""
             try:
                 # Update status
                 self.root.after(0, lambda: status_var.set("Starting browser automation..."))
-                self.add_log(f"{platform_name}: Starting authentication flow", level="info")
+                self._log_upload_event(platform, "CREDENTIAL_FLOW", "Starting browser automation", level="info")
                 
                 # Prepare the flow
+                self._log_upload_event(platform, "CREDENTIAL_FLOW", "Preparing flow", level="info")
                 if not flow.prepare():
                     error_msg = flow.result.error_message or "Flow preparation failed"
+                    self._log_upload_event(platform, "CREDENTIAL_FLOW", f"Preparation failed: {error_msg}", level="error")
                     self.root.after(0, lambda: self._flow_failed(progress_dialog, progress_bar, platform, error_msg))
                     return
                 
+                self._log_upload_event(platform, "CREDENTIAL_FLOW", "Flow prepared successfully", level="info")
                 self.root.after(0, lambda: status_var.set("Opening browser for authentication..."))
                 
                 # Execute flow with Playwright
+                self._log_upload_event(platform, "CREDENTIAL_FLOW", "Launching browser", level="info")
                 with sync_playwright() as p:
                     browser = p.chromium.launch(headless=False)
                     context = browser.new_context(
@@ -3235,33 +3403,58 @@ Note: Page tokens have specific expiration policies."""
                     
                     try:
                         self.root.after(0, lambda: status_var.set("Please complete authentication in the browser..."))
+                        self._log_upload_event(platform, "CREDENTIAL_FLOW", 
+                                             "Waiting for user to complete authentication", level="info")
                         
                         # Run the flow
                         credentials = flow.run(page, context)
+                        self._log_upload_event(platform, "CREDENTIAL_FLOW", 
+                                             "Authentication completed, credentials obtained", level="success")
                         
                         self.root.after(0, lambda: status_var.set("Saving credentials..."))
+                        self._log_upload_event(platform, "CREDENTIAL_FLOW", "Persisting credentials", level="info")
                         
                         # Persist credentials
                         config_updates = flow.persist(credentials)
                         
+                        # Log saved files (without showing actual content)
+                        if hasattr(flow.result, 'secret_files') and flow.result.secret_files:
+                            for file_path in flow.result.secret_files.keys():
+                                self._log_upload_event(platform, "CREDENTIAL_FLOW", 
+                                                     f"Saved credential file", level="info", 
+                                                     details={"file": file_path})
+                        
                         # Apply config updates
                         if config_updates and self.config_manager:
+                            self._log_upload_event(platform, "CREDENTIAL_FLOW", "Updating configuration", level="info")
                             persist_config_updates(config_updates, self.config_manager)
                             # Reload config to UI
                             self.config = self.config_manager.load()
+                            self._log_upload_event(platform, "CREDENTIAL_FLOW", "Configuration updated", level="success")
                         
                         # Success
+                        self._log_upload_event(platform, "CREDENTIAL_FLOW", "Flow completed successfully", level="success")
                         self.root.after(0, lambda: self._flow_succeeded(progress_dialog, progress_bar, platform, flow.result))
+                        
+                        # For TikTok, auto-run test status after successful capture
+                        if platform == "tiktok":
+                            self._log_upload_event(platform, "CREDENTIAL_FLOW", 
+                                                 "Auto-running test status after credential capture", level="info")
+                            self.root.after(2000, lambda: self._test_connection(platform))
                         
                     finally:
                         try:
                             context.close()
                             browser.close()
-                        except Exception:
-                            pass
+                            self._log_upload_event(platform, "CREDENTIAL_FLOW", "Browser closed", level="info")
+                        except Exception as e:
+                            self._log_upload_event(platform, "CREDENTIAL_FLOW", 
+                                                 f"Error closing browser: {str(e)}", level="warning")
                         
             except Exception as e:
                 error_msg = str(e)
+                self._log_upload_event(platform, "CREDENTIAL_FLOW", 
+                                     f"Flow failed: {error_msg}", level="error")
                 self.root.after(0, lambda: self._flow_failed(progress_dialog, progress_bar, platform, error_msg))
         
         # Start flow in background thread
@@ -3277,7 +3470,10 @@ Note: Page tokens have specific expiration policies."""
     
     def _flow_succeeded(self, dialog, progress_bar, platform, result):
         """Handle successful credential flow completion."""
-        progress_bar.stop()
+        try:
+            progress_bar.stop()
+        except Exception:
+            pass
         dialog.destroy()
         
         platform_name = UPLOAD_PLATFORM_DISPLAY[platform]
@@ -3293,23 +3489,32 @@ Note: Page tokens have specific expiration policies."""
         if success_details:
             message += "\n".join(f"✓ {detail}" for detail in success_details)
         
+        # Log success
+        self._log_upload_event(platform, "CREDENTIAL_FLOW", "Credential flow completed successfully", level="success", 
+                               details={"details": ", ".join(success_details)} if success_details else None)
+        
         messagebox.showinfo(f"{platform_name} Connected", message)
-        self.add_log(f"Successfully authenticated with {platform_name}", level="success")
         
         # Refresh platform status
         self._refresh_platform_status(target_platform=platform)
+        self._update_platform_progress(platform, 100, message="Credentials updated")
+        self._set_platform_badge(platform, "Connected", "#2e7d32")
     
     def _flow_failed(self, dialog, progress_bar, platform, error_message):
         """Handle failed credential flow."""
-        progress_bar.stop()
+        try:
+            progress_bar.stop()
+        except Exception:
+            pass
         dialog.destroy()
         
         platform_name = UPLOAD_PLATFORM_DISPLAY[platform]
+        self._log_upload_event(platform, "CREDENTIAL_FLOW", "Credential flow failed", level="error", 
+                               details={"error": error_message})
         messagebox.showerror(
             f"{platform_name} Authentication Failed",
             f"Failed to authenticate with {platform_name}:\n\n{error_message}"
         )
-        self.add_log(f"Failed to authenticate with {platform_name}: {error_message}", level="error")
 
     def _set_platform_badge(self, platform, text, color="#1a73e8"):
         """Update the badge text and color for a platform."""
@@ -5198,6 +5403,38 @@ Note: Page tokens have specific expiration policies."""
         else:
             # Fallback to print if widget doesn't exist yet
             print(log_entry.strip())
+    
+    def _log_upload_event(self, platform, component, message, level="info", details=None):
+        """
+        Add a structured log entry for upload-related events.
+        
+        Args:
+            platform: Platform name (youtube, tiktok, instagram, facebook)
+            component: Component name (TEST, CREDENTIAL_FLOW, CAPTURE, etc.)
+            message: Log message
+            level: Log level (info, success, warning, error)
+            details: Optional dict of additional details to log
+        """
+        platform_upper = platform.upper() if platform else "UPLOADS"
+        component_upper = component.upper() if component else ""
+        
+        # Build structured message with tags
+        if component_upper:
+            structured_msg = f"[UPLOADS][{platform_upper}][{component_upper}] {message}"
+        else:
+            structured_msg = f"[UPLOADS][{platform_upper}] {message}"
+        
+        # Add to basic logs
+        self.add_log(structured_msg, level=level)
+        
+        # Add detailed version to advanced logs with extra info
+        advanced_msg = structured_msg
+        if details:
+            details_str = " | ".join(f"{k}={v}" for k, v in details.items() if v is not None)
+            if details_str:
+                advanced_msg += f" [{details_str}]"
+        
+        self.add_log_to_advanced(advanced_msg, tag=level)
 
     def clear_logs(self):
         """Clear all log entries."""
