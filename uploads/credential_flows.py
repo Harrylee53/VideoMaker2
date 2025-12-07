@@ -108,6 +108,10 @@ class YouTubeOAuthFlow(CredentialFlow):
         # PKCE support for increased security with loopback redirect
         self.code_verifier = None
         self.code_challenge = None
+        
+        # Track server for cleanup
+        self._server = None
+        self._server_thread = None
     
     def prepare(self) -> bool:
         """Prepare YouTube OAuth flow."""
@@ -144,6 +148,22 @@ class YouTubeOAuthFlow(CredentialFlow):
         self._emit_event("flow_prepare", {"step": "config_validated", "mode": mode_desc})
         return True
     
+    def cleanup(self) -> None:
+        """Clean up callback server and other resources."""
+        if self._server:
+            try:
+                self._server.shutdown()
+                if self._server_thread:
+                    self._server_thread.join(timeout=2)
+                # Ensure the server socket is properly closed
+                self._server.server_close()
+                logger.debug("YouTube OAuth callback server cleaned up successfully")
+            except Exception as e:
+                logger.debug(f"Error cleaning up YouTube OAuth server: {e}")
+            finally:
+                self._server = None
+                self._server_thread = None
+    
     def run(self, page: Page, context: BrowserContext) -> Dict[str, Any]:
         """Execute YouTube OAuth flow."""
         self._emit_event("flow_run", {"step": "starting_oauth"})
@@ -164,6 +184,9 @@ class YouTubeOAuthFlow(CredentialFlow):
             # Start callback server
             self._emit_event("flow_run", {"step": "starting_callback_server"})
             server, server_thread = self._start_callback_server()
+            # Track server for cleanup
+            self._server = server
+            self._server_thread = server_thread
             
             # Build OAuth URL with PKCE parameters
             auth_params = {
@@ -276,15 +299,7 @@ class YouTubeOAuthFlow(CredentialFlow):
             raise RuntimeError(f"OAuth flow failed: {e}")
         finally:
             # Stop callback server
-            if server:
-                try:
-                    server.shutdown()
-                    if server_thread:
-                        server_thread.join(timeout=2)
-                    # Ensure the server socket is properly closed
-                    server.server_close()
-                except Exception as e:
-                    logger.debug(f"Error shutting down callback server: {e}")
+            self.cleanup()
     
     def _generate_pkce_codes(self) -> None:
         """Generate PKCE code verifier and challenge for OAuth2 security."""

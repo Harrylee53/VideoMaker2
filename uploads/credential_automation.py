@@ -132,6 +132,16 @@ class CredentialFlow(ABC):
         self.result.status = CredentialFlowStatus.CANCELLED
         self._emit_event("flow_cancelled", {"platform": self.platform})
     
+    def cleanup(self) -> None:
+        """
+        Clean up flow-specific resources.
+        
+        This method should be called when the flow is cancelled, fails,
+        or completes to ensure proper resource cleanup.
+        Default implementation does nothing - override in subclasses.
+        """
+        pass
+    
     @abstractmethod
     def prepare(self) -> bool:
         """
@@ -417,7 +427,13 @@ class CredentialAutomationManager:
                 flow._emit_event("flow_failed", {"error": str(e)})
             
         finally:
-            # Cleanup
+            # Flow-specific cleanup
+            try:
+                flow.cleanup()
+            except Exception:
+                pass  # Don't let cleanup errors mask original errors
+            
+            # Browser cleanup
             if not reuse_browser:
                 try:
                     if 'page' in locals() and page:
