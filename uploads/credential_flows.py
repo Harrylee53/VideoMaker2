@@ -281,6 +281,8 @@ class YouTubeOAuthFlow(CredentialFlow):
                     server.shutdown()
                     if server_thread:
                         server_thread.join(timeout=2)
+                    # Ensure the server socket is properly closed
+                    server.server_close()
                 except Exception as e:
                     logger.debug(f"Error shutting down callback server: {e}")
     
@@ -326,7 +328,10 @@ class YouTubeOAuthFlow(CredentialFlow):
     def _start_callback_server(self) -> tuple:
         """Start HTTP server for OAuth callback."""
         try:
+            # Create HTTP server with proper socket options for clean shutdown
             server = HTTPServer(("localhost", self.callback_port), YouTubeCallbackHandler)
+            # Set SO_REUSEADDR to allow immediate reuse of the port after shutdown
+            server.socket.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
             server_thread = threading.Thread(target=server.serve_forever, daemon=True)
             server_thread.start()
             return server, server_thread
