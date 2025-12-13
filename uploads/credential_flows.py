@@ -115,60 +115,79 @@ class YouTubeOAuthFlow(CredentialFlow):
     
     def prepare(self) -> bool:
         """Prepare YouTube OAuth flow."""
+        logger.info("Prepare: Starting YouTube OAuth flow preparation")
         self.prepare_called = True
         self._emit_event("flow_prepare", {"step": "validating_config"})
         
         # Check required configuration
+        logger.debug("Prepare: Validating required configuration fields")
         required_fields = ["client_id", "client_secret"]
         for field in required_fields:
             if not self.config.get(field):
+                logger.error(f"Prepare: Missing required field: {field}")
                 self.result.error_message = f"Missing required field: {field}"
                 self.result.error_category = "validation"
                 return False
+        logger.debug("Prepare: All required fields present")
         
         # Ensure secrets directory exists
+        logger.debug("Prepare: Ensuring secrets directory exists")
         secrets_dir = Path("secrets")
         try:
             secrets_dir.mkdir(parents=True, exist_ok=True)
+            logger.debug(f"Prepare: Secrets directory ready at {secrets_dir.absolute()}")
         except Exception as e:
+            logger.error(f"Prepare: Failed to create secrets directory: {e}")
             self.result.error_message = f"Failed to create secrets directory: {e}"
             self.result.error_category = "file_system"
             return False
         
         # Check if port is available
+        logger.debug(f"Prepare: Checking if port {self.callback_port} is available")
         if not self._is_port_available(self.callback_port):
+            logger.error(f"Prepare: Port {self.callback_port} is not available")
             self.result.error_message = f"Port {self.callback_port} is not available"
             self.result.error_category = "network"
             return False
+        logger.debug(f"Prepare: Port {self.callback_port} is available")
         
         # Generate PKCE code verifier and challenge for enhanced security
+        logger.debug("Prepare: Generating PKCE codes for enhanced security")
         self._generate_pkce_codes()
         
         mode_desc = "system browser" if self.use_system_browser else "Playwright automation"
+        logger.info(f"Prepare: YouTube OAuth flow prepared (using {mode_desc})")
         self._emit_event("flow_prepare", {"step": "config_validated", "mode": mode_desc})
         return True
     
     def cleanup(self) -> None:
         """Clean up callback server and other resources."""
+        logger.debug("Cleanup: Starting YouTube OAuth callback server cleanup")
         if self._server:
             try:
+                logger.debug("Cleanup: Shutting down callback server")
                 self._server.shutdown()
                 if self._server_thread:
+                    logger.debug("Cleanup: Waiting for callback server thread to finish (timeout: 2s)")
                     self._server_thread.join(timeout=2)
                 # Ensure the server socket is properly closed
                 self._server.server_close()
-                logger.debug("YouTube OAuth callback server cleaned up successfully")
+                logger.info("Cleanup: YouTube OAuth callback server cleaned up successfully")
             except Exception as e:
-                logger.debug(f"Error cleaning up YouTube OAuth server: {e}")
+                logger.warning(f"Cleanup: Error cleaning up YouTube OAuth server: {e}")
             finally:
                 self._server = None
                 self._server_thread = None
+        else:
+            logger.debug("Cleanup: No callback server to clean up")
     
     def run(self, page: Page, context: BrowserContext) -> Dict[str, Any]:
         """Execute YouTube OAuth flow."""
+        logger.info("Run: Starting YouTube OAuth flow execution")
         self._emit_event("flow_run", {"step": "starting_oauth"})
         
         # Reset callback handler state
+        logger.debug("Run: Resetting callback handler state")
         YouTubeCallbackHandler.oauth_code = None
         YouTubeCallbackHandler.oauth_error = None
         
@@ -182,13 +201,16 @@ class YouTubeOAuthFlow(CredentialFlow):
         
         try:
             # Start callback server
+            logger.info("Run: Starting OAuth callback server")
             self._emit_event("flow_run", {"step": "starting_callback_server"})
             server, server_thread = self._start_callback_server()
             # Track server for cleanup
             self._server = server
             self._server_thread = server_thread
+            logger.debug(f"Run: Callback server started successfully on port {self.callback_port}")
             
             # Build OAuth URL with PKCE parameters
+            logger.debug("Run: Building OAuth URL with PKCE parameters")
             auth_params = {
                 "client_id": self.config["client_id"],
                 "redirect_uri": self.redirect_uri,
@@ -201,15 +223,18 @@ class YouTubeOAuthFlow(CredentialFlow):
                 "code_challenge_method": "S256"
             }
             auth_url = f"{self.auth_url}?" + urlencode(auth_params)
+            logger.info(f"Run: OAuth URL ready, mode: {'system browser' if self.use_system_browser else 'embedded'}")
             self._emit_event("flow_run", {"step": "oauth_url_ready", "mode": "system" if self.use_system_browser else "embedded"})
             
             navigate_with_playwright = not self.use_system_browser
             
             if self.use_system_browser:
                 try:
+                    logger.info("Browser: Attempting to open OAuth URL in system default browser")
                     opened = webbrowser.open(auth_url, new=1, autoraise=True)
                     if opened:
                         used_system_browser = True
+                        logger.info("Browser: System browser opened successfully")
                         self._emit_event(
                             "flow_run",
                             {
@@ -219,6 +244,7 @@ class YouTubeOAuthFlow(CredentialFlow):
                             }
                         )
                     else:
+                        logger.warning("Browser: System browser.open() returned False, falling back to Playwright")
                         self._emit_event(
                             "flow_run",
                             {
@@ -228,6 +254,7 @@ class YouTubeOAuthFlow(CredentialFlow):
                         )
                         navigate_with_playwright = True
                 except Exception as browser_error:
+                    logger.warning(f"Browser: System browser launch failed: {browser_error}, falling back to Playwright")
                     self._emit_event(
                         "flow_run",
                         {
@@ -240,8 +267,10 @@ class YouTubeOAuthFlow(CredentialFlow):
             if navigate_with_playwright:
                 used_system_browser = False
                 self._emit_event("flow_run", {"step": "navigating_to_oauth", "mode": "embedded"})
+                logger.info("Browser: Navigating to OAuth URL in embedded Playwright browser")
                 page.goto(auth_url)
                 page.wait_for_load_state()
+                logger.info("Browser: OAuth page loaded, waiting for user authorization")
                 self._emit_event(
                     "flow_run",
                     {
@@ -252,8 +281,10 @@ class YouTubeOAuthFlow(CredentialFlow):
             else:
                 # Close the Playwright page to avoid confusing blank window
                 try:
+                    logger.info("Browser: Closing Playwright context, using system browser for OAuth")
                     context.close()
-                except Exception:
+                except Exception as e:
+                    logger.debug(f"Browser: Error closing Playwright context (expected): {e}")
                     pass
                 self._emit_event(
                     "flow_run",
@@ -262,6 +293,7 @@ class YouTubeOAuthFlow(CredentialFlow):
                         "message": "Waiting for Google to redirect back to the application..."
                     }
                 )
+                logger.info("Browser: Using system browser, waiting for OAuth callback")
             
             # Wait for callback with timeout (5 minutes)
             oauth_code, oauth_error = self._wait_for_callback(timeout=300)
@@ -354,27 +386,45 @@ class YouTubeOAuthFlow(CredentialFlow):
             raise RuntimeError(f"Failed to start callback server: {e}")
     
     def _wait_for_callback(self, timeout: int = 300) -> tuple:
-        """Wait for OAuth callback."""
+        """Wait for OAuth callback with timeout and progress logging."""
+        logger.info(f"Callback wait: Waiting for OAuth callback (timeout: {timeout}s)")
         start_time = time.time()
+        last_progress_log = start_time
         
         while time.time() - start_time < timeout:
             if YouTubeCallbackHandler.oauth_code:
+                elapsed = time.time() - start_time
                 code = YouTubeCallbackHandler.oauth_code
                 YouTubeCallbackHandler.oauth_code = None
+                logger.info(f"Callback wait: OAuth code received after {elapsed:.2f}s")
                 return code, None
             
             if YouTubeCallbackHandler.oauth_error:
+                elapsed = time.time() - start_time
                 error = YouTubeCallbackHandler.oauth_error
                 YouTubeCallbackHandler.oauth_error = None
+                logger.warning(f"Callback wait: OAuth error received after {elapsed:.2f}s - {error}")
                 return None, error
+            
+            # Log progress every 30 seconds to indicate the flow is still waiting
+            current_time = time.time()
+            if current_time - last_progress_log >= 30:
+                elapsed = current_time - start_time
+                remaining = timeout - elapsed
+                logger.debug(f"Callback wait: Still waiting... ({elapsed:.0f}s elapsed, {remaining:.0f}s remaining)")
+                last_progress_log = current_time
             
             time.sleep(0.5)
         
+        elapsed = time.time() - start_time
+        logger.warning(f"Callback wait: Timeout after {elapsed:.2f}s - no OAuth code or error received")
         return None, None
     
     def _exchange_code_for_tokens(self, auth_code: str) -> Dict[str, Any]:
-        """Exchange authorization code for tokens."""
+        """Exchange authorization code for tokens with comprehensive timeout handling."""
         import requests
+        
+        logger.info("Token exchange: Starting authorization code exchange")
         
         data = {
             "code": auth_code,
@@ -386,46 +436,100 @@ class YouTubeOAuthFlow(CredentialFlow):
         }
         
         try:
+            logger.debug("Token exchange: Sending POST request to Google OAuth endpoint with 10-second timeout")
+            start_time = time.time()
+            
             response = requests.post(self.token_url, data=data, timeout=10)
+            elapsed = time.time() - start_time
+            logger.debug(f"Token exchange: Response received after {elapsed:.2f}s, status code: {response.status_code}")
+            
             response.raise_for_status()
+            logger.debug("Token exchange: Response status check passed")
+            
             tokens = response.json()
+            logger.debug("Token exchange: JSON parsing completed")
             
             # Validate scopes
             if "scope" in tokens:
                 scopes = tokens["scope"].split()
                 if self.scope not in scopes:
+                    logger.error(f"Token exchange: Missing required scope {self.scope} in token response")
                     raise RuntimeError(f"Missing required scope: {self.scope}")
             
+            logger.info("Token exchange: Successfully obtained access and refresh tokens")
             return tokens
+            
+        except requests.exceptions.Timeout as e:
+            logger.error(f"Token exchange: Request timed out after 10 seconds - {e}")
+            raise RuntimeError(f"Token exchange timed out: {e}")
+        except requests.exceptions.ConnectionError as e:
+            logger.error(f"Token exchange: Connection error - {e}")
+            raise RuntimeError(f"Token exchange connection failed: {e}")
+        except requests.exceptions.HTTPError as e:
+            logger.error(f"Token exchange: HTTP error {e.response.status_code} - {e}")
+            raise RuntimeError(f"Token exchange failed: {e}")
         except requests.exceptions.RequestException as e:
+            logger.error(f"Token exchange: Request failed - {e}")
+            raise RuntimeError(f"Token exchange failed: {e}")
+        except Exception as e:
+            logger.error(f"Token exchange: Unexpected error - {e}")
             raise RuntimeError(f"Token exchange failed: {e}")
     
     def _fetch_channel_info(self, access_token: str) -> Dict[str, Any]:
-        """Fetch channel information using YouTube Data API."""
+        """Fetch channel information using YouTube Data API with comprehensive timeout handling."""
         import requests
+        
+        logger.info("Channel fetch: Starting YouTube Data API request")
         
         headers = {"Authorization": f"Bearer {access_token}"}
         params = {"part": "snippet", "mine": "true"}
         
         try:
+            logger.debug("Channel fetch: Sending HTTP request to YouTube API with 10-second timeout")
+            start_time = time.time()
+            
             response = requests.get(
                 f"{self.youtube_api_url}/channels",
                 headers=headers,
                 params=params,
                 timeout=10
             )
+            elapsed = time.time() - start_time
+            logger.debug(f"Channel fetch: HTTP response received after {elapsed:.2f}s, status code: {response.status_code}")
+            
             response.raise_for_status()
+            logger.debug("Channel fetch: Response status check passed")
+            
             data = response.json()
+            logger.debug(f"Channel fetch: JSON parsing completed, found {len(data.get('items', []))} channels")
             
             if data.get("items"):
                 channel = data["items"][0]
+                channel_id = channel.get("id")
+                channel_title = channel.get("snippet", {}).get("title")
+                logger.info(f"Channel fetch: Successfully extracted channel info - ID: {channel_id}, Title: {channel_title}")
                 return {
-                    "id": channel.get("id"),
-                    "title": channel.get("snippet", {}).get("title")
+                    "id": channel_id,
+                    "title": channel_title
                 }
             else:
+                logger.error("Channel fetch: No channels found in API response")
                 raise RuntimeError("No channels found for this account")
+                
+        except requests.exceptions.Timeout as e:
+            logger.error(f"Channel fetch: API request timed out after 10 seconds - {e}")
+            raise RuntimeError(f"Channel info fetch timed out: {e}")
+        except requests.exceptions.ConnectionError as e:
+            logger.error(f"Channel fetch: Connection error (possible browser closure) - {e}")
+            raise RuntimeError(f"Channel fetch connection failed (browser may have been closed): {e}")
+        except requests.exceptions.HTTPError as e:
+            logger.error(f"Channel fetch: HTTP error {e.response.status_code} - {e}")
+            raise RuntimeError(f"Failed to fetch channel info: {e}")
         except requests.exceptions.RequestException as e:
+            logger.error(f"Channel fetch: Request failed - {e}")
+            raise RuntimeError(f"Failed to fetch channel info: {e}")
+        except Exception as e:
+            logger.error(f"Channel fetch: Unexpected error during JSON parsing or extraction - {e}")
             raise RuntimeError(f"Failed to fetch channel info: {e}")
     
     def persist(self, credentials: Dict[str, Any]) -> Dict[str, Any]:
