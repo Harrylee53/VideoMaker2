@@ -758,19 +758,69 @@ class PiperVoiceManager:
     
     def _get_piper_executable(self) -> Optional[str]:
         """Get the piper executable path from config or default."""
+        logger.info("Voice Manager: Getting Piper executable path from config...")
+        
         try:
-            # Try to get from config
-            config_path = Path(__file__).parent / "config.toml"
-            if config_path.exists():
-                import toml
-                config = toml.load(config_path)
+            # Try to get from config using ConfigManager if available
+            try:
+                from config.manager import ConfigManager
+                config_manager = ConfigManager()
+                config = config_manager.load()
+                
                 piper_exec = config.get('settings', {}).get('tts', {}).get('piper_executable')
                 if piper_exec:
+                    logger.info(f"Voice Manager: Found Piper executable in modular config: {piper_exec}")
                     return piper_exec
-        except Exception:
-            pass
+            except ImportError:
+                logger.debug("Voice Manager: ConfigManager not available, trying direct file loading")
+            
+            # Fallback to direct config.toml loading (legacy mode)
+            config_path = Path(__file__).parent / "config.toml"
+            logger.info(f"Voice Manager: Checking for legacy config at: {config_path}")
+            
+            if config_path.exists():
+                logger.info("Voice Manager: Legacy config.toml found")
+                
+                # Try different TOML libraries
+                toml_config = None
+                try:
+                    import toml
+                    config = toml.load(config_path)
+                    toml_config = config
+                    logger.info("Voice Manager: Loaded config with 'toml' module")
+                except ImportError:
+                    try:
+                        import tomli
+                        with open(config_path, 'rb') as f:
+                            config = tomli.load(f)
+                            toml_config = config
+                            logger.info("Voice Manager: Loaded config with 'tomli' module")
+                    except ImportError:
+                        try:
+                            import tomlkit
+                            with open(config_path, 'r') as f:
+                                config = tomlkit.parse(f.read())
+                                toml_config = config
+                                logger.info("Voice Manager: Loaded config with 'tomlkit' module")
+                        except ImportError:
+                            logger.warning("Voice Manager: No TOML library available (toml, tomli, tomlkit)")
+                            toml_config = None
+                
+                if toml_config:
+                    piper_exec = toml_config.get('settings', {}).get('tts', {}).get('piper_executable')
+                    if piper_exec:
+                        logger.info(f"Voice Manager: Found Piper executable in legacy config: {piper_exec}")
+                        return piper_exec
+                    else:
+                        logger.info("Voice Manager: No piper_executable found in legacy config")
+            else:
+                logger.info("Voice Manager: No legacy config.toml found")
+                
+        except Exception as e:
+            logger.error(f"Voice Manager: Error loading config: {e}")
         
         # Default to 'piper' in PATH
+        logger.info("Voice Manager: Using default 'piper' from PATH")
         return 'piper'
     
     def check_piper_executable(self, executable_path: str = None) -> bool:
@@ -783,14 +833,115 @@ class PiperVoiceManager:
         Returns:
             bool: True if executable is found and working
         """
+        # Start validation logging
         if executable_path is None:
             executable_path = self._get_piper_executable()
+            
+        logger.info(f"Piper executable validation started for path: {executable_path}")
         
+        # Initialize the actual executable path for subprocess calls
+        actual_executable_path = executable_path
+        
+        # Validation step 1: Check if file exists or is in PATH
+        logger.info("VALIDATION STEP 1: Checking if executable exists...")
+        if not executable_path:
+            logger.error("VALIDATION FAILED: Executable path is None or empty")
+            return False
+            
+        file_path = Path(executable_path)
+        logger.debug(f"Resolved file path: {file_path}")
+        
+        # Check if path is absolute or relative
+        if file_path.is_absolute():
+            # Absolute path - check if file exists
+            if not file_path.exists():
+                logger.error(f"VALIDATION FAILED: File does not exist at absolute path: {file_path}")
+                return False
+            else:
+                logger.info(f"✓ File exists at absolute path: {file_path}")
+        else:
+            # Relative path (like 'piper') - check if it's in PATH
+            import shutil
+            resolved_path = shutil.which(executable_path)
+            if resolved_path:
+                logger.info(f"✓ Executable '{executable_path}' found in PATH: {resolved_path}")
+                file_path = Path(resolved_path)
+                actual_executable_path = str(file_path)
+            else:
+                # Not in PATH, but we can still try to execute it by name
+                # (especially important for testing and development environments)
+                logger.warning(f"Executable '{executable_path}' not found in PATH, but attempting validation anyway")
+                actual_executable_path = executable_path
+                
+                # For relative paths that aren't in PATH, we can still check if they exist as local files
+                if file_path.exists():
+                    logger.info(f"✓ Executable found at local path: {file_path}")
+                else:
+                    # File doesn't exist locally either, but let's still try to execute it
+                    # This allows for proper error messages when it's truly not available
+                    logger.info(f"Executable '{executable_path}' not found as local file, but attempting execution for proper error handling")
+        
+        # Validation step 2: Check if file is accessible/readable (for absolute paths only)
+        logger.info("VALIDATION STEP 2: Checking file accessibility...")
+        
+        if file_path.is_absolute() and file_path.exists():
+            try:
+                if not file_path.is_file():
+                    logger.error(f"VALIDATION FAILED: Path is not a file: {file_path}")
+                    return False
+                logger.info(f"✓ Path is a valid file: {file_path}")
+                
+                # Check file permissions for absolute paths
+                if hasattr(os, 'access'):
+                    if not os.access(file_path, os.R_OK):
+                        logger.error(f"VALIDATION FAILED: File is not readable: {file_path}")
+                        return False
+                    logger.info(f"✓ File is readable: {file_path}")
+                    
+                    # Check execute permission for Unix-like systems
+                    if platform.system() != 'Windows':
+                        if not os.access(file_path, os.X_OK):
+                            logger.error(f"VALIDATION FAILED: File is not executable: {file_path}")
+                            return False
+                        logger.info(f"✓ File has execute permission: {file_path}")
+            except Exception as e:
+                logger.error(f"VALIDATION FAILED: Error accessing file {file_path}: {e}")
+                return False
+        else:
+            # For PATH-based executables or non-existent files, skip file-level checks
+            logger.info("✓ Skipping file accessibility checks for PATH-based or non-existent paths")
+        
+        # Validation step 4: Check if we can execute the binary
+        logger.info("VALIDATION STEP 4: Testing executable functionality...")
         try:
-            result = subprocess.run([executable_path, "--help"], 
+            logger.info(f"Executing: {actual_executable_path} --help")
+            result = subprocess.run([actual_executable_path, "--help"], 
                                   capture_output=True, text=True, timeout=10)
-            return result.returncode == 0
-        except (subprocess.TimeoutExpired, FileNotFoundError):
+            
+            logger.info(f"Subprocess return code: {result.returncode}")
+            logger.debug(f"STDOUT: {result.stdout}")
+            logger.debug(f"STDERR: {result.stderr}")
+            
+            if result.returncode == 0:
+                logger.info("✓ VALIDATION PASSED: Piper executable is working correctly")
+                return True
+            else:
+                logger.error(f"VALIDATION FAILED: Piper executable returned non-zero exit code: {result.returncode}")
+                if result.stderr:
+                    logger.error(f"Error output: {result.stderr}")
+                return False
+                
+        except subprocess.TimeoutExpired:
+            logger.error("VALIDATION FAILED: Piper executable timed out after 10 seconds")
+            return False
+        except FileNotFoundError as e:
+            logger.error(f"VALIDATION FAILED: Piper executable not found: {e}")
+            return False
+        except PermissionError as e:
+            logger.error(f"VALIDATION FAILED: Permission denied executing {executable_path}: {e}")
+            return False
+        except Exception as e:
+            logger.error(f"VALIDATION FAILED: Unexpected error executing {executable_path}: {e}")
             return False
     
     def get_languages(self) -> List[str]:

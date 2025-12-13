@@ -18,8 +18,12 @@ import time
 import tkinter.font as tkfont
 import tkinter.simpledialog as simpledialog
 import copy
+import logging
 from functools import partial
 from typing import Dict, Any, Tuple, Optional
+
+# Logger for debugging Piper executable validation
+logger = logging.getLogger(__name__)
 
 # Import ConfigManager for modular config support
 try:
@@ -597,7 +601,10 @@ class OptimizedRedditVideoMakerGUI:
 
     def _check_piper_status(self):
         """Check the status of the Piper executable."""
+        logger.info("GUI: Starting Piper executable status check")
+        
         if not self.voice_manager:
+            logger.error("GUI: Voice Manager is not available")
             self.piper_status_var.set("Voice Manager unavailable")
             self.piper_status_canvas.itemconfig(self.piper_status_indicator, fill="red")
             return
@@ -605,21 +612,31 @@ class OptimizedRedditVideoMakerGUI:
         try:
             # Get current executable path from config
             current_executable = self.config.get("settings", {}).get("tts", {}).get("piper_executable", "piper")
+            logger.info(f"GUI: Current Piper executable from config: {current_executable}")
             self.piper_path_var.set(f"Path: {current_executable}")
             
             # Check if executable is available
-            if self.voice_manager.check_piper_executable(current_executable):
+            logger.info("GUI: Calling voice_manager.check_piper_executable()...")
+            validation_result = self.voice_manager.check_piper_executable(current_executable)
+            logger.info(f"GUI: Validation result: {validation_result}")
+            
+            if validation_result:
+                logger.info("GUI: Piper validation PASSED - setting status to green")
                 self.piper_status_var.set("Piper executable found and working")
                 self.piper_status_canvas.itemconfig(self.piper_status_indicator, fill="green")
             else:
+                logger.error("GUI: Piper validation FAILED - setting status to red")
                 self.piper_status_var.set("Piper executable not found or not working")
                 self.piper_status_canvas.itemconfig(self.piper_status_indicator, fill="red")
         except Exception as e:
+            logger.error(f"GUI: Exception during Piper validation: {e}", exc_info=True)
             self.piper_status_var.set(f"Error checking Piper: {e}")
             self.piper_status_canvas.itemconfig(self.piper_status_indicator, fill="red")
 
     def _browse_piper_executable(self):
         """Browse for Piper executable."""
+        logger.info("GUI: User clicked 'Browse Piper Executable' button")
+        
         if platform.system() == "Windows":
             file_types = [("Executable files", "*.exe"), ("All files", "*.*")]
         else:
@@ -631,6 +648,7 @@ class OptimizedRedditVideoMakerGUI:
         )
         
         if filename:
+            logger.info(f"GUI: User selected Piper executable: {filename}")
             try:
                 # Update config
                 if "settings" not in self.config:
@@ -639,14 +657,19 @@ class OptimizedRedditVideoMakerGUI:
                     self.config["settings"]["tts"] = {}
                 
                 self.config["settings"]["tts"]["piper_executable"] = filename
+                logger.info(f"GUI: Updated Piper executable path in config to: {filename}")
                 
                 # Save config
+                logger.info("GUI: Saving config file...")
                 self.save_config(show_message=False)
+                logger.info("GUI: Config saved successfully")
                 
                 # Update display
                 self.piper_path_var.set(f"Path: {filename}")
+                logger.info(f"GUI: Updated display to show path: {filename}")
                 
                 # Check status
+                logger.info("GUI: Triggering status check after file selection...")
                 self._check_piper_status()
                 
                 self.add_log(f"Updated Piper executable path: {filename}", level="success")
