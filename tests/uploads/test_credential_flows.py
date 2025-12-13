@@ -34,7 +34,7 @@ class TestYouTubeOAuthFlow:
         assert flow.platform == "youtube"
         assert flow.config == config
         assert flow.auth_url == "https://accounts.google.com/o/oauth2/auth"
-        assert flow.scope == "https://www.googleapis.com/auth/youtube.upload"
+        assert flow.scope == "https://www.googleapis.com/auth/youtube.upload https://www.googleapis.com/auth/youtube.readonly"
         assert flow.callback_port == 8080
         assert flow.redirect_uri == "http://localhost:8080/oauth/youtube"
     
@@ -102,7 +102,7 @@ class TestYouTubeOAuthFlow:
             "refresh_token": "test_refresh_token",
             "access_token": "test_access_token",
             "expires_in": 3600,
-            "scope": "https://www.googleapis.com/auth/youtube.upload"
+            "scope": "https://www.googleapis.com/auth/youtube.upload https://www.googleapis.com/auth/youtube.readonly"
         }
         token_response.raise_for_status = Mock()
         

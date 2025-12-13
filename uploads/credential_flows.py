@@ -90,7 +90,7 @@ class YouTubeOAuthFlow(CredentialFlow):
         self.auth_url = "https://accounts.google.com/o/oauth2/auth"
         self.token_url = "https://oauth2.googleapis.com/token"
         self.youtube_api_url = "https://www.googleapis.com/youtube/v3"
-        self.scope = "https://www.googleapis.com/auth/youtube.upload"
+        self.scope = "https://www.googleapis.com/auth/youtube.upload https://www.googleapis.com/auth/youtube.readonly"
         self.prepare_called = False
         self.callback_port = 8080
         self.redirect_uri = f"http://localhost:{self.callback_port}/oauth/youtube"
@@ -451,10 +451,12 @@ class YouTubeOAuthFlow(CredentialFlow):
             
             # Validate scopes
             if "scope" in tokens:
-                scopes = tokens["scope"].split()
-                if self.scope not in scopes:
-                    logger.error(f"Token exchange: Missing required scope {self.scope} in token response")
-                    raise RuntimeError(f"Missing required scope: {self.scope}")
+                response_scopes = tokens["scope"].split()
+                required_scopes = self.scope.split()
+                for required_scope in required_scopes:
+                    if required_scope not in response_scopes:
+                        logger.error(f"Token exchange: Missing required scope {required_scope} in token response")
+                        raise RuntimeError(f"Missing required scope: {required_scope}")
             
             logger.info("Token exchange: Successfully obtained access and refresh tokens")
             return tokens

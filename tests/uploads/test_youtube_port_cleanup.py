@@ -97,7 +97,7 @@ class TestYouTubeOAuthPortCleanup:
             "refresh_token": "test_refresh_token",
             "access_token": "test_access_token",
             "expires_in": 3600,
-            "scope": "https://www.googleapis.com/auth/youtube.upload"
+            "scope": "https://www.googleapis.com/auth/youtube.upload https://www.googleapis.com/auth/youtube.readonly"
         }
         token_response.raise_for_status = Mock()
         mock_post.return_value = token_response
