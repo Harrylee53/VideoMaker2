@@ -19,11 +19,82 @@ import tkinter.font as tkfont
 import tkinter.simpledialog as simpledialog
 import copy
 import logging
+import traceback
 from functools import partial
 from typing import Dict, Any, Tuple, Optional
 
 # Logger for debugging Piper executable validation
 logger = logging.getLogger(__name__)
+
+
+class TkinterLogHandler(logging.Handler):
+    """Logging handler that forwards log records into the GUI Logs tab."""
+
+    def __init__(self, gui):
+        super().__init__()
+        self.gui = gui
+        self._buffer = []
+        self._max_buffer = 5000
+        self._buffer_lock = threading.Lock()
+
+    def emit(self, record):
+        try:
+            message = record.getMessage()
+            level = self._map_level(record.levelno, message)
+
+            basic_message = f"[{record.name}] {message}"
+            advanced_message = f"{record.levelname}:{record.name}:{message}"
+
+            if record.exc_info:
+                advanced_message += "\n" + "".join(traceback.format_exception(*record.exc_info)).rstrip()
+
+            self._append_or_buffer(basic_message, level, advanced_message)
+        except Exception:
+            return
+
+    def _map_level(self, levelno: int, message: str) -> str:
+        if levelno >= logging.ERROR:
+            return "error"
+        if levelno >= logging.WARNING:
+            return "warning"
+
+        msg_upper = (message or "").upper()
+        if "VALIDATION PASSED" in msg_upper or message.strip().startswith("✓"):
+            return "success"
+
+        return "info"
+
+    def _logs_ready(self) -> bool:
+        return bool(getattr(self.gui, "basic_log_text", None)) and bool(getattr(self.gui, "advanced_log_text", None))
+
+    def _append_or_buffer(self, basic_message: str, level: str, advanced_message: str):
+        if not self._logs_ready():
+            with self._buffer_lock:
+                self._buffer.append((basic_message, level, advanced_message))
+                if len(self._buffer) > self._max_buffer:
+                    self._buffer = self._buffer[-self._max_buffer :]
+            return
+
+        def _append():
+            self.gui.add_log(basic_message, level=level)
+            self.gui.add_log_to_advanced(advanced_message, tag=level)
+
+        try:
+            self.gui.root.after(0, _append)
+        except Exception:
+            _append()
+
+    def flush_buffer(self):
+        if not self._logs_ready():
+            return
+
+        with self._buffer_lock:
+            buffered = list(self._buffer)
+            self._buffer.clear()
+
+        for basic_message, level, advanced_message in buffered:
+            self._append_or_buffer(basic_message, level, advanced_message)
+
 
 # Import ConfigManager for modular config support
 try:
@@ -211,6 +282,10 @@ class OptimizedRedditVideoMakerGUI:
         self.root.geometry("1400x800")
         self.root.minsize(1200, 700)
 
+        # Logging -> GUI Logs tab
+        self._gui_log_handler = None
+        self._setup_gui_logging()
+
         # Configuration data
         self.template_config = {}
         self.config = {}
@@ -290,6 +365,28 @@ class OptimizedRedditVideoMakerGUI:
 
         # Bind tab change event to update session status
         self.notebook.bind("<<NotebookTabChanged>>", self._on_tab_changed)
+
+    def _setup_gui_logging(self):
+        """Attach a logging handler so internal logs show up in the GUI Logs tab."""
+        if self._gui_log_handler is not None:
+            return
+
+        handler = TkinterLogHandler(self)
+        handler.setLevel(logging.INFO)
+
+        target_loggers = [
+            logger,
+            logging.getLogger("piper_voice_manager"),
+            logging.getLogger("piper_tts"),
+        ]
+
+        for target in target_loggers:
+            if target.level in (logging.NOTSET, logging.WARNING, logging.ERROR, logging.CRITICAL):
+                target.setLevel(logging.INFO)
+            if not any(isinstance(h, TkinterLogHandler) for h in target.handlers):
+                target.addHandler(handler)
+
+        self._gui_log_handler = handler
 
     def _setup_fonts(self):
         """Setup font configurations."""
@@ -1287,6 +1384,9 @@ class OptimizedRedditVideoMakerGUI:
 
         ttk.Button(log_controls, text="Clear Logs", command=self.clear_logs).pack(side=tk.LEFT, padx=5)
         ttk.Button(log_controls, text="Save Logs", command=self.save_logs).pack(side=tk.LEFT, padx=5)
+
+        if self._gui_log_handler:
+            self._gui_log_handler.flush_buffer()
 
     def _setup_basic_log_ui(self, parent_frame):
         """Setup basic log display."""
