@@ -763,17 +763,29 @@ class PiperVoiceManager:
         try:
             # Try to get from config using ConfigManager if available
             try:
-                from config.manager import ConfigManager
-                config_manager = ConfigManager()
+                from config.manager import ConfigManager, MODULE_FILES
+
+                base_dir = Path(__file__).resolve().parent
+                modular_dir = base_dir / "config"
+                legacy_file = base_dir / "config.toml"
+
+                if modular_dir.is_dir() and (modular_dir / MODULE_FILES["tts"]).exists():
+                    config_source = modular_dir
+                    logger.info(f"Voice Manager: Detected modular config directory: {config_source}")
+                else:
+                    config_source = legacy_file
+                    logger.info(f"Voice Manager: Using legacy config file: {config_source}")
+
+                config_manager = ConfigManager(str(config_source))
                 config = config_manager.load()
-                
-                piper_exec = config.get('settings', {}).get('tts', {}).get('piper_executable')
+
+                piper_exec = (config.get("settings", {}).get("tts", {}) or {}).get("piper_executable")
                 if piper_exec:
-                    logger.info(f"Voice Manager: Found Piper executable in modular config: {piper_exec}")
+                    logger.info(f"Voice Manager: Found Piper executable in config: {piper_exec}")
                     return piper_exec
             except ImportError:
                 logger.debug("Voice Manager: ConfigManager not available, trying direct file loading")
-            
+
             # Fallback to direct config.toml loading (legacy mode)
             config_path = Path(__file__).parent / "config.toml"
             logger.info(f"Voice Manager: Checking for legacy config at: {config_path}")
