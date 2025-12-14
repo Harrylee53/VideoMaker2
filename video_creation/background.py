@@ -10,8 +10,14 @@ from moviepy.editor import AudioFileClip, VideoFileClip
 from moviepy.video.io.ffmpeg_tools import ffmpeg_extract_subclip
 
 from utils import settings
-from utils.console import print_step, print_substep
 from utils.video_validator import validate_video_integrity, VideoValidator
+from utils.background_downloader import (
+    download_background_asset,
+    InvalidURLError,
+    UnsupportedMimeTypeError,
+    DownloadFailedError,
+    BackgroundDownloadError,
+)
 
 
 def load_background_options():
@@ -100,6 +106,57 @@ def download_background_video(background_config: Tuple[str, str, str, Any]):
         ydl.download([uri])
 
     print_substep("Background video downloaded successfully! 🎉", style="bold green")
+
+
+def download_background_asset_from_url(url: str, library_path: str = None, force_overwrite: bool = False):
+    """
+    Download background asset from arbitrary URL using the new background downloader.
+    
+    This function provides an alternative to download_background_video for arbitrary HTTPS URLs,
+    while maintaining backward compatibility with existing YouTube-based backgrounds.
+    
+    Args:
+        url: URL to download from
+        library_path: Optional library path (defaults to assets/backgrounds/library/raw/)
+        force_overwrite: Whether to overwrite existing files
+        
+    Returns:
+        Path to the downloaded file
+        
+    Raises:
+        BackgroundDownloadError: If download fails
+    """
+    # Lazy import to avoid circular import issues
+    try:
+        from utils.console import print_step, print_substep
+    except ImportError:
+        def print_step(msg, style=None):
+            print(f"\n{msg}")
+        def print_substep(msg, style=None):
+            print(f"  {msg}")
+            
+    try:
+        # Import the downloader function directly to avoid circular imports
+        from utils.background_downloader import download_background_asset
+        
+        print_step(f"Downloading background asset from URL: {url}")
+        
+        # Use the new background downloader
+        final_path, content_type = download_background_asset(
+            url=url,
+            library_path=library_path,
+            force_overwrite=force_overwrite
+        )
+        
+        print_substep(f"Background asset downloaded successfully: {final_path.name}", style="bold green")
+        return final_path
+        
+    except BackgroundDownloadError as e:
+        print_substep(f"Background download failed: {str(e)}", style="red")
+        raise
+    except Exception as e:
+        print_substep(f"Unexpected error during background download: {str(e)}", style="red")
+        raise BackgroundDownloadError(f"Unexpected error: {str(e)}") from e
 
 
 def download_background_audio(background_config: Tuple[str, str, str]):

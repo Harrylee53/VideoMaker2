@@ -193,11 +193,49 @@ google-auth-httplib2==0.2.0             # YouTube auth handling
 
 For complete dependency list and installation instructions, see [uploads/README.md](uploads/README.md#dependencies).
 
+## Background Asset Management
+
+### Universal Background Downloader
+
+The project includes a **universal background downloader service** that can fetch video and image assets from arbitrary HTTPS URLs (not just YouTube):
+
+- **Multi-format support**: MP4, WebM, MOV, GIF videos; JPG, PNG images
+- **Robust validation**: URL accessibility, content-type checking, file size limits (1KB - 500MB)
+- **Safe downloads**: Temporary files, atomic operations, cleanup on failure
+- **YouTube integration**: Seamless handling of both direct URLs and YouTube links
+- **Error handling**: Custom exceptions with clear error messages for GUI integration
+
+### Usage Examples
+
+```python
+# Direct download from arbitrary HTTPS URL
+from video_creation.background import download_background_asset_from_url
+
+try:
+    file_path = download_background_asset_from_url(
+        "https://example.com/video.mp4",
+        force_overwrite=False
+    )
+    print(f"Background ready: {file_path}")
+except BackgroundDownloadError as e:
+    print(f"Download failed: {e}")
+```
+
+### Integration
+
+- **CLI**: Status logging via `utils.console` for actionable feedback
+- **GUI**: Rich error messages for user-friendly messageboxes
+- **Video Pipeline**: Drop-in replacement for existing background download logic
+- **Testing**: Comprehensive test suite covering success, error, and cleanup paths
+
+For complete documentation, see [docs/BACKGROUND_LIBRARY.md](docs/BACKGROUND_LIBRARY.md).
+
 ## Backward compatibility
 
 - `config.toml` remains a first-class citizen—no migration is required to keep working.
 - You can switch between modes at any time by providing a different `--config` destination.
 - Both modes retain the existing backup strategy to keep your settings safe.
+- Existing background download logic remains unchanged; new service provides additional capability.
 
 ## Additional documentation
 
