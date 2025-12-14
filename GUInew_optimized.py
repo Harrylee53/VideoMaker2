@@ -2138,7 +2138,7 @@ class OptimizedRedditVideoMakerGUI:
     # ==================== UPLOADS TAB ====================
 
     def _setup_uploads_tab(self):
-        """Setup the uploads tab."""
+        """Setup the uploads tab with left column for workflow and right column for metadata/settings in tabs."""
         uploads = ttk.Frame(self.notebook)
         self.notebook.add(uploads, text="Uploads")
 
@@ -2164,17 +2164,23 @@ class OptimizedRedditVideoMakerGUI:
         platform_section.columnconfigure(0, weight=1)
         self._build_platform_controls(platform_section)
 
-        # Main content area
+        # Main content area: left column (workflow) + right column (metadata/settings tabs)
         content_frame = ttk.Frame(uploads, padding=(8, 0, 8, 0))
         content_frame.grid(row=2, column=0, sticky="nsew")
-        content_frame.columnconfigure(0, weight=1, minsize=220)
-        content_frame.columnconfigure(1, weight=2, minsize=320)
-        content_frame.columnconfigure(2, weight=3, minsize=420)
+        content_frame.columnconfigure(0, weight=1, minsize=400)
+        content_frame.columnconfigure(1, weight=2, minsize=500)
         content_frame.rowconfigure(0, weight=1)
 
-        # Available list
-        available_frame = ttk.LabelFrame(content_frame, text="Available Videos", padding=6)
-        available_frame.grid(row=0, column=0, sticky="nsew", padx=(0, 8))
+        # LEFT COLUMN: Workflow (available videos + queue)
+        left_frame = ttk.Frame(content_frame)
+        left_frame.grid(row=0, column=0, sticky="nsew", padx=(0, 8))
+        left_frame.columnconfigure(0, weight=1)
+        left_frame.rowconfigure(0, weight=1)
+        left_frame.rowconfigure(1, weight=1)
+
+        # Available Videos list
+        available_frame = ttk.LabelFrame(left_frame, text="Available Videos", padding=6)
+        available_frame.grid(row=0, column=0, sticky="nsew", pady=(0, 8))
         available_frame.columnconfigure(0, weight=1)
         available_frame.rowconfigure(0, weight=1)
 
@@ -2190,96 +2196,9 @@ class OptimizedRedditVideoMakerGUI:
             command=lambda: self._select_all(self.upload_available)
         ).grid(row=1, column=0, sticky="w", pady=(6, 0))
 
-        # Metadata & scheduling panel with scrollable content
-        details_frame = ttk.LabelFrame(content_frame, text="Metadata & Scheduling", padding=10)
-        details_frame.grid(row=0, column=1, sticky="nsew", padx=(0, 8))
-        details_frame.columnconfigure(0, weight=1)
-        details_frame.rowconfigure(0, weight=1)
-
-        # Create canvas with scrollbar for scrollable content
-        details_bg = self._get_widget_background(details_frame)
-        details_canvas = tk.Canvas(details_frame, highlightthickness=0, bg=details_bg)
-        details_scrollbar = ttk.Scrollbar(details_frame, orient=tk.VERTICAL, command=details_canvas.yview)
-
-
-        # Frame inside canvas for content
-        details_inner = ttk.Frame(details_canvas)
-        details_canvas_window = details_canvas.create_window(0, 0, window=details_inner, anchor="nw")
-        details_canvas.grid(row=0, column=0, sticky="nsew")
-        details_scrollbar.grid(row=0, column=1, sticky="ns")
-
-        # Bind canvas resize to update scroll region
-        def on_details_frame_configure(event=None):
-            details_canvas.configure(scrollregion=details_canvas.bbox("all"))
-            # Make window width match canvas width
-            if details_canvas.winfo_width() > 1:
-                details_canvas.itemconfig(details_canvas_window, width=details_canvas.winfo_width() - 20)
-        details_inner.bind("<Configure>", on_details_frame_configure)
-        details_canvas.bind("<Configure>", lambda e: details_canvas.itemconfig(details_canvas_window, width=e.width - 20))
-
-        # Enable mousewheel scrolling
-        def on_mousewheel(event):
-            try:
-                if event.delta:
-                    details_canvas.yview_scroll(int(-1*(event.delta/120)), "units")
-                elif event.num == 4:
-                    details_canvas.yview_scroll(-1, "units")
-                elif event.num == 5:
-                    details_canvas.yview_scroll(1, "units")
-            except Exception:
-                pass
-        details_canvas.bind("<MouseWheel>", on_mousewheel)
-        details_canvas.bind("<Button-4>", on_mousewheel)
-        details_canvas.bind("<Button-5>", on_mousewheel)
-
-        details_inner.columnconfigure(1, weight=1)
-
-        self.caption_var = tk.StringVar()
-        ttk.Label(details_inner, text="Caption").grid(row=0, column=0, sticky="e", padx=(0, 6), pady=4)
-        caption_entry = ttk.Entry(details_inner, textvariable=self.caption_var)
-        caption_entry.grid(row=0, column=1, sticky="ew", pady=4)
-        caption_entry.configure(takefocus=True)
-
-        self.caption_template_var = tk.StringVar(value="{title} {hashtags}")
-        ttk.Label(details_inner, text="Template").grid(row=1, column=0, sticky="e", padx=(0, 6), pady=4)
-        template_entry = ttk.Entry(details_inner, textvariable=self.caption_template_var)
-        template_entry.grid(row=1, column=1, sticky="ew", pady=4)
-        ttk.Button(details_inner, text="Apply Template", command=self._generate_caption_from_template).grid(
-            row=1, column=2, sticky="w", padx=(6, 0)
-        )
-
-        self.hashtags_var = tk.StringVar()
-        ttk.Label(details_inner, text="Hashtags").grid(row=2, column=0, sticky="e", padx=(0, 6), pady=4)
-        hashtags_entry = ttk.Entry(details_inner, textvariable=self.hashtags_var)
-        hashtags_entry.grid(row=2, column=1, sticky="ew", pady=4)
-        ttk.Button(details_inner, text="Auto", command=self._auto_generate_hashtags).grid(
-            row=2, column=2, sticky="w", padx=(6, 0)
-        )
-
-        # Replace schedule offset with datetime picker
-        self.schedule_datetime_var = tk.StringVar(value="")
-        ttk.Label(details_inner, text="Schedule for").grid(row=3, column=0, sticky="e", padx=(0, 6), pady=4)
-        schedule_frame = ttk.Frame(details_inner)
-        schedule_frame.grid(row=3, column=1, sticky="ew", pady=4)
-        schedule_frame.columnconfigure(0, weight=1)
-        schedule_entry = ttk.Entry(schedule_frame, textvariable=self.schedule_datetime_var, width=20)
-        schedule_entry.grid(row=0, column=0, sticky="ew")
-        ttk.Button(schedule_frame, text="Pick…", command=self._open_schedule_picker).grid(row=0, column=1, padx=(6, 0))
-        ttk.Label(details_inner, text="Leave empty for immediate upload").grid(row=3, column=2, sticky="w", padx=(6, 0))
-
-        ttk.Separator(details_inner).grid(row=4, column=0, columnspan=3, sticky="ew", pady=(10, 8))
-
-        ttk.Label(details_inner, text="Per-platform overrides", font=("TkDefaultFont", 10, "bold")).grid(
-            row=5, column=0, columnspan=3, sticky="w", pady=(0, 6)
-        )
-
-        override_notebook = ttk.Notebook(details_inner)
-        override_notebook.grid(row=6, column=0, columnspan=3, sticky="nsew")
-        self._build_override_tabs(override_notebook)
-
-        # Queue panel
-        queue_frame = ttk.LabelFrame(content_frame, text="Upload Queue", padding=6)
-        queue_frame.grid(row=0, column=2, sticky="nsew")
+        # Upload Queue table
+        queue_frame = ttk.LabelFrame(left_frame, text="Upload Queue", padding=6)
+        queue_frame.grid(row=1, column=0, sticky="nsew")
         queue_frame.columnconfigure(0, weight=1)
         queue_frame.rowconfigure(0, weight=1)
 
@@ -2296,10 +2215,10 @@ class OptimizedRedditVideoMakerGUI:
         self.upload_queue_tree.heading("retry", text="Retries")
         self.upload_queue_tree.heading("progress", text="Progress")
         self.upload_queue_tree.column("#0", width=220, stretch=True)
-        self.upload_queue_tree.column("platforms", width=140, stretch=False)
-        self.upload_queue_tree.column("next_action", width=160, stretch=True)
-        self.upload_queue_tree.column("retry", width=80, anchor="center")
-        self.upload_queue_tree.column("progress", width=140, anchor="center")
+        self.upload_queue_tree.column("platforms", width=120, stretch=False)
+        self.upload_queue_tree.column("next_action", width=140, stretch=True)
+        self.upload_queue_tree.column("retry", width=60, anchor="center")
+        self.upload_queue_tree.column("progress", width=120, anchor="center")
         self.upload_queue_tree.grid(row=0, column=0, sticky="nsew")
 
         queue_scroll_y = ttk.Scrollbar(queue_frame, orient=tk.VERTICAL, command=self.upload_queue_tree.yview)
@@ -2313,7 +2232,20 @@ class OptimizedRedditVideoMakerGUI:
         self.upload_queue_tree.tag_configure("running", foreground="#1a73e8")
         self.upload_queue_tree.bind("<<TreeviewSelect>>", self._on_upload_queue_select)
 
-        # Action buttons
+        # RIGHT COLUMN: Metadata & Settings in ttk.Notebook
+        self._settings_notebook = ttk.Notebook(content_frame)
+        self._settings_notebook.grid(row=0, column=1, sticky="nsew")
+
+        # Tab 1: Metadata & Scheduling
+        self._setup_metadata_scheduling_tab(self._settings_notebook)
+
+        # Tab 2: Platform Settings (per-platform overrides)
+        self._setup_platform_settings_tab(self._settings_notebook)
+
+        # Tab 3: Upload History (stub for Ticket 4)
+        self._setup_upload_history_tab(self._settings_notebook)
+
+        # Action buttons at bottom of left column
         actions_frame = ttk.Frame(uploads, padding=(8, 6, 8, 10))
         actions_frame.grid(row=3, column=0, sticky="ew")
         actions_frame.columnconfigure(7, weight=1)
@@ -2350,6 +2282,250 @@ class OptimizedRedditVideoMakerGUI:
 
         self.clear_history_btn = ttk.Button(actions_frame, text="Clear history", command=self._clear_upload_history)
         self.clear_history_btn.grid(row=0, column=7, sticky="e")
+
+    def _setup_metadata_scheduling_tab(self, notebook):
+        """Setup the Metadata & Scheduling tab in the uploads notebook."""
+        tab = ttk.Frame(notebook)
+        notebook.add(tab, text="Metadata & Scheduling")
+        tab.columnconfigure(0, weight=1)
+        tab.rowconfigure(0, weight=1)
+
+        # Create scrollable canvas for content
+        bg = self._get_widget_background(tab)
+        canvas = tk.Canvas(tab, highlightthickness=0, bg=bg)
+        scrollbar = ttk.Scrollbar(tab, orient=tk.VERTICAL, command=canvas.yview)
+
+        inner = ttk.Frame(canvas)
+        canvas_window = canvas.create_window(0, 0, window=inner, anchor="nw")
+        canvas.grid(row=0, column=0, sticky="nsew")
+        scrollbar.grid(row=0, column=1, sticky="ns")
+
+        def on_frame_configure(event=None):
+            canvas.configure(scrollregion=canvas.bbox("all"))
+            if canvas.winfo_width() > 1:
+                canvas.itemconfig(canvas_window, width=canvas.winfo_width() - 20)
+
+        inner.bind("<Configure>", on_frame_configure)
+        canvas.bind("<Configure>", lambda e: canvas.itemconfig(canvas_window, width=e.width - 20))
+
+        def on_mousewheel(event):
+            try:
+                if event.delta:
+                    canvas.yview_scroll(int(-1 * (event.delta / 120)), "units")
+                elif event.num == 4:
+                    canvas.yview_scroll(-1, "units")
+                elif event.num == 5:
+                    canvas.yview_scroll(1, "units")
+            except Exception:
+                pass
+
+        canvas.bind("<MouseWheel>", on_mousewheel)
+        canvas.bind("<Button-4>", on_mousewheel)
+        canvas.bind("<Button-5>", on_mousewheel)
+
+        inner.columnconfigure(1, weight=1)
+
+        # Section: Caption & Template
+        ttk.Label(inner, text="Caption & Template", font=("TkDefaultFont", 11, "bold")).grid(
+            row=0, column=0, columnspan=3, sticky="w", pady=(12, 8)
+        )
+
+        ttk.Label(inner, text="These fields define the video title/description sent to platforms. "
+                  "Use {title} for Reddit post title and {hashtags} for hashtags.").grid(
+            row=1, column=0, columnspan=3, sticky="w", padx=6, pady=(0, 8), wraplength=400
+        )
+
+        self.caption_var = tk.StringVar()
+        ttk.Label(inner, text="Caption").grid(row=2, column=0, sticky="e", padx=(6, 6), pady=4)
+        caption_entry = ttk.Entry(inner, textvariable=self.caption_var)
+        caption_entry.grid(row=2, column=1, sticky="ew", pady=4)
+        caption_entry.configure(takefocus=True)
+
+        self.caption_template_var = tk.StringVar(value="{title} {hashtags}")
+        ttk.Label(inner, text="Template").grid(row=3, column=0, sticky="e", padx=(6, 6), pady=4)
+        template_entry = ttk.Entry(inner, textvariable=self.caption_template_var)
+        template_entry.grid(row=3, column=1, sticky="ew", pady=4)
+        ttk.Button(inner, text="Apply Template", command=self._generate_caption_from_template).grid(
+            row=3, column=2, sticky="w", padx=(6, 0)
+        )
+
+        # Section: Hashtags
+        ttk.Separator(inner).grid(row=4, column=0, columnspan=3, sticky="ew", pady=(12, 8))
+
+        ttk.Label(inner, text="Hashtags", font=("TkDefaultFont", 11, "bold")).grid(
+            row=5, column=0, columnspan=3, sticky="w", pady=(0, 8)
+        )
+
+        ttk.Label(inner, text="Hashtags are appended to your caption for discoverability. "
+                  "Use the Auto button to generate platform-specific tags based on subreddit and title.").grid(
+            row=6, column=0, columnspan=3, sticky="w", padx=6, pady=(0, 8), wraplength=400
+        )
+
+        self.hashtags_var = tk.StringVar()
+        ttk.Label(inner, text="Hashtags").grid(row=7, column=0, sticky="e", padx=(6, 6), pady=4)
+        hashtags_entry = ttk.Entry(inner, textvariable=self.hashtags_var)
+        hashtags_entry.grid(row=7, column=1, sticky="ew", pady=4)
+        ttk.Button(inner, text="Auto", command=self._auto_generate_hashtags).grid(
+            row=7, column=2, sticky="w", padx=(6, 0)
+        )
+
+        # Section: Global Schedule
+        ttk.Separator(inner).grid(row=8, column=0, columnspan=3, sticky="ew", pady=(12, 8))
+
+        ttk.Label(inner, text="Global Schedule", font=("TkDefaultFont", 11, "bold")).grid(
+            row=9, column=0, columnspan=3, sticky="w", pady=(0, 8)
+        )
+
+        ttk.Label(inner, text="Schedule uploads to go live at a specific date/time. Leave empty for immediate upload. "
+                  "Per-platform overrides below will replace this schedule for specific platforms.").grid(
+            row=10, column=0, columnspan=3, sticky="w", padx=6, pady=(0, 8), wraplength=400
+        )
+
+        self.schedule_datetime_var = tk.StringVar(value="")
+        ttk.Label(inner, text="Schedule for").grid(row=11, column=0, sticky="e", padx=(6, 6), pady=4)
+        schedule_frame = ttk.Frame(inner)
+        schedule_frame.grid(row=11, column=1, sticky="ew", pady=4)
+        schedule_frame.columnconfigure(0, weight=1)
+        schedule_entry = ttk.Entry(schedule_frame, textvariable=self.schedule_datetime_var, width=20)
+        schedule_entry.grid(row=0, column=0, sticky="ew")
+        ttk.Button(schedule_frame, text="Pick…", command=self._open_schedule_picker).grid(row=0, column=1, padx=(6, 0))
+
+    def _setup_platform_settings_tab(self, notebook):
+        """Setup the Platform Settings tab with per-platform overrides in a scrollable view."""
+        tab = ttk.Frame(notebook)
+        notebook.add(tab, text="Platform Settings")
+        tab.columnconfigure(0, weight=1)
+        tab.rowconfigure(0, weight=1)
+
+        # Intro text
+        intro_frame = ttk.Frame(tab, padding=10)
+        intro_frame.grid(row=0, column=0, sticky="ew")
+        intro_frame.columnconfigure(0, weight=1)
+
+        ttk.Label(intro_frame, text="Per-Platform Overrides", font=("TkDefaultFont", 11, "bold")).grid(
+            row=0, column=0, sticky="w"
+        )
+
+        ttk.Label(intro_frame, text="Enable custom settings for individual platforms. "
+                  "These override the global caption, hashtags, and schedule for the selected platform.",
+                  wraplength=400).grid(
+            row=1, column=0, sticky="w", pady=(4, 0)
+        )
+
+        # Create scrollable canvas for override tabs
+        bg = self._get_widget_background(tab)
+        canvas = tk.Canvas(tab, highlightthickness=0, bg=bg)
+        scrollbar = ttk.Scrollbar(tab, orient=tk.VERTICAL, command=canvas.yview)
+
+        inner = ttk.Frame(canvas)
+        canvas_window = canvas.create_window(0, 0, window=inner, anchor="nw")
+        canvas.grid(row=1, column=0, sticky="nsew")
+        scrollbar.grid(row=1, column=1, sticky="ns")
+
+        tab.rowconfigure(1, weight=1)
+
+        def on_frame_configure(event=None):
+            canvas.configure(scrollregion=canvas.bbox("all"))
+            if canvas.winfo_width() > 1:
+                canvas.itemconfig(canvas_window, width=canvas.winfo_width() - 20)
+
+        inner.bind("<Configure>", on_frame_configure)
+        canvas.bind("<Configure>", lambda e: canvas.itemconfig(canvas_window, width=e.width - 20))
+
+        def on_mousewheel(event):
+            try:
+                if event.delta:
+                    canvas.yview_scroll(int(-1 * (event.delta / 120)), "units")
+                elif event.num == 4:
+                    canvas.yview_scroll(-1, "units")
+                elif event.num == 5:
+                    canvas.yview_scroll(1, "units")
+            except Exception:
+                pass
+
+        canvas.bind("<MouseWheel>", on_mousewheel)
+        canvas.bind("<Button-4>", on_mousewheel)
+        canvas.bind("<Button-5>", on_mousewheel)
+
+        inner.columnconfigure(1, weight=1)
+
+        # Build per-platform override sections
+        row = 0
+        for platform in UPLOAD_PLATFORM_ORDER:
+            self._build_platform_override_section(inner, platform, row)
+            row += 7
+
+    def _build_platform_override_section(self, parent, platform, row):
+        """Build a platform override section with custom settings."""
+        override = self.upload_override_vars.get(platform)
+        if override is None:
+            override = {
+                "use_custom": tk.BooleanVar(value=False),
+                "caption": tk.StringVar(),
+                "hashtags": tk.StringVar(),
+                "schedule": tk.StringVar(value=""),
+                "error": tk.StringVar(),
+                "widgets": [],
+            }
+            self.upload_override_vars[platform] = override
+
+        # Platform header
+        platform_name = UPLOAD_PLATFORM_DISPLAY[platform]
+        frame = ttk.LabelFrame(parent, text=platform_name, padding=8)
+        frame.grid(row=row, column=0, columnspan=3, sticky="ew", pady=(0, 12))
+        frame.columnconfigure(1, weight=1)
+
+        # Enable custom settings
+        ttk.Checkbutton(
+            frame,
+            text="Use custom settings for this platform",
+            variable=override["use_custom"],
+            command=partial(self._on_override_toggle, platform),
+            takefocus=True
+        ).grid(row=0, column=0, columnspan=3, sticky="w", pady=(0, 8))
+
+        # Caption override
+        ttk.Label(frame, text="Caption").grid(row=1, column=0, sticky="e", padx=(0, 6), pady=2)
+        caption_entry = ttk.Entry(frame, textvariable=override["caption"])
+        caption_entry.grid(row=1, column=1, sticky="ew", pady=2)
+
+        # Hashtags override
+        ttk.Label(frame, text="Hashtags").grid(row=2, column=0, sticky="e", padx=(0, 6), pady=2)
+        hashtags_entry = ttk.Entry(frame, textvariable=override["hashtags"])
+        hashtags_entry.grid(row=2, column=1, sticky="ew", pady=2)
+
+        # Schedule override
+        ttk.Label(frame, text="Schedule for").grid(row=3, column=0, sticky="e", padx=(0, 6), pady=2)
+        schedule_frame = ttk.Frame(frame)
+        schedule_frame.grid(row=3, column=1, sticky="ew", pady=2)
+        schedule_frame.columnconfigure(0, weight=1)
+        schedule_entry = ttk.Entry(schedule_frame, textvariable=override["schedule"], width=20)
+        schedule_entry.grid(row=0, column=0, sticky="ew")
+        ttk.Button(schedule_frame, text="Pick…", command=partial(self._open_schedule_picker, platform=platform)).grid(
+            row=0, column=1, padx=(6, 0)
+        )
+
+        # Error message
+        error_label = ttk.Label(frame, textvariable=override["error"], foreground="#c62828")
+        error_label.grid(row=4, column=0, columnspan=3, sticky="w", pady=(4, 0))
+
+        override["widgets"] = [caption_entry, hashtags_entry, schedule_entry]
+        self._on_override_toggle(platform)
+
+    def _setup_upload_history_tab(self, notebook):
+        """Setup the Upload History tab (stub for Ticket 4)."""
+        tab = ttk.Frame(notebook)
+        notebook.add(tab, text="Upload History")
+        tab.columnconfigure(0, weight=1)
+        tab.rowconfigure(0, weight=1)
+
+        # Placeholder content
+        placeholder_frame = ttk.Frame(tab, padding=20)
+        placeholder_frame.grid(row=0, column=0, sticky="nsew")
+
+        ttk.Label(placeholder_frame, text="Upload History", font=("TkDefaultFont", 14, "bold")).pack(anchor="nw")
+        ttk.Label(placeholder_frame, text="This tab will display a detailed history of completed uploads, "
+                  "including timestamps, platform details, and status.").pack(anchor="nw", pady=(8, 0), fill=tk.X)
 
     def _build_platform_controls(self, parent):
         """Create compact status cards per platform with status, connected, and last updated information."""
@@ -2454,55 +2630,6 @@ class OptimizedRedditVideoMakerGUI:
     def _refresh_single_platform_status(self, platform):
         """Refresh the status display for a single platform."""
         self._refresh_platform_status(target_platform=platform)
-
-    def _build_override_tabs(self, notebook):
-        """Create per-platform override forms for metadata."""
-        for platform in UPLOAD_PLATFORM_ORDER:
-            tab = ttk.Frame(notebook)
-            notebook.add(tab, text=UPLOAD_PLATFORM_DISPLAY[platform])
-            tab.columnconfigure(1, weight=1)
-
-            override = self.upload_override_vars.get(platform)
-            if override is None:
-                override = {
-                    "use_custom": tk.BooleanVar(value=False),
-                    "caption": tk.StringVar(),
-                    "hashtags": tk.StringVar(),
-                    "schedule": tk.StringVar(value=""),
-                    "error": tk.StringVar(),
-                    "widgets": [],
-                }
-                self.upload_override_vars[platform] = override
-
-            ttk.Checkbutton(
-                tab,
-                text="Use custom settings",
-                variable=override["use_custom"],
-                command=partial(self._on_override_toggle, platform),
-                takefocus=True
-            ).grid(row=0, column=0, columnspan=2, sticky="w", pady=(4, 8))
-
-            ttk.Label(tab, text="Caption").grid(row=1, column=0, sticky="e", padx=(0, 6), pady=2)
-            caption_entry = ttk.Entry(tab, textvariable=override["caption"])
-            caption_entry.grid(row=1, column=1, sticky="ew", pady=2)
-
-            ttk.Label(tab, text="Hashtags").grid(row=2, column=0, sticky="e", padx=(0, 6), pady=2)
-            hashtags_entry = ttk.Entry(tab, textvariable=override["hashtags"])
-            hashtags_entry.grid(row=2, column=1, sticky="ew", pady=2)
-
-            ttk.Label(tab, text="Schedule for").grid(row=3, column=0, sticky="e", padx=(0, 6), pady=2)
-            override_schedule_frame = ttk.Frame(tab)
-            override_schedule_frame.grid(row=3, column=1, sticky="ew", pady=2)
-            override_schedule_frame.columnconfigure(0, weight=1)
-            override_schedule_entry = ttk.Entry(override_schedule_frame, textvariable=override["schedule"], width=20)
-            override_schedule_entry.grid(row=0, column=0, sticky="ew")
-            ttk.Button(override_schedule_frame, text="Pick…", command=partial(self._open_schedule_picker, platform=platform)).grid(row=0, column=1, padx=(6, 0))
-
-            error_label = ttk.Label(tab, textvariable=override["error"], foreground="#c62828")
-            error_label.grid(row=4, column=0, columnspan=2, sticky="w", pady=(4, 0))
-
-            override["widgets"] = [caption_entry, hashtags_entry, override_schedule_entry]
-            self._on_override_toggle(platform)
 
     def _on_override_toggle(self, platform):
         """Enable or disable override widgets when toggled."""
