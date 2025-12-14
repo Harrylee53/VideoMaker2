@@ -279,3 +279,6 @@ secrets/*
 data/upload_history.json
 data/*.json
 .venv/
+
+# Piper TTS models
+piper/models/
