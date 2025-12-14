@@ -2370,6 +2370,7 @@ class OptimizedRedditVideoMakerGUI:
                 frame,
                 text=UPLOAD_PLATFORM_DISPLAY[platform],
                 variable=var,
+                command=partial(self._on_platform_toggle, platform),
                 takefocus=True
             ).grid(row=0, column=0, sticky="w")
 
@@ -4147,6 +4148,31 @@ Note: Page tokens have specific expiration policies."""
         except Exception as exc:  # pylint: disable=broad-except
             self.add_log(f"Failed to persist credentials for {platform}: {exc}", level="error")
             return False
+
+    def _on_platform_toggle(self, platform):
+        """Handle platform enabled/disabled toggle from checkbutton."""
+        var = self.upload_platform_vars.get(platform)
+        if var is None:
+            return
+        
+        enabled = var.get()
+        
+        if self._persist_upload_config(platform, {"enabled": enabled}):
+            self.add_log(f"Platform {platform} toggled: enabled={enabled}", level="info")
+            
+            if self.config_manager and self.config_manager.is_modular:
+                self.module_cache["upload"] = copy.deepcopy(
+                    self.config_manager.get_module("upload") or {}
+                )
+            
+            self._initialize_upload_manager()
+            self._refresh_platform_status(target_platform=platform)
+            
+            platform_display = UPLOAD_PLATFORM_DISPLAY.get(platform, platform.title())
+            status_msg = f"{platform_display} {'enabled' if enabled else 'disabled'}"
+            self.add_log(status_msg, level="success")
+        else:
+            var.set(not enabled)
 
     def _on_upload_event(self, event):
         """Handle UploadManager events emitted from worker threads."""
