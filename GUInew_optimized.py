@@ -587,7 +587,7 @@ class OptimizedRedditVideoMakerGUI:
         
         # Current path
         self.piper_path_var = tk.StringVar(value="")
-        path_label = ttk.Label(status_frame, textvariable=self.piper_path_var, font=("Arial", 9))
+        path_label = tk.Label(status_frame, textvariable=self.piper_path_var, font=("Arial", 9))
         path_label.pack(side=tk.LEFT, padx=(10, 0))
         
         # Initial status check
@@ -673,7 +673,7 @@ class OptimizedRedditVideoMakerGUI:
         info_frame.pack(fill=tk.X, pady=(0, 10))
         
         self.voice_info_var = tk.StringVar(value="No voice selected")
-        info_label = ttk.Label(info_frame, textvariable=self.voice_info_var, font=("Arial", 9))
+        info_label = tk.Label(info_frame, textvariable=self.voice_info_var, font=("Arial", 9))
         info_label.pack(side=tk.LEFT)
         
         # Action buttons
@@ -698,7 +698,7 @@ class OptimizedRedditVideoMakerGUI:
         self.progress_bar.pack(fill=tk.X, pady=(10, 0))
         
         self.progress_label_var = tk.StringVar(value="")
-        self.progress_label = ttk.Label(details_frame, textvariable=self.progress_label_var, font=("Arial", 9))
+        self.progress_label = tk.Label(details_frame, textvariable=self.progress_label_var, font=("Arial", 9))
         self.progress_label.pack(fill=tk.X, pady=(5, 0))
 
     # ==================== TTS MODELS TAB METHODS ====================
@@ -1300,17 +1300,17 @@ class OptimizedRedditVideoMakerGUI:
 
         # Progress info
         self.progress_info_var = tk.StringVar(value="Progress: 0 / 1 videos completed")
-        self.progress_info_label = ttk.Label(exec_frame, textvariable=self.progress_info_var, font=("Arial", 9))
+        self.progress_info_label = tk.Label(exec_frame, textvariable=self.progress_info_var, font=("Arial", 9))
         self.progress_info_label.pack(fill=tk.X, pady=(5, 5))
 
         # Time tracking labels
-        self.estimate_label = ttk.Label(exec_frame, text="Estimated Time: N/A", font=("Arial", 9))
+        self.estimate_label = tk.Label(exec_frame, text="Estimated Time: N/A", font=("Arial", 9))
         self.estimate_label.pack(fill=tk.X, pady=(0, 5))
 
-        self.elapsed_label = ttk.Label(exec_frame, text="Time Elapsed: 00:00:00", font=("Arial", 9))
+        self.elapsed_label = tk.Label(exec_frame, text="Time Elapsed: 00:00:00", font=("Arial", 9))
         self.elapsed_label.pack(fill=tk.X, pady=(0, 5))
 
-        self.status_label = ttk.Label(exec_frame, text="Status: Ready", font=("Arial", 9))
+        self.status_label = tk.Label(exec_frame, text="Status: Ready", font=("Arial", 9))
         self.status_label.pack(fill=tk.X, pady=(0, 10))
 
         # Execution controls
@@ -1378,7 +1378,7 @@ class OptimizedRedditVideoMakerGUI:
 
         # Status and output
         self.status_var = tk.StringVar(value="Ready to start")
-        status_label = ttk.Label(progress_frame, textvariable=self.status_var, font=("Arial", 10, "bold"))
+        status_label = tk.Label(progress_frame, textvariable=self.status_var, font=("Arial", 10, "bold"))
         status_label.pack(pady=(0, 10))
 
         self.output_text = scrolledtext.ScrolledText(progress_frame, height=18, wrap=tk.WORD)
@@ -2223,7 +2223,7 @@ class OptimizedRedditVideoMakerGUI:
             card.columnconfigure(5, weight=1)
             
             # Platform name header
-            header_label = ttk.Label(card, text=UPLOAD_PLATFORM_DISPLAY[platform], 
+            header_label = tk.Label(card, text=UPLOAD_PLATFORM_DISPLAY[platform], 
                                    font=("TkDefaultFont", 10, "bold"))
             header_label.grid(row=0, column=0, columnspan=6, sticky="w", padx=6, pady=4)
             
@@ -2234,8 +2234,8 @@ class OptimizedRedditVideoMakerGUI:
                 status_var = tk.StringVar(value="Unknown")
                 self.upload_status_vars[platform] = status_var
             
-            ttk.Label(card, text="Status:", font=("TkDefaultFont", 8, "bold")).grid(row=1, column=0, sticky="w", padx=6)
-            ttk.Label(card, textvariable=status_var, font=("TkDefaultFont", 8)).grid(row=1, column=1, sticky="w")
+            tk.Label(card, text="Status:", font=("TkDefaultFont", 8, "bold")).grid(row=1, column=0, sticky="w", padx=6)
+            tk.Label(card, textvariable=status_var, font=("TkDefaultFont", 8)).grid(row=1, column=1, sticky="w")
             
             # Connected
             connected_var = self.upload_connected_vars.get(platform)
@@ -2243,8 +2243,8 @@ class OptimizedRedditVideoMakerGUI:
                 connected_var = tk.StringVar(value="Disconnected")
                 self.upload_connected_vars[platform] = connected_var
             
-            ttk.Label(card, text="Connected:", font=("TkDefaultFont", 8, "bold")).grid(row=1, column=2, sticky="w", padx=12)
-            ttk.Label(card, textvariable=connected_var, font=("TkDefaultFont", 8)).grid(row=1, column=3, sticky="w")
+            tk.Label(card, text="Connected:", font=("TkDefaultFont", 8, "bold")).grid(row=1, column=2, sticky="w", padx=12)
+            tk.Label(card, textvariable=connected_var, font=("TkDefaultFont", 8)).grid(row=1, column=3, sticky="w")
             
             # Last Updated
             last_updated_var = self.upload_last_updated_vars.get(platform)
@@ -2252,8 +2252,8 @@ class OptimizedRedditVideoMakerGUI:
                 last_updated_var = tk.StringVar(value="Never")
                 self.upload_last_updated_vars[platform] = last_updated_var
             
-            ttk.Label(card, text="Last Updated:", font=("TkDefaultFont", 8, "bold")).grid(row=1, column=4, sticky="w", padx=12)
-            ttk.Label(card, textvariable=last_updated_var, font=("TkDefaultFont", 8)).grid(row=1, column=5, sticky="w")
+            tk.Label(card, text="Last Updated:", font=("TkDefaultFont", 8, "bold")).grid(row=1, column=4, sticky="w", padx=12)
+            tk.Label(card, textvariable=last_updated_var, font=("TkDefaultFont", 8)).grid(row=1, column=5, sticky="w")
             
             # Row 2: Enable toggle + Action buttons
             # Enable toggle
@@ -2262,7 +2262,7 @@ class OptimizedRedditVideoMakerGUI:
                 enable_var = tk.BooleanVar(value=False)
                 self.upload_platform_vars[platform] = enable_var
             
-            ttk.Checkbutton(
+            tk.Checkbutton(
                 card, 
                 text="Enable", 
                 variable=enable_var,
@@ -2479,7 +2479,7 @@ class OptimizedRedditVideoMakerGUI:
         inner.columnconfigure(1, weight=1)
 
         # Section: Caption & Template
-        ttk.Label(inner, text="Caption & Template", font=("TkDefaultFont", 11, "bold")).grid(
+        tk.Label(inner, text="Caption & Template", font=("TkDefaultFont", 11, "bold")).grid(
             row=0, column=0, columnspan=3, sticky="w", pady=(12, 8)
         )
 
@@ -2505,7 +2505,7 @@ class OptimizedRedditVideoMakerGUI:
         # Section: Hashtags
         ttk.Separator(inner).grid(row=4, column=0, columnspan=3, sticky="ew", pady=(12, 8))
 
-        ttk.Label(inner, text="Hashtags", font=("TkDefaultFont", 11, "bold")).grid(
+        tk.Label(inner, text="Hashtags", font=("TkDefaultFont", 11, "bold")).grid(
             row=5, column=0, columnspan=3, sticky="w", pady=(0, 8)
         )
 
@@ -2525,7 +2525,7 @@ class OptimizedRedditVideoMakerGUI:
         # Section: Global Schedule
         ttk.Separator(inner).grid(row=8, column=0, columnspan=3, sticky="ew", pady=(12, 8))
 
-        ttk.Label(inner, text="Global Schedule", font=("TkDefaultFont", 11, "bold")).grid(
+        tk.Label(inner, text="Global Schedule", font=("TkDefaultFont", 11, "bold")).grid(
             row=9, column=0, columnspan=3, sticky="w", pady=(0, 8)
         )
 
@@ -2555,7 +2555,7 @@ class OptimizedRedditVideoMakerGUI:
         intro_frame.grid(row=0, column=0, sticky="ew")
         intro_frame.columnconfigure(0, weight=1)
 
-        ttk.Label(intro_frame, text="Per-Platform Overrides", font=("TkDefaultFont", 11, "bold")).grid(
+        tk.Label(intro_frame, text="Per-Platform Overrides", font=("TkDefaultFont", 11, "bold")).grid(
             row=0, column=0, sticky="w"
         )
 
@@ -2675,7 +2675,7 @@ class OptimizedRedditVideoMakerGUI:
         header.grid(row=0, column=0, sticky="ew")
         header.columnconfigure(3, weight=1)
 
-        ttk.Label(header, text="Recent upload jobs", font=("TkDefaultFont", 11, "bold")).grid(
+        tk.Label(header, text="Recent upload jobs", font=("TkDefaultFont", 11, "bold")).grid(
             row=0, column=0, sticky="w"
         )
 
@@ -2931,7 +2931,7 @@ class OptimizedRedditVideoMakerGUI:
             dt = datetime.datetime.now() + datetime.timedelta(hours=1)
 
         # Date frame
-        ttk.Label(dialog, text="Date", font=("TkDefaultFont", 10, "bold")).grid(row=0, column=0, columnspan=3, sticky="w", padx=12, pady=(12, 8))
+        tk.Label(dialog, text="Date", font=("TkDefaultFont", 10, "bold")).grid(row=0, column=0, columnspan=3, sticky="w", padx=12, pady=(12, 8))
 
         ttk.Label(dialog, text="Year").grid(row=1, column=0, sticky="e", padx=(12, 6), pady=4)
         year_var = tk.IntVar(value=dt.year)
@@ -2949,7 +2949,7 @@ class OptimizedRedditVideoMakerGUI:
         day_spin.grid(row=3, column=1, sticky="w", pady=4)
 
         # Time frame
-        ttk.Label(dialog, text="Time", font=("TkDefaultFont", 10, "bold")).grid(row=4, column=0, columnspan=3, sticky="w", padx=12, pady=(12, 8))
+        tk.Label(dialog, text="Time", font=("TkDefaultFont", 10, "bold")).grid(row=4, column=0, columnspan=3, sticky="w", padx=12, pady=(12, 8))
 
         ttk.Label(dialog, text="Hour").grid(row=5, column=0, sticky="e", padx=(12, 6), pady=4)
         hour_var = tk.IntVar(value=dt.hour)
@@ -3090,7 +3090,7 @@ class OptimizedRedditVideoMakerGUI:
         validation_frame.columnconfigure(0, weight=1)
 
         validation_var = tk.StringVar(value="Not validated")
-        validation_label = ttk.Label(validation_frame, textvariable=validation_var, font=("TkDefaultFont", 9))
+        validation_label = tk.Label(validation_frame, textvariable=validation_var, font=("TkDefaultFont", 9))
         validation_label.grid(row=0, column=0, sticky="w")
 
         def validate_credentials():
@@ -3214,7 +3214,7 @@ class OptimizedRedditVideoMakerGUI:
         progress_dialog.rowconfigure(1, weight=1)
         
         # Add progress elements
-        ttk.Label(progress_dialog, text=f"Connecting to {platform_name}...", font=("TkDefaultFont", 10, "bold")).grid(row=0, column=0, pady=10)
+        tk.Label(progress_dialog, text=f"Connecting to {platform_name}...", font=("TkDefaultFont", 10, "bold")).grid(row=0, column=0, pady=10)
         
         progress_var = tk.StringVar(value="Initializing connection...")
         progress_label = ttk.Label(progress_dialog, textvariable=progress_var)
@@ -3523,7 +3523,7 @@ Note: Page tokens have specific expiration policies."""
         test_dialog.geometry("380x220")
         test_dialog.columnconfigure(0, weight=1)
         
-        ttk.Label(test_dialog, text=f"Testing {platform_name} connection...", font=("TkDefaultFont", 10, "bold")).grid(row=0, column=0, pady=10)
+        tk.Label(test_dialog, text=f"Testing {platform_name} connection...", font=("TkDefaultFont", 10, "bold")).grid(row=0, column=0, pady=10)
         
         progress_var = tk.StringVar(value="Initializing test...")
         status_label = tk.Label(test_dialog, textvariable=progress_var, fg="#1a73e8")
