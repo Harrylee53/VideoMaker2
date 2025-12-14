@@ -271,6 +271,8 @@ UPLOAD_PLATFORM_DISPLAY = {
     "facebook": "Facebook",
 }
 
+UPLOAD_HISTORY_MAX_ROWS = 200
+
 
 class OptimizedRedditVideoMakerGUI:
     """Optimized version of the Reddit Video Maker GUI with improved performance and maintainability."""
@@ -326,6 +328,7 @@ class OptimizedRedditVideoMakerGUI:
         self.upload_status_vars = {}
         self.upload_badge_vars = {}
         self.upload_badge_widgets = {}
+        self.upload_progress_vars = {}
         self.upload_connected_vars = {}  # New: Connected/Disconnected status
         self.upload_last_updated_vars = {}  # New: Last updated timestamp
         self.upload_history_log = []
@@ -333,6 +336,8 @@ class OptimizedRedditVideoMakerGUI:
         self.upload_worker_count_var = tk.IntVar(value=1)
         self.upload_log_window = None
         self.upload_log_text_widget = None
+        self.upload_history_tree = None
+        self.upload_history_summary_var = tk.StringVar(value="")
 
         # Background management
         self.encoder_presets = {
@@ -2512,19 +2517,211 @@ class OptimizedRedditVideoMakerGUI:
         self._on_override_toggle(platform)
 
     def _setup_upload_history_tab(self, notebook):
-        """Setup the Upload History tab (stub for Ticket 4)."""
+        """Setup the Upload History tab."""
         tab = ttk.Frame(notebook)
         notebook.add(tab, text="Upload History")
         tab.columnconfigure(0, weight=1)
-        tab.rowconfigure(0, weight=1)
+        tab.rowconfigure(1, weight=1)
 
-        # Placeholder content
-        placeholder_frame = ttk.Frame(tab, padding=20)
-        placeholder_frame.grid(row=0, column=0, sticky="nsew")
+        header = ttk.Frame(tab, padding=(10, 10, 10, 6))
+        header.grid(row=0, column=0, sticky="ew")
+        header.columnconfigure(3, weight=1)
 
-        ttk.Label(placeholder_frame, text="Upload History", font=("TkDefaultFont", 14, "bold")).pack(anchor="nw")
-        ttk.Label(placeholder_frame, text="This tab will display a detailed history of completed uploads, "
-                  "including timestamps, platform details, and status.").pack(anchor="nw", pady=(8, 0), fill=tk.X)
+        ttk.Label(header, text="Recent upload jobs", font=("TkDefaultFont", 11, "bold")).grid(
+            row=0, column=0, sticky="w"
+        )
+
+        ttk.Button(header, text="Refresh", command=self._refresh_upload_history_from_disk).grid(
+            row=0, column=1, padx=(10, 0)
+        )
+        ttk.Button(header, text="Clear history", command=self._clear_upload_history).grid(
+            row=0, column=2, padx=(6, 0)
+        )
+
+        ttk.Label(header, textvariable=self.upload_history_summary_var).grid(
+            row=0, column=3, sticky="e"
+        )
+
+        table_frame = ttk.Frame(tab, padding=(10, 0, 10, 10))
+        table_frame.grid(row=1, column=0, sticky="nsew")
+        table_frame.columnconfigure(0, weight=1)
+        table_frame.rowconfigure(0, weight=1)
+
+        columns = ("video", "platform", "scheduled_for", "completed_at", "status", "error")
+        tree = ttk.Treeview(
+            table_frame,
+            columns=columns,
+            show="headings",
+            selectmode="browse",
+            height=12,
+        )
+        tree.heading("video", text="Video")
+        tree.heading("platform", text="Platform")
+        tree.heading("scheduled_for", text="Scheduled For")
+        tree.heading("completed_at", text="Completed At")
+        tree.heading("status", text="Status")
+        tree.heading("error", text="Error")
+
+        tree.column("video", width=220, stretch=True)
+        tree.column("platform", width=90, stretch=False)
+        tree.column("scheduled_for", width=140, stretch=False)
+        tree.column("completed_at", width=140, stretch=False)
+        tree.column("status", width=90, stretch=False)
+        tree.column("error", width=260, stretch=True)
+
+        tree.grid(row=0, column=0, sticky="nsew")
+
+        scroll_y = ttk.Scrollbar(table_frame, orient=tk.VERTICAL, command=tree.yview)
+        scroll_y.grid(row=0, column=1, sticky="ns")
+        scroll_x = ttk.Scrollbar(table_frame, orient=tk.HORIZONTAL, command=tree.xview)
+        scroll_x.grid(row=1, column=0, sticky="ew")
+
+        tree.configure(yscrollcommand=scroll_y.set, xscrollcommand=scroll_x.set)
+        tree.tag_configure("completed", foreground="#2e7d32")
+        tree.tag_configure("failed", foreground="#c62828")
+        tree.tag_configure("cancelled", foreground="#757575")
+
+        self.upload_history_tree = tree
+        self.upload_history_summary_var.set("Showing 0 jobs")
+
+    def _refresh_upload_history_from_disk(self):
+        """Reload upload history from disk and update the history table."""
+        self._refresh_upload_history_view(from_disk=True)
+
+    def _refresh_upload_history_view(self, from_disk: bool = False):
+        """Refresh the Upload History tab treeview.
+
+        Args:
+            from_disk: If True, ask UploadManager to reload persisted history before
+                repopulating the table.
+        """
+        if not self.upload_history_tree:
+            return
+
+        if not self.upload_manager:
+            for item in self.upload_history_tree.get_children():
+                self.upload_history_tree.delete(item)
+            self.upload_history_summary_var.set("Upload manager not initialized")
+            return
+
+        if from_disk and hasattr(self.upload_manager, "reload_history"):
+            try:
+                self.upload_manager.reload_history(replace=True)
+            except Exception as exc:  # pylint: disable=broad-except
+                self.add_log(f"Failed to reload upload history: {exc}", level="warning")
+
+        jobs = list(self.upload_manager.get_all_jobs() or [])
+        finalized_jobs = [
+            job for job in jobs
+            if job.status in {UploadStatus.COMPLETED, UploadStatus.FAILED, UploadStatus.CANCELLED}
+        ]
+
+        def sort_key(job):
+            return self._get_history_finalized_at(job) or datetime.datetime.min
+
+        finalized_jobs.sort(key=sort_key, reverse=True)
+        finalized_jobs = finalized_jobs[:UPLOAD_HISTORY_MAX_ROWS]
+
+        for item in self.upload_history_tree.get_children():
+            self.upload_history_tree.delete(item)
+
+        for job in finalized_jobs:
+            self._upsert_history_row(job, allow_reorder=False)
+
+        total = len(finalized_jobs)
+        self.upload_history_summary_var.set(f"Showing {total} job{'s' if total != 1 else ''}")
+
+    def _get_history_finalized_at(self, job):
+        """Return the timestamp that represents the end of a job."""
+        if not job:
+            return None
+        return job.completed_at or job.updated_at
+
+    def _get_history_scheduled_for(self, job):
+        """Determine scheduled datetime for a job."""
+        if not job:
+            return None
+        if getattr(job, "schedule_time", None):
+            return job.schedule_time
+        scheduled = (job.metadata or {}).get("scheduled_for")
+        if scheduled:
+            try:
+                return datetime.datetime.fromisoformat(scheduled)
+            except (TypeError, ValueError):
+                return None
+        return None
+
+    def _format_history_datetime(self, value):
+        """Format a datetime object for the Upload History table."""
+        if not value:
+            return ""
+        if isinstance(value, str):
+            try:
+                value = datetime.datetime.fromisoformat(value)
+            except (TypeError, ValueError):
+                return value
+        if not isinstance(value, datetime.datetime):
+            return ""
+        return value.strftime("%Y-%m-%d %H:%M")
+
+    def _upsert_history_row(self, job, allow_reorder: bool = True):
+        """Insert or update a history row for the given job."""
+        if not self.upload_history_tree or not job:
+            return
+
+        video_name = Path(job.video_path).name if getattr(job, "video_path", None) else ""
+        platform = UPLOAD_PLATFORM_DISPLAY.get(job.platform, job.platform)
+        scheduled_for = self._format_history_datetime(self._get_history_scheduled_for(job))
+        completed_at = self._format_history_datetime(self._get_history_finalized_at(job))
+        status_label = job.status.value.title() if getattr(job, "status", None) else ""
+        error_message = job.error_message or ""
+
+        tag = None
+        if job.status == UploadStatus.COMPLETED:
+            tag = "completed"
+        elif job.status == UploadStatus.CANCELLED:
+            tag = "cancelled"
+        elif job.status == UploadStatus.FAILED:
+            tag = "failed"
+
+        values = (video_name, platform, scheduled_for, completed_at, status_label, error_message)
+        iid = job.job_id
+
+        if self.upload_history_tree.exists(iid):
+            self.upload_history_tree.item(iid, values=values, tags=(tag,) if tag else ())
+            if allow_reorder:
+                self.upload_history_tree.move(iid, "", 0)
+        else:
+            insert_pos = 0 if allow_reorder else tk.END
+            self.upload_history_tree.insert(
+                "",
+                insert_pos,
+                iid=iid,
+                values=values,
+                tags=(tag,) if tag else (),
+            )
+
+        children = self.upload_history_tree.get_children()
+        if len(children) > UPLOAD_HISTORY_MAX_ROWS:
+            for extra in children[UPLOAD_HISTORY_MAX_ROWS:]:
+                self.upload_history_tree.delete(extra)
+
+        total = len(self.upload_history_tree.get_children())
+        self.upload_history_summary_var.set(f"Showing {total} job{'s' if total != 1 else ''}")
+
+    def _on_job_finalized(self, job_id: str):
+        """Append/update the history table for a completed/failed/cancelled job."""
+        if not self.upload_manager or not job_id:
+            return
+        try:
+            job = self.upload_manager.get_job(job_id)
+        except Exception:  # pylint: disable=broad-except
+            job = None
+        if not job:
+            return
+        if job.status not in {UploadStatus.COMPLETED, UploadStatus.FAILED, UploadStatus.CANCELLED}:
+            return
+        self._upsert_history_row(job, allow_reorder=True)
 
     def _build_platform_controls(self, parent):
         """Create compact status cards per platform with status, connected, and last updated information."""
@@ -2560,6 +2757,12 @@ class OptimizedRedditVideoMakerGUI:
             if status_var is None:
                 status_var = tk.StringVar(value="Status: Unknown")
                 self.upload_status_vars[platform] = status_var
+
+            progress_var = self.upload_progress_vars.get(platform)
+            if progress_var is None:
+                progress_var = tk.DoubleVar(value=0.0)
+                self.upload_progress_vars[platform] = progress_var
+
             status_label = ttk.Label(card_frame, text="Status:", font=("TkDefaultFont", 9, "bold"))
             status_label.grid(row=0, column=1, sticky="w", padx=(0, 8))
             status_value_label = ttk.Label(card_frame, textvariable=status_var)
@@ -3828,7 +4031,15 @@ Note: Page tokens have specific expiration policies."""
                 pass
 
     def _update_platform_progress(self, platform, percentage=None, message=None):
-        """Update platform status message only (no progress bars)."""
+        """Update platform progress state and status message."""
+        if percentage is not None:
+            progress_var = self.upload_progress_vars.get(platform)
+            if progress_var is not None:
+                try:
+                    progress_var.set(float(percentage))
+                except (TypeError, ValueError, tk.TclError):
+                    pass
+
         if message:
             status_var = self.upload_status_vars.get(platform)
             if status_var:
@@ -4157,6 +4368,12 @@ Note: Page tokens have specific expiration policies."""
         self.upload_queue_groups.clear()
         self.upload_job_rows.clear()
         self.upload_history_log.clear()
+
+        if self.upload_history_tree:
+            for item in self.upload_history_tree.get_children():
+                self.upload_history_tree.delete(item)
+        self.upload_history_summary_var.set("Showing 0 jobs")
+
         for platform in UPLOAD_PLATFORM_ORDER:
             self._update_platform_progress(platform, 0)
             self._set_platform_badge(platform, "")
@@ -4194,6 +4411,7 @@ Note: Page tokens have specific expiration policies."""
             self.upload_manager = UploadManager(upload_settings, storage_path=str(storage_path))
             self.upload_manager.add_event_callback(self._on_upload_event)
             self.add_log("Upload manager initialized", level="info")
+            self._refresh_upload_history_view(from_disk=False)
         except Exception as exc:  # pylint: disable=broad-except
             self.upload_manager = None
             self.add_log(f"Failed to initialize UploadManager: {exc}", level="error")
@@ -4415,6 +4633,8 @@ Note: Page tokens have specific expiration policies."""
             return
 
         if not job_info:
+            if event_type in {"job_completed", "upload_complete", "job_failed", "quota_exceeded", "job_cancelled"}:
+                self._on_job_finalized(event.job_id)
             self._append_upload_log(f"{platform_name}: {event_type}")
             return
 
@@ -4444,7 +4664,7 @@ Note: Page tokens have specific expiration policies."""
             if percentage is None:
                 percentage = 0.0
             self._update_queue_child(event.job_id, progress=f"{percentage:.1f}%", next_action="Uploading", tag="running")
-            self._update_platform_progress(platform, 0, f"Uploading ({percentage:.1f}%)")
+            self._update_platform_progress(platform, percentage, f"Uploading ({percentage:.1f}%)")
             message = f"Progress {percentage:.1f}%"
         elif event_type == "processing":
             note = event.data.get("message", "Processing")
@@ -4461,7 +4681,7 @@ Note: Page tokens have specific expiration policies."""
         elif event_type in {"job_completed", "upload_complete"}:
             self._set_platform_badge(platform, "Completed", "#2e7d32")
             self._update_queue_child(event.job_id, next_action="Completed", progress="100%", tag="completed")
-            self._update_platform_progress(platform, 0, "Completed")
+            self._update_platform_progress(platform, 100, "Completed")
             message = "Upload completed"
         elif event_type in {"job_failed", "quota_exceeded"}:
             error_text = event.data.get("error") or "Upload failed"
@@ -4482,6 +4702,9 @@ Note: Page tokens have specific expiration policies."""
         if message:
             self._append_upload_log(f"{platform_name}: {message}")
             self.status_bar.config(text=f"{platform_name}: {message}")
+
+        if event_type in {"job_completed", "upload_complete", "job_failed", "quota_exceeded", "job_cancelled"}:
+            self._on_job_finalized(event.job_id)
 
     def _update_queue_child(self, job_id, next_action=None, retry=None, progress=None, tag=None):
         """Update a child queue row and recompute its parent summary."""
