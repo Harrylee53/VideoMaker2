@@ -747,7 +747,7 @@ class OptimizedRedditVideoMakerGUI:
         if filename:
             logger.info(f"GUI: User selected Piper executable: {filename}")
             try:
-                # Update config
+                # Update config in memory
                 if "settings" not in self.config:
                     self.config["settings"] = {}
                 if "tts" not in self.config["settings"]:
@@ -756,10 +756,35 @@ class OptimizedRedditVideoMakerGUI:
                 self.config["settings"]["tts"]["piper_executable"] = filename
                 logger.info(f"GUI: Updated Piper executable path in config to: {filename}")
                 
-                # Save config
+                # Save config - use direct module save if available to avoid widget collection overwrite
                 logger.info("GUI: Saving config file...")
-                self.save_config(show_message=False)
+                if self.config_manager and self.config_manager.is_modular:
+                    # In modular mode, save only the TTS module to avoid overwriting with widget values
+                    logger.info("GUI: Using direct TTS module save to preserve piper_executable")
+                    tts_module_data = copy.deepcopy(self.config["settings"]["tts"])
+                    logger.info(f"GUI: TTS module data to save: {tts_module_data}")
+                    
+                    if self.config_manager.save_module("tts", tts_module_data):
+                        self.module_cache["tts"] = copy.deepcopy(tts_module_data)
+                        logger.info("GUI: TTS module saved successfully")
+                        self.add_log("Saved TTS configuration", level="success")
+                    else:
+                        raise Exception("Failed to save TTS module")
+                else:
+                    # Legacy mode - use regular save
+                    logger.info("GUI: Using regular save_config (legacy mode)")
+                    self.save_config(show_message=False)
+                
                 logger.info("GUI: Config saved successfully")
+                
+                # Verify the save by reading back
+                logger.info("GUI: Verifying saved value...")
+                saved_value = self.config.get("settings", {}).get("tts", {}).get("piper_executable")
+                logger.info(f"GUI: Value read back from config: {saved_value}")
+                if saved_value != filename:
+                    logger.error(f"GUI: MISMATCH! Saved '{filename}' but read back '{saved_value}'")
+                else:
+                    logger.info("GUI: ✓ Verification passed - saved value matches")
                 
                 # Update display
                 self.piper_path_var.set(f"Path: {filename}")
@@ -772,6 +797,7 @@ class OptimizedRedditVideoMakerGUI:
                 self.add_log(f"Updated Piper executable path: {filename}", level="success")
                 
             except Exception as e:
+                logger.error(f"GUI: Error updating Piper path: {e}", exc_info=True)
                 messagebox.showerror("Error", f"Failed to update Piper executable path: {e}")
 
     def _refresh_voice_list(self):
@@ -4588,6 +4614,13 @@ Note: Page tokens have specific expiration policies."""
         from pathlib import Path
         
         try:
+            # Preserve values that aren't in widgets (e.g., piper_executable set via browse button)
+            preserved_values = {}
+            piper_exec = self.config.get("settings", {}).get("tts", {}).get("piper_executable")
+            if piper_exec:
+                preserved_values["piper_executable"] = piper_exec
+                logger.info(f"save_config: Preserving piper_executable value: {piper_exec}")
+            
             # Collect all config values from widgets
             for section, entries in self.input_widgets.items():
                 for key, widget in entries.items():
@@ -4618,6 +4651,15 @@ Note: Page tokens have specific expiration policies."""
                     for part in section_parts:
                         target = target.setdefault(part, {})
                     target[key] = value
+            
+            # Restore preserved values after widget collection
+            if "piper_executable" in preserved_values:
+                if "settings" not in self.config:
+                    self.config["settings"] = {}
+                if "tts" not in self.config["settings"]:
+                    self.config["settings"]["tts"] = {}
+                self.config["settings"]["tts"]["piper_executable"] = preserved_values["piper_executable"]
+                logger.info(f"save_config: Restored piper_executable value: {preserved_values['piper_executable']}")
             
             # Use ConfigManager if available
             if self.config_manager:
