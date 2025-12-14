@@ -2330,10 +2330,10 @@ class OptimizedRedditVideoMakerGUI:
             row=0, column=0, columnspan=3, sticky="w", pady=(12, 8)
         )
 
-        ttk.Label(inner, text="These fields define the video title/description sent to platforms. "
-                  "Use {title} for Reddit post title and {hashtags} for hashtags.").grid(
-            row=1, column=0, columnspan=3, sticky="w", padx=6, pady=(0, 8), wraplength=400
-        )
+        desc_label = ttk.Label(inner, text="These fields define the video title/description sent to platforms. "
+                  "Use {title} for Reddit post title and {hashtags} for hashtags.")
+        desc_label.grid(row=1, column=0, columnspan=3, sticky="w", padx=6, pady=(0, 8))
+        desc_label.configure(wraplength=400)
 
         self.caption_var = tk.StringVar()
         ttk.Label(inner, text="Caption").grid(row=2, column=0, sticky="e", padx=(6, 6), pady=4)
@@ -2356,10 +2356,10 @@ class OptimizedRedditVideoMakerGUI:
             row=5, column=0, columnspan=3, sticky="w", pady=(0, 8)
         )
 
-        ttk.Label(inner, text="Hashtags are appended to your caption for discoverability. "
-                  "Use the Auto button to generate platform-specific tags based on subreddit and title.").grid(
-            row=6, column=0, columnspan=3, sticky="w", padx=6, pady=(0, 8), wraplength=400
-        )
+        hashtags_desc_label = ttk.Label(inner, text="Hashtags are appended to your caption for discoverability. "
+                  "Use the Auto button to generate platform-specific tags based on subreddit and title.")
+        hashtags_desc_label.grid(row=6, column=0, columnspan=3, sticky="w", padx=6, pady=(0, 8))
+        hashtags_desc_label.configure(wraplength=400)
 
         self.hashtags_var = tk.StringVar()
         ttk.Label(inner, text="Hashtags").grid(row=7, column=0, sticky="e", padx=(6, 6), pady=4)
@@ -2376,10 +2376,10 @@ class OptimizedRedditVideoMakerGUI:
             row=9, column=0, columnspan=3, sticky="w", pady=(0, 8)
         )
 
-        ttk.Label(inner, text="Schedule uploads to go live at a specific date/time. Leave empty for immediate upload. "
-                  "Per-platform overrides below will replace this schedule for specific platforms.").grid(
-            row=10, column=0, columnspan=3, sticky="w", padx=6, pady=(0, 8), wraplength=400
-        )
+        schedule_desc_label = ttk.Label(inner, text="Schedule uploads to go live at a specific date/time. Leave empty for immediate upload. "
+                  "Per-platform overrides below will replace this schedule for specific platforms.")
+        schedule_desc_label.grid(row=10, column=0, columnspan=3, sticky="w", padx=6, pady=(0, 8))
+        schedule_desc_label.configure(wraplength=400)
 
         self.schedule_datetime_var = tk.StringVar(value="")
         ttk.Label(inner, text="Schedule for").grid(row=11, column=0, sticky="e", padx=(6, 6), pady=4)
@@ -2406,11 +2406,10 @@ class OptimizedRedditVideoMakerGUI:
             row=0, column=0, sticky="w"
         )
 
-        ttk.Label(intro_frame, text="Enable custom settings for individual platforms. "
-                  "These override the global caption, hashtags, and schedule for the selected platform.",
-                  wraplength=400).grid(
-            row=1, column=0, sticky="w", pady=(4, 0)
-        )
+        intro_label = ttk.Label(intro_frame, text="Enable custom settings for individual platforms. "
+                  "These override the global caption, hashtags, and schedule for the selected platform.")
+        intro_label.grid(row=1, column=0, sticky="w", pady=(4, 0))
+        intro_label.configure(wraplength=400)
 
         # Create scrollable canvas for override tabs
         bg = self._get_widget_background(tab)
