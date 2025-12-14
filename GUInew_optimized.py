@@ -272,6 +272,70 @@ UPLOAD_PLATFORM_DISPLAY = {
 }
 
 
+def _resolve_secret_path(path):
+    """Resolve a secret file path."""
+    if not path:
+        return None
+    
+    path_obj = Path(path)
+    if path_obj.is_absolute():
+        return path_obj
+    
+    return (BASE_DIR / path).resolve()
+
+
+def _format_platform_status(platform, config):
+    """Format status string for a platform."""
+    if not config.get("enabled", False):
+        return "Status: Disabled"
+        
+    token_keys = {
+        "youtube": "refresh_token_path",
+        "tiktok": "session_id_path",
+        "instagram": "auth_token_path",
+        "facebook": "access_token_path"
+    }
+    
+    key = token_keys.get(platform)
+    if not key:
+        return "Status: Enabled"
+        
+    path = config.get(key)
+    if not path:
+        return f"Status: Enabled (missing {key})"
+        
+    resolved_path = _resolve_secret_path(path)
+    
+    if not resolved_path:
+        return "Status: Enabled (no token path configured)"
+        
+    if not resolved_path.exists():
+        return "Status: Enabled (credentials file not found)"
+        
+    try:
+        stat = resolved_path.stat()
+        if stat.st_size == 0:
+            return "Status: Enabled (credentials file empty)"
+            
+        # Check how old the file is
+        mtime = datetime.datetime.fromtimestamp(stat.st_mtime)
+        now = datetime.datetime.now()
+        diff = now - mtime
+        
+        if diff.days > 30:
+            time_str = f"{diff.days // 30} months ago"
+        elif diff.days > 0:
+            time_str = f"{diff.days} days ago"
+        elif diff.seconds > 3600:
+            time_str = f"{diff.seconds // 3600} hours ago"
+        else:
+            time_str = f"{diff.seconds // 60} minutes ago"
+            
+        return f"Status: Enabled (credentials found, updated {time_str})"
+    except Exception:
+        return "Status: Enabled (credentials found, status unknown)"
+
+
 class OptimizedRedditVideoMakerGUI:
     """Optimized version of the Reddit Video Maker GUI with improved performance and maintainability."""
 
@@ -2027,87 +2091,331 @@ class OptimizedRedditVideoMakerGUI:
     # ==================== DOCUMENTATION TAB ====================
 
     def _setup_documentation_tab(self):
-        """Setup the documentation tab."""
-        doc = ttk.Frame(self.notebook)
-        self.notebook.add(doc, text="Documentation")
+        """Setup the documentation tab with file browser and markdown viewer."""
+        doc_tab = ttk.Frame(self.notebook)
+        self.notebook.add(doc_tab, text="Documentation")
 
-        text_frame = ttk.Frame(doc)
-        text_frame.pack(fill=tk.BOTH, expand=True)
+        # Main PanedWindow for split view
+        paned = ttk.PanedWindow(doc_tab, orient=tk.HORIZONTAL)
+        paned.pack(fill=tk.BOTH, expand=True, padx=5, pady=5)
 
-        scroll_y = ttk.Scrollbar(text_frame, orient=tk.VERTICAL)
-        self.docs_text = tk.Text(text_frame, wrap=tk.WORD, yscrollcommand=scroll_y.set)
-        scroll_y.config(command=self.docs_text.yview)
+        # Left Side: File Browser
+        left_frame = ttk.Frame(paned, width=350)
+        paned.add(left_frame, weight=1)
 
-        self.docs_text.pack(side=tk.LEFT, fill=tk.BOTH, expand=True)
-        scroll_y.pack(side=tk.RIGHT, fill=tk.Y)
+        # Search/Filter Bar
+        search_frame = ttk.Frame(left_frame)
+        search_frame.pack(fill=tk.X, pady=(0, 5))
+        ttk.Label(search_frame, text="Search:").pack(side=tk.LEFT, padx=(0, 5))
+        
+        self.doc_search_var = tk.StringVar()
+        self.doc_search_var.trace("w", self._filter_doc_list)
+        search_entry = ttk.Entry(search_frame, textvariable=self.doc_search_var)
+        search_entry.pack(side=tk.LEFT, fill=tk.X, expand=True)
+        
+        # Clear search button
+        ttk.Button(search_frame, text="x", width=2, 
+                   command=lambda: self.doc_search_var.set("")).pack(side=tk.LEFT, padx=(2, 0))
 
-        self._populate_docs_text()
+        # File List (Treeview)
+        tree_frame = ttk.Frame(left_frame)
+        tree_frame.pack(fill=tk.BOTH, expand=True)
+        
+        columns = ("filename", "modified", "size")
+        self.doc_tree = ttk.Treeview(tree_frame, columns=columns, show="headings", selectmode="browse")
+        
+        # Configure columns
+        self.doc_tree.heading("filename", text="File Name", command=lambda: self._sort_doc_tree("filename", False))
+        self.doc_tree.heading("modified", text="Date Modified", command=lambda: self._sort_doc_tree("modified", False))
+        self.doc_tree.heading("size", text="Size", command=lambda: self._sort_doc_tree("size", False))
+        
+        self.doc_tree.column("filename", width=200)
+        self.doc_tree.column("modified", width=120)
+        self.doc_tree.column("size", width=80)
 
-    def _populate_docs_text(self):
-        """Populate documentation text."""
-        lines = [
-            "Reddit Video Maker – Documentation\n",
-            "\n",
-            "Overview\n",
-            "- Generate vertical videos from Reddit posts with TTS, background, and overlays.\n",
-            "- Compile multiple outputs into one video with optional intro and pauses.\n\n",
-            "Quick Tutorial\n",
-            "1) Configure settings in the Config tab (or edit config.toml).\n",
-            "2) Generate individual videos in the Video Generator tab.\n",
-            "3) Open Compilation Generator: select clips, set pause/FPS/intro, Generate.\n\n",
-            "Compilation Features\n",
-            "- Manual selection with drag-and-drop ordering.\n",
-            "- Chronological ordering toggle.\n",
-            "- Configurable pause between clips.\n",
-            "- Optional intro video from assets/intro or custom path.\n",
-            "- NVENC-accelerated fast pipeline for NVIDIA GPUs.\n\n",
-            "Config Reference (config.toml)\n",
-            "[settings.gpu]\n",
-            "- encoder: 'nvidia' | 'amd' | 'intel' | 'cpu' – selects hardware encoder.\n\n",
-            "[compilations]\n",
-            "- source_dir: Where generated videos are located (e.g., 'results').\n",
-            "- output_dir: Where compiled videos are saved ('compilations').\n",
-            "- temp_dir: Temp workspace.\n",
-            "- video_extensions: Allowed file types.\n",
-            "- selection_mode: 'manual' or 'all'.\n",
-            "- selected_files: List of selected files (relative or absolute).\n",
-            "- respect_chronological: If true, sort by file time.\n",
-            "- max_clips: 0 = unlimited; otherwise cap.\n",
-            "- intro_default_path: Fallback intro ('assets/intro/default_intro.mp4').\n",
-            "- intro_custom_path: Override intro path.\n",
-            "- pause_seconds: Black/silent gap length between clips.\n",
-            "- target_width/target_height: Output resolution (1080x1920).\n",
-            "- target_fps: Output frame rate.\n",
-            "- letterbox: Keep aspect via pad (true).\n",
-            "- use_crf/crf/bitrate/audio_bitrate/preset: Encoding quality options.\n",
-            "- encoder: Optional per-compilation override of GPU encoder.\n",
-            "- fast_ffmpeg: Use a single-pass ffmpeg pipeline for speed (true).\n",
-            "- decode_hw: 'cuda' | 'auto' | 'none' – use GPU decoding when available.\n",
-            "- nvenc_preset: NVENC preset p1..p7 (lower is faster).\n",
-            "- nvenc_cq: Constant quality value (lower is higher quality).\n",
-            "- nvenc_rc_lookahead: Lookahead frames (0..32).\n",
-            "- nvenc_b_frames: B-frames (0..4).\n",
-            "- gop: Keyframe interval (e.g., 60).\n\n",
-            "Editing Config\n",
-            "- Use the Config tab to edit values with validation.\n",
-            "- Or open 'config.toml' directly in an editor.\n",
-            "- After changes, click 'Reload Config' in the Config tab or restart the app.\n\n",
-            "Uploads Tab\n",
-            "- Run automated credential flows with the Connect / OAuth… buttons (see docs/CREDENTIAL_AUTOMATION.md).\n",
-            "- Select videos from Available list and add to queue with metadata.\n",
-            "- Set platform-specific overrides for caption, hashtags, and scheduling.\n",
-            "- Start parallel upload workers and monitor progress in real-time.\n",
-            "- View detailed logs and retry failed uploads automatically.\n\n",
-            "Tips\n",
-            "- For fastest compiles on NVIDIA: encoder='nvidia', fast_ffmpeg=true, decode_hw='cuda', nvenc_preset='p1', nvenc_cq≈20-23.\n",
-            "- Keep results on an SSD and minimize scanning large folders.\n",
-            "- Use the Compilation Progress panel to monitor ETA and logs.\n",
-            "- Secret files are saved in the secrets/ directory; keep it out of version control.\n",
-            "- Use platform-specific output profiles for optimal video formats.\n"
+        # Scrollbars for treeview
+        tree_scroll_y = ttk.Scrollbar(tree_frame, orient=tk.VERTICAL, command=self.doc_tree.yview)
+        tree_scroll_x = ttk.Scrollbar(tree_frame, orient=tk.HORIZONTAL, command=self.doc_tree.xview)
+        self.doc_tree.configure(yscrollcommand=tree_scroll_y.set, xscrollcommand=tree_scroll_x.set)
+        
+        self.doc_tree.grid(row=0, column=0, sticky="nsew")
+        tree_scroll_y.grid(row=0, column=1, sticky="ns")
+        tree_scroll_x.grid(row=1, column=0, sticky="ew")
+        
+        tree_frame.grid_columnconfigure(0, weight=1)
+        tree_frame.grid_rowconfigure(0, weight=1)
+
+        self.doc_tree.bind("<<TreeviewSelect>>", self._on_doc_selected)
+        self.doc_tree.bind("<Double-1>", self._open_doc_external)
+
+        # Right Side: Preview
+        right_frame = ttk.Frame(paned)
+        paned.add(right_frame, weight=3)
+
+        # Toolbar
+        toolbar = ttk.Frame(right_frame)
+        toolbar.pack(fill=tk.X, pady=(0, 5))
+        
+        ttk.Button(toolbar, text="Open External", command=self._open_doc_external).pack(side=tk.LEFT, padx=2)
+        ttk.Button(toolbar, text="Copy Path", command=self._copy_doc_path).pack(side=tk.LEFT, padx=2)
+        ttk.Button(toolbar, text="Refresh", command=self._refresh_doc_list).pack(side=tk.LEFT, padx=2)
+        
+        # Statistics label
+        self.doc_stats_var = tk.StringVar(value="Ready")
+        ttk.Label(toolbar, textvariable=self.doc_stats_var, foreground="#666").pack(side=tk.RIGHT, padx=5)
+        
+        # Preview Text Widget
+        preview_frame = ttk.Frame(right_frame)
+        preview_frame.pack(fill=tk.BOTH, expand=True)
+        
+        p_scroll = ttk.Scrollbar(preview_frame, orient=tk.VERTICAL)
+        self.doc_preview = tk.Text(preview_frame, wrap=tk.WORD, yscrollcommand=p_scroll.set, 
+                                   state="disabled", font=("Consolas", 10), padx=10, pady=10)
+        p_scroll.config(command=self.doc_preview.yview)
+        
+        self.doc_preview.pack(side=tk.LEFT, fill=tk.BOTH, expand=True)
+        p_scroll.pack(side=tk.RIGHT, fill=tk.Y)
+
+        self._configure_markdown_tags()
+        self._refresh_doc_list()
+
+    def _configure_markdown_tags(self):
+        """Configure text tags for markdown formatting."""
+        # Use existing fonts if available
+        base_font = tkfont.nametofont("TkDefaultFont")
+        header_font = base_font.copy()
+        header_font.configure(size=14, weight="bold")
+        h2_font = base_font.copy()
+        h2_font.configure(size=12, weight="bold")
+        
+        self.doc_preview.tag_config("h1", font=header_font, spacing3=10, foreground="#2c3e50")
+        self.doc_preview.tag_config("h2", font=h2_font, spacing3=5, foreground="#34495e")
+        self.doc_preview.tag_config("h3", font=("Helvetica", 11, "bold"), foreground="#7f8c8d")
+        self.doc_preview.tag_config("bold", font=("Helvetica", 10, "bold"))
+        self.doc_preview.tag_config("italic", font=("Helvetica", 10, "italic"))
+        self.doc_preview.tag_config("code", font=("Courier", 10), background="#f0f0f0")
+        self.doc_preview.tag_config("code_block", font=("Courier", 10), background="#f0f0f0", lmargin1=20, lmargin2=20)
+        self.doc_preview.tag_config("list", lmargin1=20, lmargin2=20)
+        self.doc_preview.tag_config("link", foreground="blue", underline=1)
+        self.doc_preview.tag_bind("link", "<Button-1>", self._on_link_click)
+        self.doc_preview.tag_bind("link", "<Enter>", lambda e: self.doc_preview.config(cursor="hand2"))
+        self.doc_preview.tag_bind("link", "<Leave>", lambda e: self.doc_preview.config(cursor=""))
+
+    def _refresh_doc_list(self):
+        """Scan for markdown files and update the treeview."""
+        self.doc_files = []
+        root_dir = BASE_DIR
+        
+        exclude_dirs = {'.git', '.venv', '__pycache__', '.idea', '.vscode', 'node_modules', 'build', 'dist', 'Archive', 'Backups'}
+        
+        try:
+            for path in root_dir.rglob("*.md"):
+                # Skip excluded directories
+                if any(part in exclude_dirs for part in path.parts):
+                    continue
+                    
+                stat = path.stat()
+                self.doc_files.append({
+                    "path": str(path),
+                    "filename": path.name,
+                    "rel_path": str(path.relative_to(root_dir)),
+                    "modified": datetime.datetime.fromtimestamp(stat.st_mtime).strftime("%Y-%m-%d %H:%M"),
+                    "timestamp": stat.st_mtime,
+                    "size": f"{stat.st_size / 1024:.1f} KB",
+                    "size_bytes": stat.st_size
+                })
+        except Exception as e:
+            self.add_log(f"Error scanning documentation: {e}", level="error")
+            
+        # Initial sort by modified date (descending)
+        self.doc_files.sort(key=lambda x: x["timestamp"], reverse=True)
+        self.doc_sort_col = "modified"
+        self.doc_sort_reverse = True
+        
+        self._populate_doc_tree()
+        self.doc_stats_var.set(f"{len(self.doc_files)} files found")
+
+    def _populate_doc_tree(self, files=None):
+        """Populate the treeview with file data."""
+        if files is None:
+            files = self.doc_files
+            
+        # Clear existing
+        for item in self.doc_tree.get_children():
+            self.doc_tree.delete(item)
+            
+        self.doc_item_map = {}
+        for doc in files:
+            item_id = self.doc_tree.insert("", "end", values=(doc["filename"], doc["modified"], doc["size"]))
+            self.doc_item_map[item_id] = doc
+
+    def _filter_doc_list(self, *args):
+        """Filter the document list based on search text."""
+        search_text = self.doc_search_var.get().lower()
+        if not search_text:
+            self._populate_doc_tree(self.doc_files)
+            return
+            
+        filtered = [
+            f for f in self.doc_files 
+            if search_text in f["filename"].lower() or search_text in f["rel_path"].lower()
         ]
+        self._populate_doc_tree(filtered)
 
-        self.docs_text.delete(1.0, tk.END)
-        self.docs_text.insert(tk.END, "".join(lines))
+    def _sort_doc_tree(self, col, reverse):
+        """Sort the document tree by column."""
+        # Toggle sort direction if clicking the same column
+        if hasattr(self, 'doc_sort_col') and self.doc_sort_col == col:
+            reverse = not self.doc_sort_reverse
+        
+        self.doc_sort_col = col
+        self.doc_sort_reverse = reverse
+        
+        # Determine sort key
+        if col == "filename":
+            key = lambda x: x["filename"].lower()
+        elif col == "modified":
+            key = lambda x: x["timestamp"]
+        elif col == "size":
+            key = lambda x: x["size_bytes"]
+        else:
+            return
+            
+        # Sort the underlying list
+        self.doc_files.sort(key=key, reverse=reverse)
+        
+        # Re-populate (applying current filter)
+        self._filter_doc_list()
+        
+        # Update heading arrow
+        arrow = "▼" if reverse else "▲"
+        for c in ("filename", "modified", "size"):
+            text = self.doc_tree.heading(c, "text").replace(" ▲", "").replace(" ▼", "")
+            if c == col:
+                self.doc_tree.heading(c, text=f"{text} {arrow}")
+            else:
+                self.doc_tree.heading(c, text=text)
+
+    def _on_doc_selected(self, event):
+        """Handle document selection."""
+        selection = self.doc_tree.selection()
+        if not selection:
+            return
+            
+        item_id = selection[0]
+        if hasattr(self, 'doc_item_map') and item_id in self.doc_item_map:
+            doc = self.doc_item_map[item_id]
+            self._load_markdown(doc["path"])
+
+    def _load_markdown(self, path):
+        """Load and render markdown file."""
+        try:
+            with open(path, 'r', encoding='utf-8') as f:
+                content = f.read()
+            
+            self.doc_preview.config(state="normal")
+            self.doc_preview.delete(1.0, tk.END)
+            self._render_markdown(content)
+            self.doc_preview.config(state="disabled")
+            
+            self.current_doc_path = path
+        except Exception as e:
+            self.add_log(f"Error loading document: {e}", level="error")
+            self.doc_preview.config(state="normal")
+            self.doc_preview.delete(1.0, tk.END)
+            self.doc_preview.insert(tk.END, f"Error loading file: {e}")
+            self.doc_preview.config(state="disabled")
+
+    def _render_markdown(self, content):
+        """Simple markdown rendering to text widget."""
+        lines = content.split('\n')
+        in_code_block = False
+        
+        for line in lines:
+            # Code blocks
+            if line.strip().startswith('```'):
+                in_code_block = not in_code_block
+                continue
+                
+            if in_code_block:
+                self.doc_preview.insert(tk.END, line + "\n", "code_block")
+                continue
+            
+            # Headings
+            if line.startswith('# '):
+                self.doc_preview.insert(tk.END, line[2:] + "\n", "h1")
+            elif line.startswith('## '):
+                self.doc_preview.insert(tk.END, line[3:] + "\n", "h2")
+            elif line.startswith('### '):
+                self.doc_preview.insert(tk.END, line[4:] + "\n", "h3")
+            # Lists
+            elif line.strip().startswith('- ') or line.strip().startswith('* '):
+                self.doc_preview.insert(tk.END, "• " + line.strip()[2:] + "\n", "list")
+            # Normal text with inline formatting
+            else:
+                self._insert_formatted_line(line)
+
+    def _insert_formatted_line(self, line):
+        """Parse inline formatting like bold, italic, code."""
+        # Simple parser for bold, italic, code
+        current_pos = 0
+        line_len = len(line)
+        
+        # We'll use a simplified approach: just insert text for now with regex
+        # because manual parsing is error prone without a tokenizer
+        
+        # Regex for bold (**...**), italic (*...*), code (`...`)
+        # We need to be careful about order
+        
+        # Note: This is a very basic implementation. 
+        # A proper markdown parser would return a list of tokens.
+        
+        # For this task, we'll try to support basic **bold** and `code`
+        
+        parts = []
+        # Find all code blocks first
+        code_pattern = re.compile(r'(`[^`]+`)')
+        bold_pattern = re.compile(r'(\*\*[^*]+\*\*)')
+        
+        # Split by code
+        segments = code_pattern.split(line)
+        for segment in segments:
+            if segment.startswith('`') and segment.endswith('`'):
+                self.doc_preview.insert(tk.END, segment[1:-1], "code")
+            else:
+                # Split by bold
+                bold_segments = bold_pattern.split(segment)
+                for sub in bold_segments:
+                    if sub.startswith('**') and sub.endswith('**'):
+                        self.doc_preview.insert(tk.END, sub[2:-2], "bold")
+                    else:
+                        self.doc_preview.insert(tk.END, sub)
+                        
+        self.doc_preview.insert(tk.END, "\n")
+
+    def _open_doc_external(self, event=None):
+        """Open the current document in the default external editor."""
+        if hasattr(self, 'current_doc_path') and self.current_doc_path:
+            try:
+                if platform.system() == 'Darwin':       # macOS
+                    subprocess.call(('open', self.current_doc_path))
+                elif platform.system() == 'Windows':    # Windows
+                    os.startfile(self.current_doc_path)
+                else:                                   # linux variants
+                    subprocess.call(('xdg-open', self.current_doc_path))
+            except Exception as e:
+                self.add_log(f"Error opening external editor: {e}", level="error")
+
+    def _copy_doc_path(self):
+        """Copy the current document path to clipboard."""
+        if hasattr(self, 'current_doc_path') and self.current_doc_path:
+            self.root.clipboard_clear()
+            self.root.clipboard_append(self.current_doc_path)
+            self.add_log(f"Path copied to clipboard: {self.current_doc_path}", level="info")
+
+    def _on_link_click(self, event):
+        """Handle link clicks (placeholder for now)."""
+        pass
 
     # ==================== UPLOADS TAB ====================
 
@@ -4043,72 +4351,11 @@ Note: Page tokens have specific expiration policies."""
                 status_var.set(self._format_platform_status(platform, config))
 
     def _format_platform_status(self, platform, config):
-        """Generate a human-readable status string for a platform with timestamps and detailed info."""
-        enabled = config.get("enabled", False)
-        base_status = "Enabled" if enabled else "Disabled"
-        
-        # Early return for disabled platforms
-        if not enabled:
-            return "Status: Disabled"
-        
-        # Get token file path for this platform
-        token_paths = {
-            "youtube": "refresh_token_path",
-            "tiktok": "session_id_path",
-            "instagram": "auth_token_path",
-            "facebook": "access_token_path",
-        }
-        path_key = token_paths.get(platform)
-        
-        # No token path configured
-        if not path_key:
-            return f"Status: {base_status} (no token path configured)"
-        
-        token_path = config.get(path_key)
-        if not token_path:
-            return f"Status: {base_status} (missing {path_key})"
-        
-        # Check if token file exists and has content
-        resolved = self._resolve_secret_path(token_path)
-        if not resolved or not resolved.exists():
-            return f"Status: {base_status} (credentials file not found)"
-        
-        if resolved.stat().st_size == 0:
-            return f"Status: {base_status} (credentials file empty)"
-        
-        # File exists and has content - check last modified time
-        try:
-            mtime = resolved.stat().st_mtime
-            last_modified = datetime.datetime.fromtimestamp(mtime)
-            now = datetime.datetime.now()
-            age = now - last_modified
-            
-            # Format age appropriately
-            if age.total_seconds() < 3600:  # Less than 1 hour
-                age_str = f"{int(age.total_seconds() / 60)} minutes ago"
-            elif age.total_seconds() < 86400:  # Less than 1 day
-                age_str = f"{int(age.total_seconds() / 3600)} hours ago"
-            elif age.days < 7:  # Less than 1 week
-                age_str = f"{age.days} days ago"
-            elif age.days < 30:  # Less than 1 month
-                age_str = f"{int(age.days / 7)} weeks ago"
-            else:
-                age_str = f"{int(age.days / 30)} months ago"
-            
-            return f"Status: {base_status} (credentials found, updated {age_str})"
-            
-        except (OSError, ValueError) as e:
-            return f"Status: {base_status} (credentials found, status unknown)"
-
+        """Format status string for a platform."""
+        return _format_platform_status(platform, config)
     def _resolve_secret_path(self, path_value):
-        """Resolve a credential path relative to the project."""
-        if not path_value:
-            return None
-        path = Path(path_value).expanduser()
-        if not path.is_absolute():
-            path = (BASE_DIR / path).resolve()
-        return path
-
+        """Resolve a secret file path."""
+        return _resolve_secret_path(path_value)
     def _persist_upload_config(self, platform, updates):
         """Persist updated credential values and refresh settings."""
         try:
