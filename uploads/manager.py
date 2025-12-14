@@ -189,7 +189,43 @@ class UploadManager:
                 self.storage_path.unlink()
             except Exception:
                 pass
-    
+
+    def reload_history(self, replace: bool = True) -> int:
+        """Reload persisted upload history from disk.
+
+        Args:
+            replace: If True, replace the in-memory job list with the contents of the
+                history file. If False, merge jobs from disk into the existing map.
+
+        Returns:
+            Number of jobs loaded from disk.
+        """
+        if not self.storage_path.exists():
+            if replace:
+                with self.lock:
+                    self.jobs.clear()
+            return 0
+
+        try:
+            with open(self.storage_path, "r") as f:
+                data = json.load(f)
+
+            loaded: Dict[str, UploadJob] = {}
+            for job_data in data.get("jobs", []):
+                job = self._job_from_dict(job_data)
+                if job:
+                    loaded[job.job_id] = job
+
+            with self.lock:
+                if replace:
+                    self.jobs.clear()
+                self.jobs.update(loaded)
+
+            return len(loaded)
+
+        except Exception:
+            return 0
+
     def get_job(self, job_id: str) -> Optional[UploadJob]:
         """
         Get job by ID.
@@ -444,6 +480,8 @@ class UploadManager:
                 job.updated_at = datetime.fromisoformat(data["updated_at"])
             if data.get("completed_at"):
                 job.completed_at = datetime.fromisoformat(data["completed_at"])
+            if data.get("schedule_time"):
+                job.schedule_time = datetime.fromisoformat(data["schedule_time"])
             
             job.platform_id = data.get("platform_id")
             job.platform_url = data.get("platform_url")
