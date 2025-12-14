@@ -449,14 +449,43 @@ class YouTubeOAuthFlow(CredentialFlow):
             tokens = response.json()
             logger.debug("Token exchange: JSON parsing completed")
             
+            # Log the full token response for debugging (redact sensitive fields)
+            token_response_log = {k: v if k not in ["access_token", "refresh_token"] else "***REDACTED***" for k, v in tokens.items()}
+            logger.info(f"Token exchange: Full token response (sensitive fields redacted): {json.dumps(token_response_log, indent=2)}")
+            
             # Validate scopes
+            logger.info(f"Scope validation: Required scopes: {self.scope}")
+            
             if "scope" in tokens:
+                received_scope_string = tokens["scope"]
+                logger.info(f"Scope validation: Received scope field from Google: '{received_scope_string}'")
+                
                 response_scopes = tokens["scope"].split()
+                logger.info(f"Scope validation: Parsed scopes from response: {response_scopes}")
+                
                 required_scopes = self.scope.split()
+                logger.info(f"Scope validation: Required scopes list: {required_scopes}")
+                
+                missing_scopes = []
                 for required_scope in required_scopes:
                     if required_scope not in response_scopes:
-                        logger.error(f"Token exchange: Missing required scope {required_scope} in token response")
-                        raise RuntimeError(f"Missing required scope: {required_scope}")
+                        logger.warning(f"Scope validation: Required scope '{required_scope}' NOT found in response")
+                        missing_scopes.append(required_scope)
+                    else:
+                        logger.debug(f"Scope validation: Required scope '{required_scope}' found in response")
+                
+                if missing_scopes:
+                    error_msg = f"Missing required scope: {' '.join(missing_scopes)}"
+                    logger.error(f"Scope validation: FAILED - {error_msg}")
+                    logger.error(f"Scope validation: Expected scopes: {required_scopes}")
+                    logger.error(f"Scope validation: Received scopes: {response_scopes}")
+                    raise RuntimeError(error_msg)
+                
+                logger.info("Scope validation: PASSED - All required scopes present")
+            else:
+                logger.warning("Scope validation: 'scope' field not present in token response")
+                logger.warning("Scope validation: This is unexpected - Google should return the granted scopes")
+                logger.info(f"Scope validation: Available fields in response: {list(tokens.keys())}")
             
             logger.info("Token exchange: Successfully obtained access and refresh tokens")
             return tokens

@@ -278,3 +278,4 @@ secrets/*
 # Upload history and runtime data
 data/upload_history.json
 data/*.json
+.venv/
