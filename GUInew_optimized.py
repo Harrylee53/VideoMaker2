@@ -324,10 +324,10 @@ class OptimizedRedditVideoMakerGUI:
         self.upload_job_rows = {}
         self.upload_platform_vars = {}
         self.upload_status_vars = {}
-        self.upload_progress_vars = {}
-        self.upload_progress_bars = {}
         self.upload_badge_vars = {}
         self.upload_badge_widgets = {}
+        self.upload_connected_vars = {}  # New: Connected/Disconnected status
+        self.upload_last_updated_vars = {}  # New: Last updated timestamp
         self.upload_history_log = []
         self.upload_override_vars = {}
         self.upload_worker_count_var = tk.IntVar(value=1)
@@ -2352,81 +2352,104 @@ class OptimizedRedditVideoMakerGUI:
         self.clear_history_btn.grid(row=0, column=7, sticky="e")
 
     def _build_platform_controls(self, parent):
-        """Create per-platform selectors, status indicators, and controls."""
+        """Create compact status cards per platform with status, connected, and last updated information."""
         style = ttk.Style(parent)
-        style.configure("UploadBadge.TLabel", padding=(6, 2))
+        style.configure("UploadBadge.TLabel", padding=(4, 2), font=("TkDefaultFont", 8, "bold"))
+        style.configure("StatusCard.TLabelframe", padding=10)
+        style.configure("StatusCard.TLabelframe.Label", font=("TkDefaultFont", 10, "bold"))
 
         for row_index, platform in enumerate(UPLOAD_PLATFORM_ORDER):
-            frame = ttk.Frame(parent)
-            frame.grid(row=row_index, column=0, sticky="ew", pady=4)
-            frame.columnconfigure(1, weight=1)
-            frame.columnconfigure(2, weight=1)
+            # Create card frame
+            card_frame = ttk.LabelFrame(parent, text=UPLOAD_PLATFORM_DISPLAY[platform], style="StatusCard.TLabelframe")
+            card_frame.grid(row=row_index, column=0, sticky="ew", pady=6)
+            card_frame.columnconfigure(1, weight=1)
+            card_frame.columnconfigure(3, weight=1)
 
+            # Row 1: Enable toggle, Status, Connected
             var = self.upload_platform_vars.get(platform)
             if var is None:
                 var = tk.BooleanVar(value=False)
                 self.upload_platform_vars[platform] = var
+            
+            # Enable toggle
             ttk.Checkbutton(
-                frame,
-                text=UPLOAD_PLATFORM_DISPLAY[platform],
+                card_frame,
+                text="Enable",
                 variable=var,
                 command=partial(self._on_platform_toggle, platform),
                 takefocus=True
-            ).grid(row=0, column=0, sticky="w")
+            ).grid(row=0, column=0, sticky="w", padx=(0, 12))
 
+            # Status label (Enabled/Disabled)
             status_var = self.upload_status_vars.get(platform)
             if status_var is None:
                 status_var = tk.StringVar(value="Status: Unknown")
                 self.upload_status_vars[platform] = status_var
-            ttk.Label(frame, textvariable=status_var).grid(row=0, column=1, sticky="w")
+            status_label = ttk.Label(card_frame, text="Status:", font=("TkDefaultFont", 9, "bold"))
+            status_label.grid(row=0, column=1, sticky="w", padx=(0, 8))
+            status_value_label = ttk.Label(card_frame, textvariable=status_var)
+            status_value_label.grid(row=0, column=2, sticky="w", padx=(0, 20))
 
+            # Connected status
+            connected_var = self.upload_connected_vars.get(platform)
+            if connected_var is None:
+                connected_var = tk.StringVar(value="Disconnected")
+                self.upload_connected_vars[platform] = connected_var
+            connected_label = ttk.Label(card_frame, text="Connected:", font=("TkDefaultFont", 9, "bold"))
+            connected_label.grid(row=0, column=3, sticky="w", padx=(0, 8))
+            connected_value_label = ttk.Label(card_frame, textvariable=connected_var)
+            connected_value_label.grid(row=0, column=4, sticky="w", padx=(0, 20))
+
+            # Last Updated timestamp
+            last_updated_var = self.upload_last_updated_vars.get(platform)
+            if last_updated_var is None:
+                last_updated_var = tk.StringVar(value="Never")
+                self.upload_last_updated_vars[platform] = last_updated_var
+            last_updated_label = ttk.Label(card_frame, text="Last Updated:", font=("TkDefaultFont", 9, "bold"))
+            last_updated_label.grid(row=0, column=5, sticky="w", padx=(0, 8))
+            last_updated_value_label = ttk.Label(card_frame, textvariable=last_updated_var)
+            last_updated_value_label.grid(row=0, column=6, sticky="w")
+
+            # Row 2: Status badge and action buttons
+            # Status badge (small colored label)
             badge_var = self.upload_badge_vars.get(platform)
             if badge_var is None:
                 badge_var = tk.StringVar(value="")
                 self.upload_badge_vars[platform] = badge_var
             badge_label = ttk.Label(
-                frame,
+                card_frame,
                 textvariable=badge_var,
                 style="UploadBadge.TLabel",
-                width=18,
+                width=12,
                 anchor="center"
             )
-            badge_label.grid(row=0, column=2, sticky="e", padx=(8, 0))
+            badge_label.grid(row=1, column=0, sticky="w", padx=(0, 20), pady=(8, 0))
             self.upload_badge_widgets[platform] = badge_label
 
-            progress_var = self.upload_progress_vars.get(platform)
-            if progress_var is None:
-                progress_var = tk.DoubleVar(value=0.0)
-                self.upload_progress_vars[platform] = progress_var
-            progress_bar = ttk.Progressbar(
-                frame,
-                variable=progress_var,
-                maximum=100,
-                mode="determinate"
-            )
-            progress_bar.grid(row=1, column=0, columnspan=3, sticky="ew", pady=(4, 0))
-            self.upload_progress_bars[platform] = progress_bar
-
-            button_row = ttk.Frame(frame)
-            button_row.grid(row=2, column=0, columnspan=3, sticky="w", pady=(4, 0))
+            # Action buttons
+            button_row = ttk.Frame(card_frame)
+            button_row.grid(row=1, column=1, columnspan=6, sticky="w", pady=(8, 0))
 
             ttk.Button(
                 button_row,
-                text="Manage credentials…",
-                command=partial(self._open_credentials_dialog, platform)
-            ).grid(row=0, column=0, padx=(0, 6))
+                text="Setup",
+                command=partial(self._open_credentials_dialog, platform),
+                width=10
+            ).grid(row=0, column=0, padx=(0, 8))
 
             ttk.Button(
                 button_row,
-                text="Manage credentials (automated)",
-                command=partial(self._launch_automated_credential_flow, platform)
-            ).grid(row=0, column=1, padx=(0, 6))
+                text="Re-authenticate",
+                command=partial(self._launch_automated_credential_flow, platform),
+                width=15
+            ).grid(row=0, column=1, padx=(0, 8))
 
             ttk.Button(
                 button_row,
-                text="Test status",
-                command=partial(self._test_connection, platform)
-            ).grid(row=0, column=2, padx=(0, 6))
+                text="Test connection",
+                command=partial(self._test_connection, platform),
+                width=12
+            ).grid(row=0, column=2, padx=(0, 8))
 
     def _refresh_single_platform_status(self, platform):
         """Refresh the status display for a single platform."""
@@ -3678,14 +3701,8 @@ Note: Page tokens have specific expiration policies."""
             except tk.TclError:
                 pass
 
-    def _update_platform_progress(self, platform, percentage, message=None):
-        """Update platform progress bar and optional status message."""
-        progress_var = self.upload_progress_vars.get(platform)
-        if progress_var is not None:
-            try:
-                progress_var.set(max(0.0, min(100.0, float(percentage))))
-            except (TypeError, ValueError):
-                progress_var.set(0.0)
+    def _update_platform_progress(self, platform, percentage=None, message=None):
+        """Update platform status message only (no progress bars)."""
         if message:
             status_var = self.upload_status_vars.get(platform)
             if status_var:
@@ -4057,75 +4074,145 @@ Note: Page tokens have specific expiration policies."""
             messagebox.showerror("Upload Manager", f"Failed to initialize UploadManager:\n{exc}")
 
     def _refresh_platform_status(self, target_platform=None):
-        """Refresh credential status indicators."""
+        """Refresh credential status indicators for status, connected, and last updated."""
         upload_settings = self._get_upload_settings_for_ui()
         platforms = [target_platform] if target_platform else UPLOAD_PLATFORM_ORDER
+        
         for platform in platforms:
             config = upload_settings.get(platform, {})
+            
+            # Update platform enable/disable toggle
             var = self.upload_platform_vars.get(platform)
             if var is not None and "enabled" in config:
                 var.set(bool(config.get("enabled", False)))
+            
+            # Update status label (Enabled/Disabled)
             status_var = self.upload_status_vars.get(platform)
             if status_var is not None:
                 status_var.set(self._format_platform_status(platform, config))
+            
+            # Update connected status
+            connected_var = self.upload_connected_vars.get(platform)
+            if connected_var is not None:
+                connected_status = self._get_platform_connection_status(platform, config)
+                connected_var.set(connected_status)
+            
+            # Update last updated timestamp
+            last_updated_var = self.upload_last_updated_vars.get(platform)
+            if last_updated_var is not None:
+                last_updated = self._get_platform_last_updated(platform, config)
+                last_updated_var.set(last_updated)
 
-    def _format_platform_status(self, platform, config):
-        """Generate a human-readable status string for a platform with timestamps and detailed info."""
+    def _get_platform_connection_status(self, platform, config):
+        """Get connection status for a platform (Connected/Disconnected)."""
         enabled = config.get("enabled", False)
-        base_status = "Enabled" if enabled else "Disabled"
         
-        # Early return for disabled platforms
         if not enabled:
-            return "Status: Disabled"
+            return "Disconnected"
         
         # Get token file path for this platform
         token_paths = {
             "youtube": "refresh_token_path",
-            "tiktok": "session_id_path",
+            "tiktok": "session_id_path", 
             "instagram": "auth_token_path",
             "facebook": "access_token_path",
         }
         path_key = token_paths.get(platform)
         
-        # No token path configured
         if not path_key:
-            return f"Status: {base_status} (no token path configured)"
+            return "Disconnected"
         
         token_path = config.get(path_key)
         if not token_path:
-            return f"Status: {base_status} (missing {path_key})"
+            return "Disconnected"
         
         # Check if token file exists and has content
         resolved = self._resolve_secret_path(token_path)
         if not resolved or not resolved.exists():
-            return f"Status: {base_status} (credentials file not found)"
+            return "Disconnected"
         
         if resolved.stat().st_size == 0:
-            return f"Status: {base_status} (credentials file empty)"
+            return "Disconnected"
         
-        # File exists and has content - check last modified time
+        return "Connected"
+
+    def _get_platform_last_updated(self, platform, config):
+        """Get last updated timestamp for a platform credentials."""
+        # Check for *_updated_at fields first (from credential automation)
+        metadata_fields = {
+            "youtube": "channel_id_updated_at",  # Use any metadata field that gets updated
+            "tiktok": "session_id_updated_at",
+            "instagram": "auth_token_updated_at", 
+            "facebook": "access_token_updated_at",
+        }
+        
+        metadata_key = metadata_fields.get(platform)
+        if metadata_key:
+            updated_at = config.get(metadata_key)
+            if updated_at:
+                try:
+                    # Try to parse ISO format first
+                    dt = datetime.datetime.fromisoformat(updated_at)
+                    return self._format_timestamp(dt)
+                except (ValueError, TypeError):
+                    pass
+        
+        # Fall back to file modification time
+        token_paths = {
+            "youtube": "refresh_token_path",
+            "tiktok": "session_id_path",
+            "instagram": "auth_token_path", 
+            "facebook": "access_token_path",
+        }
+        path_key = token_paths.get(platform)
+        
+        if not path_key:
+            return "Never"
+        
+        token_path = config.get(path_key)
+        if not token_path:
+            return "Never"
+        
+        resolved = self._resolve_secret_path(token_path)
+        if not resolved or not resolved.exists():
+            return "Never"
+        
         try:
             mtime = resolved.stat().st_mtime
             last_modified = datetime.datetime.fromtimestamp(mtime)
-            now = datetime.datetime.now()
-            age = now - last_modified
+            return self._format_timestamp(last_modified)
+        except (OSError, ValueError):
+            return "Unknown"
+
+    def _format_timestamp(self, dt):
+        """Format a datetime for display as relative time."""
+        if not isinstance(dt, datetime.datetime):
+            return "Unknown"
             
-            # Format age appropriately
-            if age.total_seconds() < 3600:  # Less than 1 hour
-                age_str = f"{int(age.total_seconds() / 60)} minutes ago"
-            elif age.total_seconds() < 86400:  # Less than 1 day
-                age_str = f"{int(age.total_seconds() / 3600)} hours ago"
-            elif age.days < 7:  # Less than 1 week
-                age_str = f"{age.days} days ago"
-            elif age.days < 30:  # Less than 1 month
-                age_str = f"{int(age.days / 7)} weeks ago"
-            else:
-                age_str = f"{int(age.days / 30)} months ago"
-            
-            return f"Status: {base_status} (credentials found, updated {age_str})"
-            
-        except (OSError, ValueError) as e:
-            return f"Status: {base_status} (credentials found, status unknown)"
+        now = datetime.datetime.now()
+        age = now - dt
+        
+        if age.total_seconds() < 60:  # Less than 1 minute
+            return "Just now"
+        elif age.total_seconds() < 3600:  # Less than 1 hour
+            minutes = int(age.total_seconds() / 60)
+            return f"{minutes} min ago"
+        elif age.total_seconds() < 86400:  # Less than 1 day
+            hours = int(age.total_seconds() / 3600)
+            return f"{hours}h ago"
+        elif age.days < 7:  # Less than 1 week
+            return f"{age.days}d ago"
+        elif age.days < 30:  # Less than 1 month
+            weeks = int(age.days / 7)
+            return f"{weeks}w ago"
+        else:
+            months = int(age.days / 30)
+            return f"{months}mo ago"
+
+    def _format_platform_status(self, platform, config):
+        """Generate a simple status string for a platform (Enabled/Disabled)."""
+        enabled = config.get("enabled", False)
+        return "Enabled" if enabled else "Disabled"
 
     def _resolve_secret_path(self, path_value):
         """Resolve a credential path relative to the project."""
@@ -4208,21 +4295,21 @@ Note: Page tokens have specific expiration policies."""
         message = None
         if event_type == "auth_start":
             self._set_platform_badge(platform, "Authenticating…", "#1a73e8")
-            self._update_platform_progress(platform, 0, f"Status: Authenticating")
+            self._update_platform_progress(platform, 0, f"Authenticating")
             self._update_queue_child(event.job_id, next_action="Authenticating", tag="running")
             message = "Authentication started"
         elif event_type == "auth_success":
             self._set_platform_badge(platform, "Authenticated", "#2e7d32")
-            self._update_platform_progress(platform, 0, "Status: Authenticated")
+            self._update_platform_progress(platform, 0, "Authenticated")
             message = "Authentication succeeded"
         elif event_type == "preparing":
             self._update_queue_child(event.job_id, next_action="Preparing", tag="running")
-            self._update_platform_progress(platform, 0, "Status: Preparing")
+            self._update_platform_progress(platform, 0, "Preparing")
             message = "Preparing upload"
         elif event_type == "upload_start":
             self._set_platform_badge(platform, "Uploading", "#1a73e8")
             self._update_queue_child(event.job_id, next_action="Uploading", tag="running")
-            self._update_platform_progress(platform, 1, "Status: Uploading")
+            self._update_platform_progress(platform, 0, "Uploading")
             message = "Upload started"
         elif event_type == "progress":
             percentage = event.data.get("percentage")
@@ -4231,34 +4318,35 @@ Note: Page tokens have specific expiration policies."""
             if percentage is None:
                 percentage = 0.0
             self._update_queue_child(event.job_id, progress=f"{percentage:.1f}%", next_action="Uploading", tag="running")
-            self._update_platform_progress(platform, percentage, f"Status: {percentage:.1f}% uploaded")
+            self._update_platform_progress(platform, 0, f"Uploading ({percentage:.1f}%)")
             message = f"Progress {percentage:.1f}%"
         elif event_type == "processing":
             note = event.data.get("message", "Processing")
             self._update_queue_child(event.job_id, next_action=note, tag="running")
-            self._update_platform_progress(platform, 100, f"Status: {note}")
+            self._update_platform_progress(platform, 0, note)
             message = note
         elif event_type == "retry":
             retry_count = event.data.get("retry_count") or (job.retry_count if job else 0)
             max_retries = event.data.get("max_retries") or (job.max_retries if job else "?")
             self._set_platform_badge(platform, "Retrying", "#f9a825")
             self._update_queue_child(event.job_id, next_action="Retrying", retry=f"{retry_count}/{max_retries}", tag="running")
+            self._update_platform_progress(platform, 0, f"Retrying ({retry_count}/{max_retries})")
             message = f"Retry {retry_count}/{max_retries}"
         elif event_type in {"job_completed", "upload_complete"}:
             self._set_platform_badge(platform, "Completed", "#2e7d32")
             self._update_queue_child(event.job_id, next_action="Completed", progress="100%", tag="completed")
-            self._update_platform_progress(platform, 100, "Status: Completed")
+            self._update_platform_progress(platform, 0, "Completed")
             message = "Upload completed"
         elif event_type in {"job_failed", "quota_exceeded"}:
             error_text = event.data.get("error") or "Upload failed"
             self._set_platform_badge(platform, "Failed", "#c62828")
             self._update_queue_child(event.job_id, next_action=f"Failed: {error_text}", tag="failed")
-            self._update_platform_progress(platform, 0, f"Status: Failed")
+            self._update_platform_progress(platform, 0, "Failed")
             message = error_text
         elif event_type == "job_cancelled":
             self._set_platform_badge(platform, "Cancelled", "#757575")
             self._update_queue_child(event.job_id, next_action="Cancelled", tag="failed")
-            self._update_platform_progress(platform, 0, "Status: Cancelled")
+            self._update_platform_progress(platform, 0, "Cancelled")
             message = "Upload cancelled"
         else:
             message = event_type.replace("_", " ").title()
