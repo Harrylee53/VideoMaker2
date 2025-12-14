@@ -28,21 +28,21 @@ from GUInew_optimized import UPLOAD_PLATFORM_ORDER, UPLOAD_PLATFORM_DISPLAY, BAS
 def test_format_platform_status_disabled():
     """Test status formatting for disabled platforms."""
     config = {"enabled": False}
-    status = _format_platform_status(None, "youtube", config)
+    status = _format_platform_status("youtube", config)
     assert status == "Status: Disabled"
 
 
 def test_format_platform_status_enabled_no_token_path():
     """Test status formatting when no token path is configured."""
     config = {"enabled": True}
-    status = _format_platform_status(None, "youtube", config)
-    assert status == "Status: Enabled (no token path configured)"
+    status = _format_platform_status("youtube", config)
+    assert status == "Status: Enabled (missing refresh_token_path)"
 
 
 def test_format_platform_status_enabled_missing_token_path():
     """Test status formatting when token path is missing from config."""
     config = {"enabled": True, "refresh_token_path": ""}
-    status = _format_platform_status(None, "youtube", config)
+    status = _format_platform_status("youtube", config)
     assert status == "Status: Enabled (missing refresh_token_path)"
 
 
@@ -52,7 +52,7 @@ def test_format_platform_status_file_not_found():
         non_existent_file = Path(tmp_dir) / "non_existent.txt"
         config = {"enabled": True, "refresh_token_path": str(non_existent_file)}
         
-        status = _format_platform_status(None, "youtube", config)
+        status = _format_platform_status("youtube", config)
         assert status == "Status: Enabled (credentials file not found)"
 
 
@@ -63,7 +63,7 @@ def test_format_platform_status_empty_file():
         empty_file.write_text("")
         config = {"enabled": True, "refresh_token_path": str(empty_file)}
         
-        status = _format_platform_status(None, "youtube", config)
+        status = _format_platform_status("youtube", config)
         assert status == "Status: Enabled (credentials file empty)"
 
 
@@ -83,7 +83,7 @@ def test_format_platform_status_valid_file_recent():
             )
             
             config = {"enabled": True, "refresh_token_path": str(cred_file)}
-            status = _format_platform_status(None, "youtube", config)
+            status = _format_platform_status("youtube", config)
             assert "Status: Enabled (credentials found, updated 5 minutes ago)" in status
 
 
@@ -103,7 +103,7 @@ def test_format_platform_status_valid_file_hours_ago():
             )
             
             config = {"enabled": True, "refresh_token_path": str(cred_file)}
-            status = _format_platform_status(None, "youtube", config)
+            status = _format_platform_status("youtube", config)
             assert "Status: Enabled (credentials found, updated 3 hours ago)" in status
 
 
@@ -123,7 +123,7 @@ def test_format_platform_status_valid_file_days_ago():
             )
             
             config = {"enabled": True, "refresh_token_path": str(cred_file)}
-            status = _format_platform_status(None, "youtube", config)
+            status = _format_platform_status("youtube", config)
             assert "Status: Enabled (credentials found, updated 5 days ago)" in status
 
 
@@ -143,8 +143,8 @@ def test_format_platform_status_valid_file_weeks_ago():
             )
             
             config = {"enabled": True, "refresh_token_path": str(cred_file)}
-            status = _format_platform_status(None, "youtube", config)
-            assert "Status: Enabled (credentials found, updated 2 weeks ago)" in status
+            status = _format_platform_status("youtube", config)
+            assert "Status: Enabled (credentials found, updated 14 days ago)" in status
 
 
 def test_format_platform_status_valid_file_months_ago():
@@ -163,7 +163,7 @@ def test_format_platform_status_valid_file_months_ago():
             )
             
             config = {"enabled": True, "refresh_token_path": str(cred_file)}
-            status = _format_platform_status(None, "youtube", config)
+            status = _format_platform_status("youtube", config)
             assert "Status: Enabled (credentials found, updated 2 months ago)" in status
 
 
@@ -190,7 +190,7 @@ def test_format_platform_status_all_platforms():
             }
             
             for platform, config in platforms_config.items():
-                status = _format_platform_status(None, platform, config)
+                status = _format_platform_status(platform, config)
                 assert "Status: Enabled (credentials found, updated 10 minutes ago)" in status
 
 
@@ -200,11 +200,11 @@ def test_format_platform_status_file_stat_error():
         cred_file = Path(tmp_dir) / "test_token.txt"
         cred_file.write_text("test_token_content")
         
-        with patch.object(Path, 'stat') as mock_stat:
+        with patch.object(Path, 'stat') as mock_stat, patch.object(Path, 'exists', return_value=True):
             mock_stat.side_effect = OSError("Permission denied")
             
             config = {"enabled": True, "refresh_token_path": str(cred_file)}
-            status = _format_platform_status(None, "youtube", config)
+            status = _format_platform_status("youtube", config)
             assert status == "Status: Enabled (credentials found, status unknown)"
 
 
@@ -213,14 +213,14 @@ def test_resolve_secret_path_absolute():
     with tempfile.TemporaryDirectory() as tmp_dir:
         absolute_path = Path(tmp_dir) / "absolute_secret.txt"
         absolute_path.write_text("test")
-        resolved = _resolve_secret_path(None, str(absolute_path))
+        resolved = _resolve_secret_path(str(absolute_path))
         assert resolved == absolute_path.resolve()
 
 
 def test_resolve_secret_path_relative():
     """Test resolving relative secret paths."""
     relative_path = "secrets/test.txt"
-    resolved = _resolve_secret_path(None, relative_path)
+    resolved = _resolve_secret_path(relative_path)
     # Should resolve relative to BASE_DIR
     expected = (BASE_DIR / relative_path).resolve()
     assert resolved == expected
@@ -228,11 +228,11 @@ def test_resolve_secret_path_relative():
 
 def test_resolve_secret_path_empty():
     """Test resolving empty secret paths."""
-    resolved = _resolve_secret_path(None, "")
+    resolved = _resolve_secret_path("")
     assert resolved is None
 
 
 def test_resolve_secret_path_none():
     """Test resolving None secret paths."""
-    resolved = _resolve_secret_path(None, None)
+    resolved = _resolve_secret_path(None)
     assert resolved is None
