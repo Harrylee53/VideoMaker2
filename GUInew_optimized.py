@@ -281,7 +281,7 @@ class OptimizedRedditVideoMakerGUI:
         # Core attributes - grouped logically
         self.root = tk.Tk()
         self.root.title("Reddit Video Maker - Config & Execution GUI")
-        self.root.geometry("1400x800")
+        self.root.geometry("1920x1080")
         self.root.minsize(1200, 700)
 
         # Logging -> GUI Logs tab
@@ -338,6 +338,8 @@ class OptimizedRedditVideoMakerGUI:
         self.upload_log_text_widget = None
         self.upload_history_tree = None
         self.upload_history_summary_var = tk.StringVar(value="")
+        self.upload_videos_tree = None  # Tree for the new videos table
+        self._video_file_paths = {}  # Mapping from tree item IDs to file paths
 
         # Background management
         self.encoder_presets = {
@@ -2143,67 +2145,212 @@ class OptimizedRedditVideoMakerGUI:
     # ==================== UPLOADS TAB ====================
 
     def _setup_uploads_tab(self):
-        """Setup the uploads tab with left column for workflow and right column for metadata/settings in tabs."""
+        """Setup the uploads tab with redesigned layout for 1920x1080 window."""
         uploads = ttk.Frame(self.notebook)
         self.notebook.add(uploads, text="Uploads")
 
         uploads.columnconfigure(0, weight=1)
-        uploads.rowconfigure(2, weight=1)
+        uploads.rowconfigure(1, weight=1)
+        
+        # Create scrollable main content
+        canvas = tk.Canvas(uploads, highlightthickness=0)
+        scrollbar = ttk.Scrollbar(uploads, orient=tk.VERTICAL, command=canvas.yview)
+        scrollable_frame = ttk.Frame(canvas)
+        
+        scrollable_frame.bind(
+            "<Configure>",
+            lambda e: canvas.configure(scrollregion=canvas.bbox("all"))
+        )
+        
+        canvas.create_window((0, 0), window=scrollable_frame, anchor="nw")
+        canvas.configure(yscrollcommand=scrollbar.set)
+        
+        canvas.grid(row=0, column=0, sticky="nsew")
+        scrollbar.grid(row=0, column=1, sticky="ns")
 
-        # Source selection
-        self.upload_source_var = tk.StringVar(value=str((BASE_DIR / "results").resolve()))
-        source_frame = ttk.Frame(uploads, padding=(8, 10, 8, 6))
-        source_frame.grid(row=0, column=0, sticky="ew")
+        def _on_mousewheel(event):
+            canvas.yview_scroll(int(-1*(event.delta/120)), "units")
+            
+        def _bind_mousewheel(event):
+            canvas.bind_all("<MouseWheel>", _on_mousewheel)
+            
+        def _unbind_mousewheel(event):
+            canvas.unbind_all("<MouseWheel>")
+            
+        scrollable_frame.bind("<Enter>", _bind_mousewheel)
+        scrollable_frame.bind("<Leave>", _unbind_mousewheel)
+
+        scrollable_frame.columnconfigure(0, weight=1)
+
+        # SECTION 1: Platforms & Credentials (Compact)
+        self._setup_compact_platform_section(scrollable_frame)
+
+        # SECTION 2: Main Content Area
+        main_content = ttk.Frame(scrollable_frame)
+        main_content.grid(row=1, column=0, sticky="nsew", padx=8, pady=(8, 0))
+        main_content.columnconfigure(0, weight=1, minsize=800)
+        main_content.columnconfigure(1, weight=1, minsize=800)
+        main_content.rowconfigure(0, weight=1)
+
+        # LEFT: Available Videos and Upload Queue
+        left_panel = ttk.Frame(main_content)
+        left_panel.grid(row=0, column=0, sticky="nsew", padx=(0, 8))
+        left_panel.columnconfigure(0, weight=1)
+        left_panel.rowconfigure(0, weight=3)
+        left_panel.rowconfigure(1, weight=1)
+
+        # Available Videos (Large section with sortable table)
+        self._setup_available_videos_table(left_panel)
+
+        # Upload Queue (Large section)
+        self._setup_upload_queue_section(left_panel)
+
+        # RIGHT: Metadata & Settings
+        self._setup_right_metadata_panel(main_content)
+
+    def _setup_compact_platform_section(self, parent):
+        """Setup compact platform status cards section."""
+        platform_frame = ttk.LabelFrame(parent, text="Platforms & Credentials", padding=8)
+        platform_frame.grid(row=0, column=0, sticky="ew", padx=8, pady=8)
+        platform_frame.columnconfigure(0, weight=1)
+
+        for i, platform in enumerate(UPLOAD_PLATFORM_ORDER):
+            # Compact card layout
+            card = ttk.Frame(platform_frame, relief=tk.RIDGE, borderwidth=1)
+            card.grid(row=0, column=i, sticky="ew", padx=4, pady=2)
+            card.columnconfigure(1, weight=1)
+            card.columnconfigure(3, weight=1)
+            card.columnconfigure(5, weight=1)
+            
+            # Platform name header
+            header_label = ttk.Label(card, text=UPLOAD_PLATFORM_DISPLAY[platform], 
+                                   font=("TkDefaultFont", 10, "bold"))
+            header_label.grid(row=0, column=0, columnspan=6, sticky="w", padx=6, pady=4)
+            
+            # Row 1: Status | Connected | Last Updated
+            # Status
+            status_var = self.upload_status_vars.get(platform)
+            if status_var is None:
+                status_var = tk.StringVar(value="Unknown")
+                self.upload_status_vars[platform] = status_var
+            
+            ttk.Label(card, text="Status:", font=("TkDefaultFont", 8, "bold")).grid(row=1, column=0, sticky="w", padx=6)
+            ttk.Label(card, textvariable=status_var, font=("TkDefaultFont", 8)).grid(row=1, column=1, sticky="w")
+            
+            # Connected
+            connected_var = self.upload_connected_vars.get(platform)
+            if connected_var is None:
+                connected_var = tk.StringVar(value="Disconnected")
+                self.upload_connected_vars[platform] = connected_var
+            
+            ttk.Label(card, text="Connected:", font=("TkDefaultFont", 8, "bold")).grid(row=1, column=2, sticky="w", padx=12)
+            ttk.Label(card, textvariable=connected_var, font=("TkDefaultFont", 8)).grid(row=1, column=3, sticky="w")
+            
+            # Last Updated
+            last_updated_var = self.upload_last_updated_vars.get(platform)
+            if last_updated_var is None:
+                last_updated_var = tk.StringVar(value="Never")
+                self.upload_last_updated_vars[platform] = last_updated_var
+            
+            ttk.Label(card, text="Last Updated:", font=("TkDefaultFont", 8, "bold")).grid(row=1, column=4, sticky="w", padx=12)
+            ttk.Label(card, textvariable=last_updated_var, font=("TkDefaultFont", 8)).grid(row=1, column=5, sticky="w")
+            
+            # Row 2: Enable toggle + Action buttons
+            # Enable toggle
+            enable_var = self.upload_platform_vars.get(platform)
+            if enable_var is None:
+                enable_var = tk.BooleanVar(value=False)
+                self.upload_platform_vars[platform] = enable_var
+            
+            ttk.Checkbutton(
+                card, 
+                text="Enable", 
+                variable=enable_var,
+                command=partial(self._on_platform_toggle, platform),
+                font=("TkDefaultFont", 8)
+            ).grid(row=2, column=0, sticky="w", padx=6, pady=2)
+            
+            # Action buttons (compact)
+            button_frame = ttk.Frame(card)
+            button_frame.grid(row=2, column=1, columnspan=5, sticky="e", padx=6, pady=2)
+            
+            ttk.Button(button_frame, text="Setup", 
+                      command=partial(self._open_credentials_dialog, platform),
+                      width=8).pack(side=tk.LEFT, padx=2)
+                      
+            ttk.Button(button_frame, text="Test", 
+                      command=partial(self._test_connection, platform),
+                      width=8).pack(side=tk.LEFT, padx=2)
+                      
+            ttk.Button(button_frame, text="Re-auth", 
+                      command=partial(self._launch_automated_credential_flow, platform),
+                      width=10).pack(side=tk.LEFT, padx=2)
+
+    def _setup_available_videos_table(self, parent):
+        """Setup the available videos table with sortable columns."""
+        # Source folders section
+        source_frame = ttk.LabelFrame(parent, text="Source Folders", padding=4)
+        source_frame.grid(row=0, column=0, sticky="ew", pady=(0, 8))
         source_frame.columnconfigure(1, weight=1)
+        
+        # Source folders management
+        if not hasattr(self, 'upload_source_folders'):
+            self.upload_source_folders = tk.StringVar(value=str((BASE_DIR / "results").resolve()))
+            
+        ttk.Label(source_frame, text="Folders:").grid(row=0, column=0, sticky="w", padx=(4, 8))
+        folders_entry = ttk.Entry(source_frame, textvariable=self.upload_source_folders)
+        folders_entry.grid(row=0, column=1, sticky="ew", padx=(0, 8))
+        ttk.Button(source_frame, text="Browse…", command=self._browse_upload_source).grid(row=0, column=2, padx=(0, 4))
+        ttk.Button(source_frame, text="Add", command=self._add_source_folder).grid(row=0, column=3, padx=4)
+        ttk.Button(source_frame, text="Rescan", command=self._scan_all_sources).grid(row=0, column=4, padx=4)
+        folders_entry.bind("<Return>", lambda _event: self._scan_all_sources())
+        
+        # Available Videos table
+        videos_frame = ttk.LabelFrame(parent, text="Available Videos", padding=6)
+        videos_frame.grid(row=1, column=0, sticky="nsew")
+        videos_frame.columnconfigure(0, weight=1)
+        videos_frame.rowconfigure(0, weight=1)
+        
+        # Create treeview with sortable columns
+        columns = ("filename", "size", "age", "upload_status", "source_folder")
+        self.upload_videos_tree = ttk.Treeview(videos_frame, columns=columns, show="headings", selectmode=tk.EXTENDED)
+        
+        # Define columns
+        self.upload_videos_tree.heading("filename", text="Filename", command=lambda col="filename": self._sort_videos_column(col))
+        self.upload_videos_tree.heading("size", text="Size", command=lambda col="size": self._sort_videos_column(col))
+        self.upload_videos_tree.heading("age", text="Age", command=lambda col="age": self._sort_videos_column(col))
+        self.upload_videos_tree.heading("upload_status", text="Upload Status", command=lambda col="upload_status": self._sort_videos_column(col))
+        self.upload_videos_tree.heading("source_folder", text="Source Folder", command=lambda col="source_folder": self._sort_videos_column(col))
+        
+        # Configure column widths
+        self.upload_videos_tree.column("filename", width=300, stretch=True)
+        self.upload_videos_tree.column("size", width=100, stretch=False)
+        self.upload_videos_tree.column("age", width=120, stretch=False)
+        self.upload_videos_tree.column("upload_status", width=200, stretch=True)
+        self.upload_videos_tree.column("source_folder", width=200, stretch=True)
+        
+        # Scrollbars
+        scrollbar_v = ttk.Scrollbar(videos_frame, orient=tk.VERTICAL, command=self.upload_videos_tree.yview)
+        scrollbar_h = ttk.Scrollbar(videos_frame, orient=tk.HORIZONTAL, command=self.upload_videos_tree.xview)
+        self.upload_videos_tree.configure(yscrollcommand=scrollbar_v.set, xscrollcommand=scrollbar_h.set)
+        
+        self.upload_videos_tree.grid(row=0, column=0, sticky="nsew")
+        scrollbar_v.grid(row=0, column=1, sticky="ns")
+        scrollbar_h.grid(row=1, column=0, sticky="ew")
+        
+        # Action buttons
+        buttons_frame = ttk.Frame(videos_frame)
+        buttons_frame.grid(row=2, column=0, columnspan=2, sticky="ew", pady=(6, 0))
+        
+        ttk.Button(buttons_frame, text="Select All", 
+                  command=lambda: self._select_all_videos()).pack(side=tk.LEFT, padx=(0, 6))
+        ttk.Button(buttons_frame, text="Clear Selection", 
+                  command=lambda: self.upload_videos_tree.selection_remove(self.upload_videos_tree.selection())).pack(side=tk.LEFT)
 
-        ttk.Label(source_frame, text="Source folder:", underline=0).grid(row=0, column=0, sticky="w", padx=(0, 8))
-        source_entry = ttk.Entry(source_frame, textvariable=self.upload_source_var)
-        source_entry.grid(row=0, column=1, sticky="ew")
-        ttk.Button(source_frame, text="Browse…", command=self._browse_upload_source).grid(row=0, column=2, padx=(8, 0))
-        ttk.Button(source_frame, text="Rescan", command=self._scan_upload_source).grid(row=0, column=3, padx=(6, 0))
-        source_entry.bind("<Return>", lambda _event: self._scan_upload_source())
-
-        # Platform credentials section
-        platform_section = ttk.LabelFrame(uploads, text="Platforms & Credentials", padding=10)
-        platform_section.grid(row=1, column=0, sticky="ew", padx=8, pady=(0, 8))
-        platform_section.columnconfigure(0, weight=1)
-        self._build_platform_controls(platform_section)
-
-        # Main content area: left column (workflow) + right column (metadata/settings tabs)
-        content_frame = ttk.Frame(uploads, padding=(8, 0, 8, 0))
-        content_frame.grid(row=2, column=0, sticky="nsew")
-        content_frame.columnconfigure(0, weight=1, minsize=400)
-        content_frame.columnconfigure(1, weight=2, minsize=500)
-        content_frame.rowconfigure(0, weight=1)
-
-        # LEFT COLUMN: Workflow (available videos + queue)
-        left_frame = ttk.Frame(content_frame)
-        left_frame.grid(row=0, column=0, sticky="nsew", padx=(0, 8))
-        left_frame.columnconfigure(0, weight=1)
-        left_frame.rowconfigure(0, weight=1)
-        left_frame.rowconfigure(1, weight=1)
-
-        # Available Videos list
-        available_frame = ttk.LabelFrame(left_frame, text="Available Videos", padding=6)
-        available_frame.grid(row=0, column=0, sticky="nsew", pady=(0, 8))
-        available_frame.columnconfigure(0, weight=1)
-        available_frame.rowconfigure(0, weight=1)
-
-        self.upload_available = tk.Listbox(available_frame, selectmode=tk.EXTENDED, exportselection=False)
-        self.upload_available.grid(row=0, column=0, sticky="nsew")
-        available_scroll = ttk.Scrollbar(available_frame, orient=tk.VERTICAL, command=self.upload_available.yview)
-        available_scroll.grid(row=0, column=1, sticky="ns")
-        self.upload_available.configure(yscrollcommand=available_scroll.set)
-
-        ttk.Button(
-            available_frame,
-            text="Select All",
-            command=lambda: self._select_all(self.upload_available)
-        ).grid(row=1, column=0, sticky="w", pady=(6, 0))
-
-        # Upload Queue table
-        queue_frame = ttk.LabelFrame(left_frame, text="Upload Queue", padding=6)
-        queue_frame.grid(row=1, column=0, sticky="nsew")
+    def _setup_upload_queue_section(self, parent):
+        """Setup the upload queue section (keeping existing functionality)."""
+        queue_frame = ttk.LabelFrame(parent, text="Upload Queue", padding=6)
+        queue_frame.grid(row=2, column=0, sticky="nsew")
         queue_frame.columnconfigure(0, weight=1)
         queue_frame.rowconfigure(0, weight=1)
 
@@ -2219,7 +2366,7 @@ class OptimizedRedditVideoMakerGUI:
         self.upload_queue_tree.heading("next_action", text="Next action")
         self.upload_queue_tree.heading("retry", text="Retries")
         self.upload_queue_tree.heading("progress", text="Progress")
-        self.upload_queue_tree.column("#0", width=220, stretch=True)
+        self.upload_queue_tree.column("#0", width=300, stretch=True)
         self.upload_queue_tree.column("platforms", width=120, stretch=False)
         self.upload_queue_tree.column("next_action", width=140, stretch=True)
         self.upload_queue_tree.column("retry", width=60, anchor="center")
@@ -2237,8 +2384,9 @@ class OptimizedRedditVideoMakerGUI:
         self.upload_queue_tree.tag_configure("running", foreground="#1a73e8")
         self.upload_queue_tree.bind("<<TreeviewSelect>>", self._on_upload_queue_select)
 
-        # RIGHT COLUMN: Metadata & Settings in ttk.Notebook
-        self._settings_notebook = ttk.Notebook(content_frame)
+    def _setup_right_metadata_panel(self, parent):
+        """Setup the right metadata panel (existing functionality)."""
+        self._settings_notebook = ttk.Notebook(parent)
         self._settings_notebook.grid(row=0, column=1, sticky="nsew")
 
         # Tab 1: Metadata & Scheduling
@@ -2250,9 +2398,9 @@ class OptimizedRedditVideoMakerGUI:
         # Tab 3: Upload History (stub for Ticket 4)
         self._setup_upload_history_tab(self._settings_notebook)
 
-        # Action buttons at bottom of left column
-        actions_frame = ttk.Frame(uploads, padding=(8, 6, 8, 10))
-        actions_frame.grid(row=3, column=0, sticky="ew")
+        # Action buttons at bottom
+        actions_frame = ttk.Frame(parent)
+        actions_frame.grid(row=1, column=0, columnspan=2, sticky="ew", pady=(8, 0))
         actions_frame.columnconfigure(7, weight=1)
 
         self.add_to_queue_btn = ttk.Button(actions_frame, text="Add selection to queue", command=self._enqueue_selected_videos)
@@ -2723,111 +2871,7 @@ class OptimizedRedditVideoMakerGUI:
             return
         self._upsert_history_row(job, allow_reorder=True)
 
-    def _build_platform_controls(self, parent):
-        """Create compact status cards per platform with status, connected, and last updated information."""
-        style = ttk.Style(parent)
-        style.configure("UploadBadge.TLabel", padding=(4, 2), font=("TkDefaultFont", 8, "bold"))
-        style.configure("StatusCard.TLabelframe", padding=10)
-        style.configure("StatusCard.TLabelframe.Label", font=("TkDefaultFont", 10, "bold"))
-
-        for row_index, platform in enumerate(UPLOAD_PLATFORM_ORDER):
-            # Create card frame
-            card_frame = ttk.LabelFrame(parent, text=UPLOAD_PLATFORM_DISPLAY[platform], style="StatusCard.TLabelframe")
-            card_frame.grid(row=row_index, column=0, sticky="ew", pady=6)
-            card_frame.columnconfigure(1, weight=1)
-            card_frame.columnconfigure(3, weight=1)
-
-            # Row 1: Enable toggle, Status, Connected
-            var = self.upload_platform_vars.get(platform)
-            if var is None:
-                var = tk.BooleanVar(value=False)
-                self.upload_platform_vars[platform] = var
-            
-            # Enable toggle
-            ttk.Checkbutton(
-                card_frame,
-                text="Enable",
-                variable=var,
-                command=partial(self._on_platform_toggle, platform),
-                takefocus=True
-            ).grid(row=0, column=0, sticky="w", padx=(0, 12))
-
-            # Status label (Enabled/Disabled)
-            status_var = self.upload_status_vars.get(platform)
-            if status_var is None:
-                status_var = tk.StringVar(value="Status: Unknown")
-                self.upload_status_vars[platform] = status_var
-
-            progress_var = self.upload_progress_vars.get(platform)
-            if progress_var is None:
-                progress_var = tk.DoubleVar(value=0.0)
-                self.upload_progress_vars[platform] = progress_var
-
-            status_label = ttk.Label(card_frame, text="Status:", font=("TkDefaultFont", 9, "bold"))
-            status_label.grid(row=0, column=1, sticky="w", padx=(0, 8))
-            status_value_label = ttk.Label(card_frame, textvariable=status_var)
-            status_value_label.grid(row=0, column=2, sticky="w", padx=(0, 20))
-
-            # Connected status
-            connected_var = self.upload_connected_vars.get(platform)
-            if connected_var is None:
-                connected_var = tk.StringVar(value="Disconnected")
-                self.upload_connected_vars[platform] = connected_var
-            connected_label = ttk.Label(card_frame, text="Connected:", font=("TkDefaultFont", 9, "bold"))
-            connected_label.grid(row=0, column=3, sticky="w", padx=(0, 8))
-            connected_value_label = ttk.Label(card_frame, textvariable=connected_var)
-            connected_value_label.grid(row=0, column=4, sticky="w", padx=(0, 20))
-
-            # Last Updated timestamp
-            last_updated_var = self.upload_last_updated_vars.get(platform)
-            if last_updated_var is None:
-                last_updated_var = tk.StringVar(value="Never")
-                self.upload_last_updated_vars[platform] = last_updated_var
-            last_updated_label = ttk.Label(card_frame, text="Last Updated:", font=("TkDefaultFont", 9, "bold"))
-            last_updated_label.grid(row=0, column=5, sticky="w", padx=(0, 8))
-            last_updated_value_label = ttk.Label(card_frame, textvariable=last_updated_var)
-            last_updated_value_label.grid(row=0, column=6, sticky="w")
-
-            # Row 2: Status badge and action buttons
-            # Status badge (small colored label)
-            badge_var = self.upload_badge_vars.get(platform)
-            if badge_var is None:
-                badge_var = tk.StringVar(value="")
-                self.upload_badge_vars[platform] = badge_var
-            badge_label = ttk.Label(
-                card_frame,
-                textvariable=badge_var,
-                style="UploadBadge.TLabel",
-                width=12,
-                anchor="center"
-            )
-            badge_label.grid(row=1, column=0, sticky="w", padx=(0, 20), pady=(8, 0))
-            self.upload_badge_widgets[platform] = badge_label
-
-            # Action buttons
-            button_row = ttk.Frame(card_frame)
-            button_row.grid(row=1, column=1, columnspan=6, sticky="w", pady=(8, 0))
-
-            ttk.Button(
-                button_row,
-                text="Setup",
-                command=partial(self._open_credentials_dialog, platform),
-                width=10
-            ).grid(row=0, column=0, padx=(0, 8))
-
-            ttk.Button(
-                button_row,
-                text="Re-authenticate",
-                command=partial(self._launch_automated_credential_flow, platform),
-                width=15
-            ).grid(row=0, column=1, padx=(0, 8))
-
-            ttk.Button(
-                button_row,
-                text="Test connection",
-                command=partial(self._test_connection, platform),
-                width=12
-            ).grid(row=0, column=2, padx=(0, 8))
+    # _build_platform_controls method removed - replaced with _setup_compact_platform_section
 
     def _refresh_single_platform_status(self, platform):
         """Refresh the status display for a single platform."""
@@ -7696,18 +7740,211 @@ Note: Page tokens have specific expiration policies."""
 
     def _browse_upload_source(self):
         """Browse for upload source directory."""
-        path = filedialog.askdirectory(initialdir=self.upload_source_var.get() or str(BASE_DIR))
+        path = filedialog.askdirectory(initialdir=self.upload_source_folders.get() or str(BASE_DIR))
         if path:
-            self.upload_source_var.set(path)
-            self._scan_upload_source()
+            self.upload_source_folders.set(path)
+            self._scan_all_sources()
 
+    def _add_source_folder(self):
+        """Add a new source folder to the list."""
+        path = filedialog.askdirectory(initialdir=self.upload_source_folders.get() or str(BASE_DIR))
+        if path:
+            current_folders = self.upload_source_folders.get()
+            if current_folders:
+                new_folders = f"{current_folders};{path}"
+            else:
+                new_folders = path
+            self.upload_source_folders.set(new_folders)
+            self._scan_all_sources()
+
+    def _scan_all_sources(self):
+        """Scan all source folders for videos."""
+        self.upload_videos_tree.delete(*self.upload_videos_tree.get_children())
+        
+        # Store full paths in a dictionary for easy lookup
+        self._video_file_paths = {}
+        
+        folders_text = self.upload_source_folders.get()
+        if not folders_text:
+            return
+            
+        # Parse folder list (semicolon-separated)
+        folders = [f.strip() for f in folders_text.split(';') if f.strip()]
+        
+        for folder_path in folders:
+            folder = Path(folder_path).resolve()
+            if folder.exists():
+                for video_file in folder.rglob("*.mp4"):
+                    # Get video metadata
+                    filename = video_file.name
+                    size_bytes = video_file.stat().st_size
+                    size_str = self._format_file_size(size_bytes)
+                    
+                    # Calculate age
+                    age_seconds = time.time() - video_file.stat().st_mtime
+                    age_str = self._format_age(age_seconds)
+                    
+                    # Get upload status (from history if available)
+                    upload_status = self._get_video_upload_status(str(video_file))
+                    
+                    # Insert into tree
+                    item_id = self.upload_videos_tree.insert("", tk.END, values=(
+                        filename, size_str, age_str, upload_status, str(folder)
+                    ))
+                    
+                    # Store full path mapping
+                    self._video_file_paths[item_id] = str(video_file)
+
+    def _format_file_size(self, size_bytes):
+        """Format file size in human readable format."""
+        if size_bytes == 0:
+            return "0 B"
+        size_names = ["B", "KB", "MB", "GB", "TB"]
+        i = 0
+        while size_bytes >= 1024 and i < len(size_names) - 1:
+            size_bytes /= 1024.0
+            i += 1
+        return f"{size_bytes:.1f} {size_names[i]}"
+
+    def _format_age(self, seconds):
+        """Format age in human readable format."""
+        if seconds < 60:
+            return f"{int(seconds)} seconds ago"
+        elif seconds < 3600:
+            minutes = int(seconds / 60)
+            return f"{minutes} minute{'s' if minutes != 1 else ''} ago"
+        elif seconds < 86400:
+            hours = int(seconds / 3600)
+            return f"{hours} hour{'s' if hours != 1 else ''} ago"
+        elif seconds < 2592000:
+            days = int(seconds / 86400)
+            return f"{days} day{'s' if days != 1 else ''} ago"
+        elif seconds < 31536000:
+            months = int(seconds / 2592000)
+            return f"{months} month{'s' if months != 1 else ''} ago"
+        else:
+            years = int(seconds / 31536000)
+            return f"{years} year{'s' if years != 1 else ''} ago"
+
+    def _get_video_upload_status(self, video_path):
+        """Get upload status for a video from history."""
+        # TODO: Implement upload history lookup
+        # For now, return "Never uploaded"
+        return "Never uploaded"
+
+    def _sort_videos_column(self, col, reverse):
+        """Sort videos table by column."""
+        # Track current sort column and direction
+        if not hasattr(self, '_current_sort_column'):
+            self._current_sort_column = None
+            self._current_sort_reverse = False
+            
+        # Toggle reverse if clicking same column
+        if self._current_sort_column == col:
+            reverse = not self._current_sort_reverse
+        else:
+            reverse = False
+            
+        self._current_sort_column = col
+        self._current_sort_reverse = reverse
+        
+        # Get all items with their data
+        items = []
+        for item_id in self.upload_videos_tree.get_children():
+            values = self.upload_videos_tree.item(item_id, "values")
+            # Store original item id and values for sorting
+            items.append((item_id, values))
+        
+        # Sort by the specified column
+        if col == "size":
+            # Special handling for size (convert to bytes for sorting)
+            def size_to_bytes(size_str):
+                try:
+                    if "KB" in size_str:
+                        return float(size_str.replace("KB", "")) * 1024
+                    elif "MB" in size_str:
+                        return float(size_str.replace("MB", "")) * 1024 * 1024
+                    elif "GB" in size_str:
+                        return float(size_str.replace("GB", "")) * 1024 * 1024 * 1024
+                    else:
+                        return float(size_str.replace("B", ""))
+                except:
+                    return 0
+            items.sort(key=lambda x: size_to_bytes(x[1][1]), reverse=reverse)
+        elif col == "age":
+            # Special handling for age (convert to seconds for sorting)
+            def age_to_seconds(age_str):
+                try:
+                    if "second" in age_str:
+                        return float(age_str.split()[0])
+                    elif "minute" in age_str:
+                        return float(age_str.split()[0]) * 60
+                    elif "hour" in age_str:
+                        return float(age_str.split()[0]) * 3600
+                    elif "day" in age_str:
+                        return float(age_str.split()[0]) * 86400
+                    elif "month" in age_str:
+                        return float(age_str.split()[0]) * 2592000
+                    elif "year" in age_str:
+                        return float(age_str.split()[0]) * 31536000
+                except:
+                    return 0
+            items.sort(key=lambda x: age_to_seconds(x[1][2]), reverse=reverse)
+        else:
+            # Regular string sorting
+            col_index = {"filename": 0, "upload_status": 3, "source_folder": 4}[col]
+            items.sort(key=lambda x: x[1][col_index], reverse=reverse)
+        
+        # Clear and re-insert in sorted order
+        for item_id in self.upload_videos_tree.get_children():
+            self.upload_videos_tree.delete(item_id)
+            
+        for item_id, values in items:
+            self.upload_videos_tree.insert("", tk.END, iid=item_id, values=values)
+
+    def _select_all_videos(self):
+        """Select all videos in the tree."""
+        self.upload_videos_tree.selection_set(self.upload_videos_tree.get_children())
+
+    # Keep old methods for backward compatibility but update them
     def _scan_upload_source(self):
-        """Scan upload source directory for videos."""
-        folder = Path(self.upload_source_var.get()).resolve()
-        self.upload_available.delete(0, tk.END)
-        if folder.exists():
-            for p in folder.rglob("*.mp4"):
-                self.upload_available.insert(tk.END, str(p))
+        """Legacy method - redirects to new scanning."""
+        self._scan_all_sources()
+
+    def _enqueue_selected_videos(self):
+        """Add selected videos from the new tree to upload queue."""
+        selected_items = self.upload_videos_tree.selection()
+        if not selected_items:
+            messagebox.showwarning("No Selection", "Please select videos to add to the queue.")
+            return
+
+        selected_paths = []
+        for item_id in selected_items:
+            if hasattr(self, '_video_file_paths') and item_id in self._video_file_paths:
+                video_path = self._video_file_paths[item_id]
+                selected_paths.append(video_path)
+
+        if not selected_paths:
+            messagebox.showwarning("No Paths", "Could not get video paths from selection.")
+            return
+
+        upload_settings = self._get_upload_settings_for_ui()
+        enabled_platforms = []
+        for platform in UPLOAD_PLATFORM_ORDER:
+            platform_settings = upload_settings.get(platform, {})
+            if platform_settings.get("enabled", False):
+                enabled_platforms.append(platform)
+
+        if not enabled_platforms:
+            messagebox.showwarning("No Platforms", "No upload platforms are enabled. Please enable at least one platform.")
+            return
+
+        # Create queue entries for selected videos
+        for video_path in selected_paths:
+            video_name = Path(video_path).name
+            self._queue_video_for_platforms(video_path, enabled_platforms, {})
+
+        messagebox.showinfo("Added to Queue", f"Added {len(selected_paths)} video(s) to the upload queue.")
 
     def _auto_generate_hashtags(self):
         """Auto-generate hashtags for upload."""
@@ -7716,13 +7953,15 @@ Note: Page tokens have specific expiration policies."""
         max_hashtags = upload_settings.get("tiktok", {}).get("max_hashtags", 8)
 
         selected_paths = []
-        indices = self.upload_available.curselection()
-        if indices:
-            if not isinstance(indices, tuple):
-                indices = tuple(indices)
-            for idx in indices:
-                selected_paths.append(self.upload_available.get(idx))
+        # Check new video tree first
+        selected_items = self.upload_videos_tree.selection()
+        if selected_items and hasattr(self, '_video_file_paths'):
+            for item_id in selected_items:
+                if item_id in self._video_file_paths:
+                    video_path = self._video_file_paths[item_id]
+                    selected_paths.append(video_path)
         else:
+            # Fallback to old queue selection
             queue_selection = self.upload_queue_tree.selection()
             if queue_selection:
                 item_id = queue_selection[0]
