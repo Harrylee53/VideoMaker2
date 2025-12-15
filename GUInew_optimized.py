@@ -2150,6 +2150,7 @@ class OptimizedRedditVideoMakerGUI:
         self.notebook.add(uploads, text="Uploads")
 
         uploads.columnconfigure(0, weight=1)
+        uploads.columnconfigure(1, weight=0)
         uploads.rowconfigure(0, weight=1)
         
         # Create scrollable main content
@@ -2162,8 +2163,16 @@ class OptimizedRedditVideoMakerGUI:
             lambda e: canvas.configure(scrollregion=canvas.bbox("all"))
         )
         
-        canvas.create_window((0, 0), window=scrollable_frame, anchor="nw")
+        canvas_window = canvas.create_window((0, 0), window=scrollable_frame, anchor="nw")
         canvas.configure(yscrollcommand=scrollbar.set)
+        
+        # Make scrollable_frame expand to fill canvas width
+        def _update_canvas_window_width(event=None):
+            # Request idle update to ensure proper width calculation
+            canvas.after_idle(lambda: canvas.itemconfig(canvas_window, width=canvas.winfo_width() or 1))
+        
+        canvas.bind("<Configure>", _update_canvas_window_width)
+        scrollable_frame.bind("<Configure>", _update_canvas_window_width)
         
         canvas.grid(row=0, column=0, sticky="nsew")
         scrollbar.grid(row=0, column=1, sticky="ns")
@@ -2211,13 +2220,13 @@ class OptimizedRedditVideoMakerGUI:
     def _setup_compact_platform_section(self, parent):
         """Setup compact platform status cards section."""
         platform_frame = ttk.LabelFrame(parent, text="Platforms & Credentials", padding=8)
-        platform_frame.grid(row=0, column=0, sticky="ew", padx=8, pady=8)
-        platform_frame.columnconfigure(0, weight=1)
-
+        platform_frame.grid(row=0, column=0, sticky="nsew", padx=8, pady=8)
+        
         for i, platform in enumerate(UPLOAD_PLATFORM_ORDER):
             # Compact card layout
+            platform_frame.columnconfigure(i, weight=1)
             card = ttk.Frame(platform_frame, relief=tk.RIDGE, borderwidth=1)
-            card.grid(row=0, column=i, sticky="ew", padx=4, pady=2)
+            card.grid(row=0, column=i, sticky="nsew", padx=4, pady=2)
             card.columnconfigure(1, weight=1)
             card.columnconfigure(3, weight=1)
             card.columnconfigure(5, weight=1)
@@ -2272,7 +2281,8 @@ class OptimizedRedditVideoMakerGUI:
             
             # Action buttons (compact)
             button_frame = ttk.Frame(card)
-            button_frame.grid(row=2, column=1, columnspan=5, sticky="e", padx=6, pady=2)
+            button_frame.grid(row=2, column=1, columnspan=5, sticky="ew", padx=6, pady=2)
+            button_frame.columnconfigure(0, weight=1)
             
             ttk.Button(button_frame, text="Setup", 
                       command=partial(self._open_credentials_dialog, platform),
