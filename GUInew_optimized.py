@@ -2150,7 +2150,7 @@ class OptimizedRedditVideoMakerGUI:
         self.notebook.add(uploads, text="Uploads")
 
         uploads.columnconfigure(0, weight=1)
-        uploads.rowconfigure(1, weight=1)
+        uploads.rowconfigure(0, weight=1)
         
         # Create scrollable main content
         canvas = tk.Canvas(uploads, highlightthickness=0)
