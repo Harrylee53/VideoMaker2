@@ -564,10 +564,20 @@ def persist_config_updates(
     """
     try:
         if config_manager:
-            # Use modular config system
+            def deep_merge(base: Dict[str, Any], updates: Dict[str, Any]) -> Dict[str, Any]:
+                merged = dict(base)
+                for key, value in updates.items():
+                    if isinstance(value, dict) and isinstance(merged.get(key), dict):
+                        merged[key] = deep_merge(merged[key], value)
+                    else:
+                        merged[key] = value
+                return merged
+
             for module_key, module_data in config_updates.items():
-                config_manager.update_module(module_key, module_data)
-                config_manager.save_module(module_key, module_data)
+                existing = config_manager.get_module(module_key) or {}
+                merged_data = deep_merge(existing, module_data)
+                config_manager.update_module(module_key, merged_data)
+                config_manager.save_module(module_key, merged_data)
         else:
             # Fallback to legacy system - would need to be implemented
             # based on specific requirements
