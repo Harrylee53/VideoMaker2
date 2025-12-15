@@ -3369,7 +3369,7 @@ class OptimizedRedditVideoMakerGUI:
                         "To connect:\n"
                         "1. Ensure app_id/app_secret are configured (Manage credentials)\n"
                         "2. Click 'Open Token Generator' to run the OAuth flow\n"
-                        "3. Grant page permissions (pages_show_list, pages_manage_posts, pages_manage_metadata, pages_read_engagement)\n"
+                        "3. Grant page permissions (pages_show_list, pages_manage_posts, pages_read_engagement)\n"
                         "4. Ensure the target page_id is configured"
                     )
                     self.root.after(0, lambda: complete_connection(False, instructions))

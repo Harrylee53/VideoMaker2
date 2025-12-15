@@ -972,7 +972,6 @@ class FacebookCredentialFlow(CredentialFlow):
                 "pages_show_list",
                 "pages_read_engagement",
                 "pages_manage_posts",
-                "pages_manage_metadata",
             ]
         )
         self.callback_port = int(self.config.get("oauth_callback_port", 8081))
@@ -1171,7 +1170,7 @@ class FacebookCredentialFlow(CredentialFlow):
             page_name = selected_page.get("name", "")
             self._emit_event("flow_run", {"step": "page_selected", "page_id": page_id, "page_name": page_name})
 
-            required_scopes = {"pages_manage_posts", "pages_read_engagement", "pages_manage_metadata"}
+            required_scopes = {"pages_manage_posts", "pages_read_engagement"}
             granted_scopes = {str(scope).lower() for scope in (selected_page.get("perms") or [])}
             missing_scopes = [scope for scope in required_scopes if scope not in granted_scopes]
             if granted_scopes and missing_scopes:
@@ -1586,16 +1585,16 @@ class FacebookCredentialFlow(CredentialFlow):
         page.wait_for_timeout(2000)
         
         self._emit_event(
-            "flow_run",
-            {
-                "step": "awaiting_token_generation",
-                "message": (
-                    "In Graph API Explorer, choose your app and click 'Get User Access Token'. "
-                    "Enable 'pages_show_list', 'pages_manage_posts', 'pages_manage_metadata', and 'pages_read_engagement', "
-                    "approve prompts, then click 'Generate Access Token'."
-                )
-            }
-        )
+                            "flow_run",
+                            {
+                                "step": "awaiting_token_generation",
+                                "message": (
+                                    "In Graph API Explorer, choose your app and click 'Get User Access Token'. "
+                                    "Enable 'pages_show_list', 'pages_manage_posts', and 'pages_read_engagement', "
+                                    "approve prompts, then click 'Generate Access Token'."
+                                )
+                            }
+                        )
         
         token_selectors = [
             'input[placeholder*="Access Token"]',
