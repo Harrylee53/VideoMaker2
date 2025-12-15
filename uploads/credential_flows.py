@@ -981,8 +981,7 @@ class FacebookCredentialFlow(CredentialFlow):
             f"http://localhost:{self.callback_port}/oauth/facebook",
         )
 
-        system_name = platform.system().lower()
-        default_system_browser = system_name.startswith("win")
+        default_system_browser = False
         config_browser_flag = config.get("use_system_browser")
         if config_browser_flag is None:
             self.use_system_browser = default_system_browser
@@ -1310,8 +1309,19 @@ class FacebookCredentialFlow(CredentialFlow):
         }
         auth_url = f"{self.oauth_dialog_url}?" + urlencode(auth_params)
 
-        navigate_with_playwright = not self.use_system_browser
         used_system_browser = False
+
+        oauth_context = None
+        oauth_page = None
+        try:
+            browser = getattr(context, "browser", None)
+            if browser:
+                oauth_context = browser.new_context()
+                oauth_page = oauth_context.new_page()
+            else:
+                oauth_page = context.new_page()
+        except Exception:
+            oauth_page = page
 
         if self.use_system_browser:
             try:
@@ -1322,32 +1332,42 @@ class FacebookCredentialFlow(CredentialFlow):
                         "flow_run",
                         {
                             "step": "system_browser_opened",
-                            "message": "Complete Facebook sign-in in your default browser. This window will continue automatically.",
+                            "message": (
+                                "Complete Facebook sign-in in your default browser. "
+                                "A Playwright browser tab will also open as a fallback."
+                            ),
                             "url": auth_url,
                         },
                     )
-                else:
-                    navigate_with_playwright = True
             except Exception:
-                navigate_with_playwright = True
+                used_system_browser = False
 
-        if navigate_with_playwright:
-            used_system_browser = False
-            page.goto(auth_url)
-            page.wait_for_load_state()
+        try:
+            oauth_page.goto(auth_url)
+            oauth_page.wait_for_load_state()
+            try:
+                oauth_page.bring_to_front()
+            except Exception:
+                pass
+
             self._emit_event(
                 "flow_run",
                 {
                     "step": "waiting_for_user_authorization",
-                    "mode": "embedded",
+                    "mode": "playwright",
                     "message": "Sign in to Facebook in the Playwright window and approve access.",
                 },
             )
-        else:
-            try:
-                context.close()
-            except Exception:
-                pass
+        except Exception as exc:
+            if not used_system_browser:
+                raise
+            self._emit_event(
+                "flow_run",
+                {
+                    "step": "oauth_playwright_failed",
+                    "message": f"Could not open Playwright OAuth window: {exc}",
+                },
+            )
 
         code, error, state = self._wait_for_callback(timeout=300)
         if error:
@@ -1370,6 +1390,17 @@ class FacebookCredentialFlow(CredentialFlow):
                 "used_system_browser": used_system_browser,
             },
         )
+
+        if oauth_context:
+            try:
+                oauth_context.close()
+            except Exception:
+                pass
+        elif oauth_page is not page:
+            try:
+                oauth_page.close()
+            except Exception:
+                pass
 
         return user_token
 
