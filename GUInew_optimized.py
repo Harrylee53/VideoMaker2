@@ -2190,6 +2190,10 @@ class OptimizedRedditVideoMakerGUI:
         scrollable_frame.bind("<Leave>", _unbind_mousewheel)
 
         scrollable_frame.columnconfigure(0, weight=1)
+        # Row 0: Platform section stays compact (weight=0)
+        # Row 1: Main content expands to fill available space
+        scrollable_frame.rowconfigure(0, weight=0)
+        scrollable_frame.rowconfigure(1, weight=1)
 
         # SECTION 1: Platforms & Credentials (Compact)
         self._setup_compact_platform_section(scrollable_frame)
@@ -2220,13 +2224,14 @@ class OptimizedRedditVideoMakerGUI:
     def _setup_compact_platform_section(self, parent):
         """Setup compact platform status cards section."""
         platform_frame = ttk.LabelFrame(parent, text="Platforms & Credentials", padding=8)
-        platform_frame.grid(row=0, column=0, sticky="nsew", padx=8, pady=8)
+        platform_frame.grid(row=0, column=0, sticky="ew", padx=8, pady=8)
+        platform_frame.rowconfigure(0, weight=0)
         
         for i, platform in enumerate(UPLOAD_PLATFORM_ORDER):
             # Compact card layout
             platform_frame.columnconfigure(i, weight=1)
             card = ttk.Frame(platform_frame, relief=tk.RIDGE, borderwidth=1)
-            card.grid(row=0, column=i, sticky="nsew", padx=4, pady=2)
+            card.grid(row=0, column=i, sticky="ew", padx=4, pady=2)
             card.columnconfigure(1, weight=1)
             card.columnconfigure(3, weight=1)
             card.columnconfigure(5, weight=1)
