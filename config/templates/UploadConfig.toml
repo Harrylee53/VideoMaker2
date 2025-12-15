@@ -73,7 +73,10 @@ enabled = false
 app_id = ""
 app_secret = ""
 app_secret_path = "secrets/facebook_app_secret.txt"
+# Page access token used for uploads
 access_token_path = "secrets/facebook_access_token.txt"
+# Long-lived user access token (optional, but recommended for cross-account page selection and page token refresh)
+user_access_token_path = "secrets/facebook_user_access_token.txt"
 page_id = ""
 # Page metadata (populated by credential automation)
 page_name = ""

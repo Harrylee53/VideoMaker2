@@ -708,6 +708,12 @@ upload_checks = {
         "example": "secrets/facebook_access_token.txt",
         "explanation": "Path to Facebook page access token file",
     },
+    "facebook.user_access_token_path": {
+        "optional": True,
+        "default": "secrets/facebook_user_access_token.txt",
+        "example": "secrets/facebook_user_access_token.txt",
+        "explanation": "Path to Facebook long-lived user access token file (recommended for page token refresh and cross-account page selection)",
+    },
     "facebook.page_id": {
         "optional": True,
         "default": "",

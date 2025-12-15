@@ -134,6 +134,7 @@ def get_upload_settings() -> Dict:
             "app_secret": "",
             "app_secret_path": "secrets/facebook_app_secret.txt",
             "access_token_path": "secrets/facebook_access_token.txt",
+            "user_access_token_path": "secrets/facebook_user_access_token.txt",
             "page_id": "",
             "page_name": "",
             "access_token_updated_at": "",

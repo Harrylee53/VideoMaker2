@@ -119,6 +119,7 @@ class TestUploadValidation:
         assert upload_checks["tiktok.session_id_path"]["default"] == "secrets/tiktok_session.txt"
         assert upload_checks["instagram.auth_token_path"]["default"] == "secrets/instagram_auth_token.txt"
         assert upload_checks["facebook.access_token_path"]["default"] == "secrets/facebook_access_token.txt"
+        assert upload_checks["facebook.user_access_token_path"]["default"] == "secrets/facebook_user_access_token.txt"
     
     def test_all_checks_are_optional(self):
         """Test that all upload checks are marked as optional (no required upload config)."""
@@ -189,6 +190,7 @@ class TestUploadSettings:
         assert facebook["enabled"] is False
         assert facebook["visibility"] == "EVERYONE"
         assert facebook["output_profile"] == "facebook_1080x1920"
+        assert facebook["user_access_token_path"] == "secrets/facebook_user_access_token.txt"
         assert facebook["post_type"] == "video"
         assert facebook["enable_comments"] is True
         assert facebook["enable_shares"] is True

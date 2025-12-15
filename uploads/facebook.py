@@ -46,102 +46,138 @@ class FacebookAdapter(BaseUploadAdapter):
     def platform_name(self) -> str:
         """Return platform name."""
         return "facebook"
-    
+
+    def _get_page_access_token_path(self) -> str:
+        """Return the configured path for the page access token file."""
+        return self.config.get("page_access_token_path") or self.config.get(
+            "access_token_path",
+            "secrets/facebook_access_token.txt",
+        )
+
+    def _get_user_access_token_path(self) -> str:
+        """Return the configured path for the user access token file."""
+        return self.config.get(
+            "user_access_token_path",
+            "secrets/facebook_user_access_token.txt",
+        )
+
+    def _fetch_page_access_token(self, user_access_token: str) -> str:
+        """Fetch a page access token using a long-lived user access token."""
+        response = requests.get(
+            f"{self.BASE_URL}/{self.page_id}",
+            params={
+                "fields": "access_token,name,id",
+                "access_token": user_access_token,
+            },
+            timeout=10,
+        )
+        response.raise_for_status()
+        data = response.json() or {}
+        return data.get("access_token", "")
+
+    def _verify_page_access(self, page_access_token: str) -> Dict[str, Any]:
+        """Verify the page access token can access the configured page."""
+        response = requests.get(
+            f"{self.BASE_URL}/{self.page_id}",
+            params={"access_token": page_access_token, "fields": "id,name"},
+            timeout=10,
+        )
+        response.raise_for_status()
+        return response.json() or {}
+
     def authenticate(self) -> bool:
         """
-        Authenticate with Facebook using page access token.
-        
+        Authenticate with Facebook using a page access token.
+
+        Supports cross-account page uploads by optionally using a long-lived user
+        token (user_access_token_path) to mint/refresh the page access token.
+
         Returns:
             True if authentication succeeded
-            
+
         Raises:
             AuthenticationError: If authentication fails
         """
         try:
-            # Read access token from file
-            token_path = self.config.get("access_token_path", "secrets/facebook_access_token.txt")
-            access_token = self._read_token_file(token_path)
-            
-            if not access_token:
-                raise AuthenticationError(
-                    "Facebook access token not found. Please configure access_token_path.",
-                    platform="facebook"
-                )
-            
-            self._auth_token = access_token
-            
-            # Get page ID from config
-            self.page_id = self.config.get("page_id")
+            self.page_id = (self.config.get("page_id") or "").strip()
             if not self.page_id:
                 raise AuthenticationError(
                     "Facebook page_id not configured",
-                    platform="facebook"
+                    platform="facebook",
                 )
-            
-            # Verify token and page access
-            response = requests.get(
-                f"{self.BASE_URL}/{self.page_id}",
-                params={"access_token": access_token, "fields": "id,name"},
-                timeout=10
-            )
-            
-            response.raise_for_status()
-            
+
+            page_token_path = self._get_page_access_token_path()
+            page_access_token = self._read_token_file(page_token_path)
+
+            user_token_path = self._get_user_access_token_path()
+            user_access_token = self._read_token_file(user_token_path)
+
+            if not page_access_token and user_access_token:
+                page_access_token = self._fetch_page_access_token(user_access_token)
+                if page_access_token:
+                    self._write_token_file(page_token_path, page_access_token)
+
+            if not page_access_token:
+                raise AuthenticationError(
+                    "Facebook page access token not found. Please configure access_token_path or run credential automation.",
+                    platform="facebook",
+                )
+
+            self._auth_token = page_access_token
+
+            try:
+                page_info = self._verify_page_access(page_access_token)
+            except requests.exceptions.RequestException:
+                if user_access_token:
+                    refreshed_page_token = self._fetch_page_access_token(user_access_token)
+                    if refreshed_page_token:
+                        self._write_token_file(page_token_path, refreshed_page_token)
+                        self._auth_token = refreshed_page_token
+                        page_info = self._verify_page_access(refreshed_page_token)
+                    else:
+                        raise
+                else:
+                    raise
+
+            if page_info.get("name"):
+                self.config["page_name"] = page_info["name"]
+
             self._authenticated = True
             return True
-            
+
+        except AuthenticationError:
+            raise
         except requests.exceptions.RequestException as e:
             raise AuthenticationError(
                 f"Facebook authentication failed: {str(e)}",
-                platform="facebook"
-            )
+                platform="facebook",
+            ) from e
         except Exception as e:
             raise AuthenticationError(
                 f"Facebook authentication error: {str(e)}",
-                platform="facebook"
-            )
+                platform="facebook",
+            ) from e
     
     def refresh_token(self) -> bool:
-        """
-        Refresh Facebook access token.
-        
-        Returns:
-            True if refresh succeeded
-        """
+        """Refresh the stored page access token using the long-lived user token."""
         try:
-            app_id = self.config.get("app_id")
-            app_secret = self.config.get("app_secret")
-            
-            if not app_id or not app_secret:
+            page_id = (self.config.get("page_id") or "").strip()
+            if not page_id:
                 return False
-            
-            # Exchange short-lived token for long-lived token
-            response = requests.get(
-                f"{self.BASE_URL}/oauth/access_token",
-                params={
-                    "grant_type": "fb_exchange_token",
-                    "client_id": app_id,
-                    "client_secret": app_secret,
-                    "fb_exchange_token": self._auth_token
-                },
-                timeout=10
-            )
-            
-            response.raise_for_status()
-            data = response.json()
-            
-            new_token = data.get("access_token")
-            if new_token:
-                self._auth_token = new_token
-                token_path = self.config.get(
-                    "access_token_path",
-                    "secrets/facebook_access_token.txt"
-                )
-                self._write_token_file(token_path, new_token)
-                return True
-            
-            return False
-            
+
+            user_access_token = self._read_token_file(self._get_user_access_token_path())
+            if not user_access_token:
+                return False
+
+            self.page_id = page_id
+            refreshed_page_token = self._fetch_page_access_token(user_access_token)
+            if not refreshed_page_token:
+                return False
+
+            self._auth_token = refreshed_page_token
+            self._write_token_file(self._get_page_access_token_path(), refreshed_page_token)
+            return True
+
         except Exception:
             return False
     

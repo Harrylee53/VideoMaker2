@@ -3041,7 +3041,8 @@ class OptimizedRedditVideoMakerGUI:
             "facebook": [
                 {"key": "app_id", "label": "App ID", "type": "text"},
                 {"key": "app_secret", "label": "App secret", "type": "text"},
-                {"key": "access_token_path", "label": "Access token file", "type": "file"},
+                {"key": "access_token_path", "label": "Page access token file", "type": "file"},
+                {"key": "user_access_token_path", "label": "User access token file", "type": "file"},
                 {"key": "page_id", "label": "Page ID", "type": "text"},
             ],
         }.get(platform, [])
@@ -3338,24 +3339,38 @@ class OptimizedRedditVideoMakerGUI:
                     self.root.after(0, lambda: complete_connection(False, instructions))
                     
                 elif platform == "facebook":
-                    self.root.after(0, lambda: progress_var.set("Checking access token..."))
+                    self.root.after(0, lambda: progress_var.set("Checking Facebook tokens..."))
                     time.sleep(1)
                     settings = self._get_upload_settings_for_ui().get(platform, {})
-                    token_path = settings.get("access_token_path")
-                    if token_path:
+
+                    token_candidates = [
+                        ("Page access token", settings.get("access_token_path")),
+                        ("User access token", settings.get("user_access_token_path")),
+                    ]
+
+                    for label, token_path in token_candidates:
+                        if not token_path:
+                            continue
                         resolved = self._resolve_secret_path(token_path)
                         if resolved and resolved.exists() and resolved.stat().st_size > 0:
-                            self.root.after(0, lambda: progress_var.set("Access token validated!"))
+                            self.root.after(0, lambda: progress_var.set(f"{label} found!"))
                             time.sleep(0.5)
-                            self.root.after(0, lambda: complete_connection(True, "Facebook access token is valid and ready to use."))
+                            self.root.after(
+                                0,
+                                lambda: complete_connection(
+                                    True,
+                                    f"Facebook {label.lower()} is present and ready to use.",
+                                ),
+                            )
                             return
-                    
+
                     instructions = (
-                        "Facebook access token not found.\n\n"
+                        "Facebook tokens not found.\n\n"
                         "To connect:\n"
-                        "1. Use 'Manage credentials' to set token path\n"
-                        "2. Generate a page access token with publishing permissions\n"
-                        "3. Ensure page ID is configured"
+                        "1. Ensure app_id/app_secret are configured (Manage credentials)\n"
+                        "2. Click 'Open Token Generator' to run the OAuth flow\n"
+                        "3. Grant page permissions (pages_show_list, pages_manage_posts, pages_manage_metadata, pages_read_engagement)\n"
+                        "4. Ensure the target page_id is configured"
                     )
                     self.root.after(0, lambda: complete_connection(False, instructions))
                     
@@ -3581,26 +3596,48 @@ Note: Page tokens have specific expiration policies."""
                 
                 # Check if credentials exist
                 token_paths = {
-                    "youtube": "refresh_token_path",
-                    "tiktok": "session_id_path", 
-                    "instagram": "auth_token_path",
-                    "facebook": "access_token_path",
+                    "youtube": ["refresh_token_path"],
+                    "tiktok": ["session_id_path"],
+                    "instagram": ["auth_token_path"],
+                    "facebook": ["access_token_path", "user_access_token_path"],
                 }
-                path_key = token_paths.get(platform)
-                
-                if not path_key:
+                path_keys = token_paths.get(platform)
+
+                if not path_keys:
                     self._log_upload_event(platform, "TEST", f"Platform not supported for testing", level="error")
-                    self.root.after(0, lambda: self._complete_test(test_dialog, progress_bar, False, platform_name, "Platform not yet supported for automated testing."))
+                    self.root.after(
+                        0,
+                        lambda: self._complete_test(
+                            test_dialog,
+                            progress_bar,
+                            False,
+                            platform_name,
+                            "Platform not yet supported for automated testing.",
+                        ),
+                    )
                     return
-                
-                token_path = settings.get(path_key)
+
+                token_path = next((settings.get(key) for key in path_keys if settings.get(key)), None)
                 if not token_path:
-                    self._log_upload_event(platform, "TEST", f"No credential path configured", level="warning", 
-                                         details={"expected_key": path_key})
+                    self._log_upload_event(
+                        platform,
+                        "TEST",
+                        "No credential path configured",
+                        level="warning",
+                        details={"expected_keys": path_keys},
+                    )
                     self.root.after(0, lambda: progress_var.set("No credential path configured"))
                     time.sleep(0.5)
-                    self.root.after(0, lambda: self._complete_test(test_dialog, progress_bar, False, platform_name, 
-                                                                   f"No {path_key} configured. Please set up credentials first."))
+                    self.root.after(
+                        0,
+                        lambda: self._complete_test(
+                            test_dialog,
+                            progress_bar,
+                            False,
+                            platform_name,
+                            f"No credential path configured ({', '.join(path_keys)}). Please set up credentials first.",
+                        ),
+                    )
                     return
                 
                 self._log_upload_event(platform, "TEST", f"Checking credential file", level="info", 
@@ -4513,31 +4550,33 @@ Note: Page tokens have specific expiration policies."""
         if not enabled:
             return "Disconnected"
         
-        # Get token file path for this platform
+        # Get token file path(s) for this platform
         token_paths = {
-            "youtube": "refresh_token_path",
-            "tiktok": "session_id_path", 
-            "instagram": "auth_token_path",
-            "facebook": "access_token_path",
+            "youtube": ["refresh_token_path"],
+            "tiktok": ["session_id_path"],
+            "instagram": ["auth_token_path"],
+            "facebook": ["access_token_path", "user_access_token_path"],
         }
-        path_key = token_paths.get(platform)
-        
-        if not path_key:
+        path_keys = token_paths.get(platform)
+
+        if not path_keys:
             return "Disconnected"
-        
-        token_path = config.get(path_key)
-        if not token_path:
-            return "Disconnected"
-        
-        # Check if token file exists and has content
-        resolved = self._resolve_secret_path(token_path)
-        if not resolved or not resolved.exists():
-            return "Disconnected"
-        
-        if resolved.stat().st_size == 0:
-            return "Disconnected"
-        
-        return "Connected"
+
+        for path_key in path_keys:
+            token_path = config.get(path_key)
+            if not token_path:
+                continue
+
+            resolved = self._resolve_secret_path(token_path)
+            if not resolved or not resolved.exists():
+                continue
+
+            if resolved.stat().st_size == 0:
+                continue
+
+            return "Connected"
+
+        return "Disconnected"
 
     def _get_platform_last_updated(self, platform, config):
         """Get last updated timestamp for a platform credentials."""
@@ -4562,27 +4601,36 @@ Note: Page tokens have specific expiration policies."""
         
         # Fall back to file modification time
         token_paths = {
-            "youtube": "refresh_token_path",
-            "tiktok": "session_id_path",
-            "instagram": "auth_token_path", 
-            "facebook": "access_token_path",
+            "youtube": ["refresh_token_path"],
+            "tiktok": ["session_id_path"],
+            "instagram": ["auth_token_path"],
+            "facebook": ["access_token_path", "user_access_token_path"],
         }
-        path_key = token_paths.get(platform)
-        
-        if not path_key:
+        path_keys = token_paths.get(platform)
+
+        if not path_keys:
             return "Never"
-        
-        token_path = config.get(path_key)
-        if not token_path:
+
+        mtimes = []
+        for path_key in path_keys:
+            token_path = config.get(path_key)
+            if not token_path:
+                continue
+
+            resolved = self._resolve_secret_path(token_path)
+            if not resolved or not resolved.exists():
+                continue
+
+            try:
+                mtimes.append(resolved.stat().st_mtime)
+            except OSError:
+                continue
+
+        if not mtimes:
             return "Never"
-        
-        resolved = self._resolve_secret_path(token_path)
-        if not resolved or not resolved.exists():
-            return "Never"
-        
+
         try:
-            mtime = resolved.stat().st_mtime
-            last_modified = datetime.datetime.fromtimestamp(mtime)
+            last_modified = datetime.datetime.fromtimestamp(max(mtimes))
             return self._format_timestamp(last_modified)
         except (OSError, ValueError):
             return "Unknown"

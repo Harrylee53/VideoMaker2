@@ -43,6 +43,37 @@ class TestFacebookAdapter:
         assert result is True
         assert adapter._authenticated is True
         assert adapter.page_id == "test_page_123"
+
+    @patch("uploads.facebook.requests.get")
+    def test_authentication_mints_page_token_from_user_token(self, mock_get, facebook_config, tmp_path):
+        """Test authentication can mint a page token using the stored long-lived user token."""
+        page_token_file = tmp_path / "facebook_access_token.txt"
+
+        user_token_file = tmp_path / "facebook_user_access_token.txt"
+        user_token_file.write_text("test_user_token")
+
+        config = facebook_config.copy()
+        config["access_token_path"] = str(page_token_file)
+        config["user_access_token_path"] = str(user_token_file)
+
+        # First call mints page token; second call verifies page access
+        mock_mint_response = MagicMock()
+        mock_mint_response.json.return_value = {"access_token": "minted_page_token"}
+        mock_mint_response.raise_for_status.return_value = None
+
+        mock_verify_response = MagicMock()
+        mock_verify_response.json.return_value = {"id": "page_123", "name": "Test Page"}
+        mock_verify_response.raise_for_status.return_value = None
+
+        mock_get.side_effect = [mock_mint_response, mock_verify_response]
+
+        adapter = FacebookAdapter(config)
+        result = adapter.authenticate()
+
+        assert result is True
+        assert adapter._authenticated is True
+        assert adapter._auth_token == "minted_page_token"
+        assert page_token_file.read_text() == "minted_page_token"
     
     def test_authentication_no_token(self, facebook_config):
         """Test authentication without token."""
@@ -232,39 +263,44 @@ class TestFacebookAdapter:
     
     @patch("uploads.facebook.requests.get")
     def test_token_refresh(self, mock_get, facebook_config, tmp_path):
-        """Test token refresh."""
-        token_file = tmp_path / "facebook_access_token.txt"
-        token_file.write_text("old_token")
-        
+        """Test token refresh uses the long-lived user token to mint a new page token."""
+        page_token_file = tmp_path / "facebook_access_token.txt"
+        page_token_file.write_text("old_page_token")
+
+        user_token_file = tmp_path / "facebook_user_access_token.txt"
+        user_token_file.write_text("user_token")
+
         config = facebook_config.copy()
-        config["access_token_path"] = str(token_file)
-        
+        config["access_token_path"] = str(page_token_file)
+        config["user_access_token_path"] = str(user_token_file)
+
         adapter = FacebookAdapter(config)
-        adapter._auth_token = "old_token"
-        
-        # Mock refresh response
+        adapter._auth_token = "old_page_token"
+
+        # Mock Graph API page token response
         mock_response = MagicMock()
-        mock_response.json.return_value = {"access_token": "new_token"}
+        mock_response.json.return_value = {"access_token": "new_page_token"}
         mock_response.raise_for_status.return_value = None
         mock_get.return_value = mock_response
-        
+
         result = adapter.refresh_token()
-        
+
         assert result is True
-        assert adapter._auth_token == "new_token"
-        # Check token was written to file
-        assert token_file.read_text() == "new_token"
-    
-    def test_token_refresh_no_app_credentials(self, facebook_config):
-        """Test token refresh without app credentials."""
+        assert adapter._auth_token == "new_page_token"
+        assert page_token_file.read_text() == "new_page_token"
+
+    def test_token_refresh_no_user_token(self, facebook_config, tmp_path):
+        """Test token refresh returns False when user token is missing."""
+        page_token_file = tmp_path / "facebook_access_token.txt"
+        page_token_file.write_text("old_page_token")
+
         config = facebook_config.copy()
-        config["app_id"] = ""
-        config["app_secret"] = ""
-        
+        config["access_token_path"] = str(page_token_file)
+        config["user_access_token_path"] = str(tmp_path / "missing_user_token.txt")
+
         adapter = FacebookAdapter(config)
-        adapter._auth_token = "old_token"
-        
+        adapter._auth_token = "old_page_token"
+
         result = adapter.refresh_token()
-        
-        # Should return False when credentials missing
+
         assert result is False
