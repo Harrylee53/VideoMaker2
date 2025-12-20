@@ -5191,6 +5191,17 @@ Note: Page tokens have specific expiration policies."""
                 preserved_values["piper_executable"] = piper_exec
                 logger.info(f"save_config: Preserving piper_executable value: {piper_exec}")
             
+            # Preserve Facebook credentials that aren't in widgets
+            facebook_app_id = self.config.get("upload", {}).get("facebook", {}).get("app_id")
+            if facebook_app_id:
+                preserved_values["facebook_app_id"] = facebook_app_id
+                logger.info(f"save_config: Preserving facebook app_id value: {facebook_app_id}")
+            
+            facebook_app_secret = self.config.get("upload", {}).get("facebook", {}).get("app_secret")
+            if facebook_app_secret:
+                preserved_values["facebook_app_secret"] = facebook_app_secret
+                logger.info(f"save_config: Preserving facebook app_secret value: {facebook_app_secret}")
+            
             # Collect all config values from widgets
             for section, entries in self.input_widgets.items():
                 for key, widget in entries.items():
@@ -5230,6 +5241,23 @@ Note: Page tokens have specific expiration policies."""
                     self.config["settings"]["tts"] = {}
                 self.config["settings"]["tts"]["piper_executable"] = preserved_values["piper_executable"]
                 logger.info(f"save_config: Restored piper_executable value: {preserved_values['piper_executable']}")
+            
+            # Restore Facebook credentials after widget collection
+            if "facebook_app_id" in preserved_values:
+                if "upload" not in self.config:
+                    self.config["upload"] = {}
+                if "facebook" not in self.config["upload"]:
+                    self.config["upload"]["facebook"] = {}
+                self.config["upload"]["facebook"]["app_id"] = preserved_values["facebook_app_id"]
+                logger.info(f"save_config: Restored facebook app_id value: {preserved_values['facebook_app_id']}")
+            
+            if "facebook_app_secret" in preserved_values:
+                if "upload" not in self.config:
+                    self.config["upload"] = {}
+                if "facebook" not in self.config["upload"]:
+                    self.config["upload"]["facebook"] = {}
+                self.config["upload"]["facebook"]["app_secret"] = preserved_values["facebook_app_secret"]
+                logger.info(f"save_config: Restored facebook app_secret value: {preserved_values['facebook_app_secret']}")
             
             # Use ConfigManager if available
             if self.config_manager:
