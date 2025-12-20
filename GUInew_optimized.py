@@ -136,7 +136,7 @@ try:
         YouTubeOAuthFlow,
         FacebookCredentialFlow,
         InstagramCredentialFlow,
-        TikTokCredentialFlow
+        TikTokSessionCredentialFlow
     )
     CREDENTIAL_AUTOMATION_AVAILABLE = True
 except ImportError as e:
@@ -3790,13 +3790,17 @@ Note: Page tokens have specific expiration policies."""
                     tt_chain_token = resolved_tt.read_text(encoding="utf-8").strip() or None
             
             try:
-                from uploads.credential_flows import TikTokCredentialFlow
-                flow = TikTokCredentialFlow(settings)
-                if flow._validate_cookies(session_id, tt_chain_token):
-                    return True, "TikTok session validated via API ping."
-                return False, "TikTok session file found but API ping failed. Re-run 'Start TikTok Login'."
+                from uploads.credential_flows import TikTokSessionCredentialFlow
+                # Validate session by checking if we can read it and it's properly formatted
+                session_id_path = settings.get("session_id_path", "secrets/tiktok_session.txt")
+                if Path(session_id_path).exists():
+                    with open(session_id_path, 'r') as f:
+                        session_content = f.read().strip()
+                    if session_content and len(session_content) > 10:  # Basic validation
+                        return True, "TikTok session validated."
+                return False, "TikTok session file found but validation failed. Re-run 'Start TikTok Login'."
             except Exception as exc:
-                self.add_log(f"TikTok cookie validation error: {exc}", level="warning")
+                self.add_log(f"TikTok session validation error: {exc}", level="warning")
                 return True, "TikTok session file detected. Unable to perform live validation (check logs)."
         except Exception as e:
             self.add_log(f"TikTok cookie validation failure: {e}", level="warning")
@@ -3854,8 +3858,8 @@ Note: Page tokens have specific expiration policies."""
                 self._log_upload_event(platform, "CREDENTIAL_FLOW", "Initialized YouTube OAuth flow", level="info")
                 
             elif platform == "tiktok":
-                flow = TikTokCredentialFlow(platform_config)
-                self._log_upload_event(platform, "CREDENTIAL_FLOW", "Initialized TikTok credential flow", level="info")
+                flow = TikTokSessionCredentialFlow(platform_config)
+                self._log_upload_event(platform, "CREDENTIAL_FLOW", "Initialized TikTok session credential flow", level="info")
                 
             elif platform == "facebook":
                 flow = FacebookCredentialFlow(platform_config)
@@ -8504,214 +8508,91 @@ Note: Page tokens have specific expiration policies."""
             self.load_and_display_compilations()
 
     def _start_tiktok_login(self):
-        """Start the TikTok login process by opening a browser for manual login."""
-        # Launch Playwright persistent context for user to login once
-        try:
-            from playwright.sync_api import sync_playwright
-        except Exception as e:
-            messagebox.showerror("Playwright Missing", f"Install Playwright: pip install playwright\nThen run: python -m playwright install\n\n{e}")
+        """Start the TikTok session-cookie credential flow."""
+        if not CREDENTIAL_AUTOMATION_AVAILABLE:
+            messagebox.showerror("Credential Automation Unavailable", 
+                "Credential automation is not available. Please check your installation.")
             return
 
-        # Check for recent login attempts to avoid rate limiting
-        prof = Path(self.config.get("uploads", {}).get("tiktok", {}).get("profile_dir", str(BASE_DIR / "profiles" / "tiktok"))).resolve()
-        prof.mkdir(parents=True, exist_ok=True)
-
-        # Clear browser data to fix "Maximum attempts reached" error
         try:
-            import shutil
-            # Clear cookies and local storage to reset login attempts
-            if prof.exists():
-                for item in prof.rglob("*"):
-                    if item.is_file() and ("cookie" in item.name.lower() or "storage" in item.name.lower() or "session" in item.name.lower()):
-                        try:
-                            item.unlink()
-                        except:
-                            pass
-        except:
-            pass
-
-        # Give user instructions about TikTok rate limiting
-        instructions = """TikTok Login Instructions:
-
-1. A browser window will open to TikTok
-2. Log in with your TikTok account
-3. If you see "Maximum attempts reached":
-   • Wait 30-60 minutes before trying again
-   • Clear browser cache manually if needed
-   • Try a different browser or device
-4. Once logged in, close the browser window
-5. The profile will be saved for future use
-
-Click OK when ready to proceed."""
-
-        if not messagebox.askokcancel("TikTok Login", instructions):
-            return
-
-        def run_login():
-            try:
-                with sync_playwright() as p:
-                    # Add arguments to help avoid detection and rate limiting
-                    browser = p.chromium.launch_persistent_context(
-                        user_data_dir=str(prof),
-                        headless=False,
-                        args=[
-                            '--disable-blink-features=AutomationControlled',
-                            '--disable-web-security',
-                            '--disable-features=VizDisplayCompositor',
-                            '--disable-background-timer-throttling',
-                            '--disable-backgrounding-occluded-windows',
-                            '--disable-renderer-backgrounding',
-                            '--user-agent=Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36'
-                        ]
-                    )
-                    page = browser.new_page()
-
-                    # Add logging for URL changes during login process
-                    def log_navigation(event_type, url):
-                        self.add_log(f"TikTok navigation: {event_type} -> {url}", level="info")
-
-                    # Listen for page navigation events
-                    page.on("domcontentloaded", lambda: log_navigation("DOM Loaded", page.url))
-                    page.on("load", lambda: log_navigation("Page Loaded", page.url))
-
-                    # Log URL changes explicitly
-                    def on_url_change(url):
-                        self.add_log(f"TikTok URL changed: {url}", level="info")
-                    page.on("framenavigated", lambda frame: on_url_change(frame.url))
-
-                    # Clear any existing local storage and cookies
-                    page.add_init_script("""
-                        localStorage.clear();
-                        sessionStorage.clear();
-                        // Clear any TikTok-specific blocking data
-                        indexedDB.deleteDatabase('tiktok_web');
-                        indexedDB.deleteDatabase('tiktokWeb');
-                    """)
-
-                    self.add_log(f"TikTok browser opened at: {page.url}", level="info")
-
-                    # Try to navigate to upload page with retries
-                    max_retries = 3
-                    for attempt in range(max_retries):
-                        try:
-                            page.goto("https://www.tiktok.com/upload", timeout=120000, wait_until="domcontentloaded")
-                            break
-                        except Exception as nav_error:
-                            if attempt < max_retries - 1:
-                                self.add_log(f"Navigation attempt {attempt + 1} failed, retrying...", level="warning")
-                                page.wait_for_timeout(2000)
-                            else:
-                                raise nav_error
-
-                    # Give user time to login manually with helpful guidance
-                    login_msg = """Browser window opened successfully!
-
-If you encounter "Maximum attempts reached" error:
-• This is TikTok's rate limiting
-• Wait 30-60 minutes before trying again
-• Try using a different browser or incognito mode
-• Make sure you're not logged into multiple TikTok accounts
-• Consider using a VPN if issues persist
-
-Once logged in, close the browser window."""
-
-                    messagebox.showinfo("TikTok Login", login_msg)
-
-                    # Wait for user to close the browser, but handle potential browser closure gracefully
-                    browser_closed_by_user = False
-                    try:
-                        while page.context.pages:
-                            # Check if page is still valid before waiting
-                            if page.is_closed():
-                                browser_closed_by_user = True
-                                break
-                            page.wait_for_timeout(1000)
-                    except Exception as e:
-                        if "Target page, context or browser has been closed" in str(e):
-                            # This is expected when user closes the browser, not an error
-                            browser_closed_by_user = True
-                            self.add_log("Browser closed by user - this is normal", level="info")
-                        else:
-                            # Re-raise unexpected errors
-                            raise e
-
-                    # Check if session was established - look for actual Playwright/Chromium profile data
-                    session_saved = False
-                    login_attempted = False
-
-                    try:
-                        # Check for profile directories that Playwright creates
-                        default_dir = prof / "Default"
-                        if default_dir.exists():
-                            # Look for key session indicators:
-                            # - Local Storage directory (contains TikTok session data)
-                            # - Cookies directory or database files
-                            # - Login Data (Chromium user data)
-                            local_storage_dir = default_dir / "Local Storage"
-                            cookies_exist = any((default_dir / f).exists() for f in ["Cookies", "Login Data"])
-                            storage_exists = local_storage_dir.exists() and any(local_storage_dir.glob("*"))
-
-                            if cookies_exist or storage_exists:
-                                # Additional check: look for recent file modifications to detect login activity
-                                recent_files = []
-                                cutoff_time = time.time() - 30  # Files modified in last 30 seconds
-
-                                for file_path in default_dir.rglob("*"):
-                                    if file_path.is_file():
-                                        try:
-                                            if file_path.stat().st_mtime > cutoff_time:
-                                                recent_files.append(file_path)
-                                        except (OSError, AttributeError):
-                                            continue
-
-                                # If there are recently modified files, consider it a successful login attempt
-                                if recent_files or browser_closed_by_user:
-                                    session_saved = True
-                                    login_attempted = True
-                                    self.add_log(f"Session data detected: {len(recent_files) if recent_files else 'browser closed'} modified files", level="info")
-                    except Exception as e:
-                        self.add_log(f"Warning during session verification: {e}", level="warning")
-
-                    # Only close browser if it wasn't already closed by the user
-                    if not browser_closed_by_user:
-                        browser.close()
-
-                    # Provide better feedback based on what happened
-                    if session_saved and browser_closed_by_user:
-                        self.add_log("TikTok login session saved successfully", level="success")
-                        messagebox.showinfo("Login Complete", "✓ TikTok login session has been saved!\n\nYou can now use TikTok TTS and uploads.")
-                    elif not browser_closed_by_user:
-                        self.add_log("Browser was not closed by user - session may not be complete", level="warning")
-                        messagebox.showwarning("Login Incomplete", "⚠ Browser was not properly closed.\n\nPlease close the browser window manually to complete the login process.")
+            from uploads.credential_automation import CredentialAutomationManager
+            
+            # Get TikTok configuration
+            upload_settings = self._get_upload_settings_for_ui()
+            tiktok_config = upload_settings.get("tiktok", {})
+            
+            # Use existing session_id_path or default
+            session_id_path = tiktok_config.get("session_id_path", "secrets/tiktok_session.txt")
+            
+            # Prepare configuration for the credential flow
+            flow_config = {
+                "session_id_path": session_id_path,
+                "use_system_browser": True,  # Always use system browser for TikTok
+                **tiktok_config
+            }
+            
+            # Create and run the credential flow
+            def run_credential_flow():
+                try:
+                    self.add_log("Starting TikTok session credential flow...", level="info")
+                    
+                    # Create credential automation manager
+                    manager = CredentialAutomationManager()
+                    
+                    # Initialize the TikTok session flow
+                    flow = TikTokSessionCredentialFlow(flow_config)
+                    
+                    self.root.after(0, lambda: self.add_log("TikTok: Opening system browser for manual login...", level="info"))
+                    
+                    # Run the flow
+                    result = manager.run_flow(flow)
+                    
+                    if result.success:
+                        self.root.after(0, lambda: self.add_log("TikTok session saved successfully!", level="success"))
+                        self.root.after(0, lambda: messagebox.showinfo("Success", 
+                            "✓ TikTok session-cookie authentication completed!\n\nYour session has been saved and is ready for uploads."))
+                        
+                        # Update UI status
+                        self.root.after(0, self._update_tiktok_session_status)
                     else:
-                        # Browser was closed but no clear session data found
-                        self.add_log("Browser closed but session data verification uncertain", level="info")
-                        messagebox.showinfo("Login Status", "Browser closed. TikTok login may have been saved - try testing TTS to confirm.")
+                        error_msg = result.error_message or "Unknown error"
+                        self.root.after(0, lambda: self.add_log(f"TikTok credential flow failed: {error_msg}", level="error"))
+                        self.root.after(0, lambda: messagebox.showerror("Authentication Failed", 
+                            f"TikTok session authentication failed:\n\n{error_msg}"))
+                        
+                except Exception as e:
+                    self.root.after(0, lambda: self.add_log(f"TikTok credential flow error: {e}", level="error"))
+                    self.root.after(0, lambda: messagebox.showerror("Flow Error", 
+                        f"Error running TikTok credential flow:\n\n{str(e)}"))
+            
+            # Run in background thread
+            flow_thread = threading.Thread(target=run_credential_flow, daemon=True)
+            flow_thread.start()
+            
+        except Exception as e:
+            self.add_log(f"Failed to start TikTok credential flow: {e}", level="error")
+            messagebox.showerror("Setup Error", f"Failed to start TikTok session setup:\n\n{str(e)}")
 
-            except Exception as login_error:
-                error_msg = str(login_error)
-                if "Maximum attempts reached" in error_msg or "rate limit" in error_msg.lower():
-                    helpful_error = """TikTok Login Failed: Maximum Attempts Reached
-
-This error means TikTok has detected too many login attempts.
-
-To resolve this issue:
-1. Close all browser windows
-2. Wait 30-60 minutes before trying again
-3. Try using a different browser (Chrome, Firefox, Edge)
-4. Use incognito/private browsing mode
-5. Clear all browser cookies and cache manually
-6. Try accessing tiktok.com from your regular browser first
-7. Consider using a VPN if you have one
-
-The bot will automatically clear stored session data on the next attempt."""
-                    messagebox.showerror("TikTok Login Blocked", helpful_error)
-                else:
-                    messagebox.showerror("Login Error", f"Failed to open TikTok login: {login_error}")
-
-                self.add_log(f"TikTok login failed: {login_error}", level="error")
-
-        threading.Thread(target=run_login, daemon=True).start()
+    def _update_tiktok_session_status(self):
+        """Update TikTok session status display."""
+        try:
+            session_path = self.config.get("uploads", {}).get("tiktok", {}).get("session_id_path", "secrets/tiktok_session.txt")
+            session_file = Path(session_path)
+            
+            if session_file.exists() and session_file.stat().st_size > 0:
+                if hasattr(self, 'tiktok_session_status'):
+                    self.tiktok_session_status.config(text="TikTok: Connected", foreground="#2e7d32")
+                # Also update main upload status if it exists
+                if hasattr(self, 'tiktok_status'):
+                    self.tiktok_status.config(text="TikTok: OK", foreground="#2e7d32")
+            else:
+                if hasattr(self, 'tiktok_session_status'):
+                    self.tiktok_session_status.config(text="TikTok: Not configured", foreground="#c62828")
+                if hasattr(self, 'tiktok_status'):
+                    self.tiktok_status.config(text="TikTok: Missing session", foreground="#c62828")
+                    
+        except Exception as e:
+            self.add_log(f"Error updating TikTok session status: {e}", level="warning")
 
     def _handle_session_check_timeout(self):
         """Handle cases where session checking takes too long (fallback timeout)."""

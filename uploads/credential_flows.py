@@ -6,11 +6,13 @@ using the CredentialAutomationManager framework.
 """
 
 import base64
+import datetime
 import hashlib
 import json
 import logging
 import os
 import platform
+import requests
 import secrets
 import socket
 import threading
@@ -2209,6 +2211,178 @@ class InstagramCredentialFlow(CredentialFlow):
                     "username": username,
                     "auth_token_path": token_path,
                     "auth_token_updated_at": auth_token_updated_at,
+                    "enabled": True,
+                    # Clear password from config if present
+                    "password": ""
+                }
+            }
+        }
+        
+        self._emit_event("flow_persist", {"step": "config_prepared"})
+        return config_updates
+
+
+class TikTokSessionCredentialFlow(CredentialFlow):
+    """
+    TikTok session-based credential flow for API access.
+    
+    Handles browser-based manual login to extract session cookies for authentication,
+    bypassing TikTok's bot detection on automated browser automation.
+    """
+    
+    def __init__(self, config: Dict[str, Any]):
+        super().__init__("tiktok", config)
+        self.tiktok_url = "https://www.tiktok.com"
+        self.login_url = "https://www.tiktok.com/login"
+        self.feed_url = "https://www.tiktok.com/foryou"
+        
+        default_system_browser = True
+        config_browser_flag = config.get("use_system_browser")
+        if config_browser_flag is None:
+            self.use_system_browser = default_system_browser
+        else:
+            self.use_system_browser = bool(config_browser_flag)
+
+        self.session_id_path = self.config.get("session_id_path", "secrets/tiktok_session.txt")
+        self.session_id_file: Optional[Path] = None
+        self.login_timeout = 300  # 5 minutes
+        self.monitoring_session = None
+        
+    def _resolve_project_path(self, path_value: Union[str, Path]) -> Path:
+        """Resolve path relative to project root."""
+        path = Path(path_value).expanduser()
+        if path.is_absolute():
+            return path
+        project_root = Path(__file__).resolve().parent.parent
+        return (project_root / path).resolve()
+
+    def prepare(self) -> bool:
+        """Prepare TikTok credential flow."""
+        self._emit_event("flow_prepare", {"step": "validating_config"})
+        
+        try:
+            self.session_id_path = self.config.get("session_id_path", self.session_id_path)
+            self.session_id_file = self._resolve_project_path(self.session_id_path)
+            self.session_id_file.parent.mkdir(parents=True, exist_ok=True)
+            
+            self._emit_event(
+                "flow_prepare",
+                {
+                    "step": "config_validated",
+                    "session_id_path": self.session_id_path,
+                    "use_system_browser": self.use_system_browser,
+                    "login_timeout": self.login_timeout,
+                }
+            )
+            return True
+            
+        except Exception as e:
+            self.result.error_message = f"Failed to prepare TikTok flow: {e}"
+            self.result.error_category = "configuration"
+            return False
+    
+    def run(self) -> Dict[str, Any]:
+        """Run TikTok credential flow using system browser."""
+        try:
+            self._emit_event("flow_run", {"step": "opening_browser"})
+            
+            # Create monitoring session to capture cookies
+            self.monitoring_session = requests.Session()
+            
+            # Open TikTok login page in system browser
+            self._emit_event("flow_run", {"step": "navigating_to_login"})
+            webbrowser.open(self.login_url)
+            
+            self._emit_event("flow_run", {
+                "step": "awaiting_login",
+                "message": "Please complete login manually in your browser. The app will detect successful authentication.",
+                "timeout_seconds": self.login_timeout
+            })
+            
+            # Monitor for successful login
+            session_id = self._monitor_login_progress()
+            
+            if not session_id:
+                raise RuntimeError("Login timeout: Unable to detect successful TikTok authentication")
+            
+            self._emit_event("flow_run", {"step": "login_detected", "session_id_found": True})
+            
+            return {
+                "session_id": session_id,
+                "login_detected_at": datetime.datetime.utcnow().replace(microsecond=0).isoformat() + "Z"
+            }
+            
+        except Exception as e:
+            raise RuntimeError(f"TikTok credential flow failed: {e}")
+    
+    def _monitor_login_progress(self) -> Optional[str]:
+        """Monitor for successful login by checking session cookies."""
+        start_time = time.time()
+        last_check_time = 0
+        
+        while time.time() - start_time < self.login_timeout:
+            try:
+                current_time = time.time()
+                
+                # Check every 2 seconds to avoid too many requests
+                if current_time - last_check_time >= 2:
+                    # Check if we have a valid session ID
+                    session_id = self.monitoring_session.cookies.get("sessionid")
+                    if session_id:
+                        self._emit_event("flow_run", {"step": "session_detected"})
+                        return session_id
+                    
+                    # Also check if we can access the feed (indicates login success)
+                    try:
+                        response = self.monitoring_session.get(self.feed_url, timeout=5)
+                        if response.status_code == 200:
+                            # Try to extract session from response cookies
+                            session_id = self.monitoring_session.cookies.get("sessionid")
+                            if session_id:
+                                self._emit_event("flow_run", {"step": "feed_access_granted"})
+                                return session_id
+                    except Exception:
+                        pass  # Continue monitoring
+                    
+                    last_check_time = current_time
+                
+                # Emit progress every 30 seconds
+                elapsed = int(current_time - start_time)
+                if elapsed % 30 == 0 and elapsed > 0:
+                    self._emit_event("flow_run", {
+                        "step": "waiting_for_login",
+                        "elapsed_seconds": elapsed,
+                        "timeout_remaining": self.login_timeout - elapsed
+                    })
+                
+                time.sleep(1)
+                
+            except Exception as e:
+                self._emit_event("flow_run", {"step": "monitoring_error", "error": str(e)})
+                time.sleep(2)
+        
+        return None
+    
+    def persist(self, credentials: Dict[str, Any]) -> Dict[str, Any]:
+        """Persist TikTok session credentials."""
+        self._emit_event("flow_persist", {"step": "saving_session"})
+        
+        session_id = credentials.get("session_id")
+        if not session_id:
+            raise RuntimeError("Missing session_id in credentials")
+        
+        # Save session ID to file
+        if atomic_write_file(self.session_id_path, session_id):
+            self.result.secret_files[self.session_id_path] = session_id
+            self._emit_event("flow_persist", {"step": "session_saved", "path": self.session_id_path})
+        else:
+            raise RuntimeError(f"Failed to write session ID to {self.session_id_path}")
+        
+        # Prepare config updates
+        config_updates = {
+            "upload": {
+                "tiktok": {
+                    "session_id_path": self.session_id_path,
                     "enabled": True,
                     # Clear password from config if present
                     "password": ""
