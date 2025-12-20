@@ -16,10 +16,15 @@ import socket
 import threading
 import time
 import webbrowser
-from http.server import BaseHTTPRequestHandler, HTTPServer
+try:
+    from http.server import BaseHTTPRequestHandler, HTTPServer, ThreadingHTTPServer
+except ImportError:  # pragma: no cover
+    from http.server import BaseHTTPRequestHandler, HTTPServer
+
+    ThreadingHTTPServer = HTTPServer
 from pathlib import Path
 from textwrap import dedent
-from typing import Any, Dict, Optional
+from typing import Any, Dict, Optional, Union
 from urllib.parse import quote, urlencode, urlparse, parse_qs
 
 from playwright.sync_api import BrowserContext, Page
@@ -75,42 +80,94 @@ class YouTubeCallbackHandler(BaseHTTPRequestHandler):
 class FacebookCallbackHandler(BaseHTTPRequestHandler):
     """HTTP request handler for capturing Facebook OAuth callbacks."""
 
-    oauth_code = None
-    oauth_error = None
-    oauth_state = None
+    oauth_code: Optional[str] = None
+    oauth_error: Optional[str] = None
+    oauth_state: Optional[str] = None
+    oauth_event = threading.Event()
+    last_request_path: Optional[str] = None
 
     def do_GET(self):
         parsed_path = urlparse(self.path)
+
+        if parsed_path.path == "/favicon.ico":
+            self.send_response(204)
+            self.end_headers()
+            return
+
         query_params = parse_qs(parsed_path.query)
 
+        def _signal_and_shutdown() -> None:
+            FacebookCallbackHandler.oauth_event.set()
+            try:
+                threading.Thread(target=self.server.shutdown, daemon=True).start()
+            except Exception:
+                pass
+
         if "error" in query_params:
-            FacebookCallbackHandler.oauth_error = query_params.get("error_description", ["Unknown error"])[0]
+            FacebookCallbackHandler.last_request_path = self.path
+            FacebookCallbackHandler.oauth_error = query_params.get(
+                "error_description",
+                query_params.get("error", ["Unknown error"]),
+            )[0]
+
             self.send_response(400)
             self.send_header("Content-Type", "text/html")
+            self.send_header("Cache-Control", "no-store")
             self.end_headers()
-            error_msg = FacebookCallbackHandler.oauth_error.encode()
+
+            error_msg = (FacebookCallbackHandler.oauth_error or "Unknown error").encode()
             self.wfile.write(
                 b"<html><body><h1>Authorization Failed</h1>"
-                b"<p>" + error_msg + b"</p></body></html>"
+                b"<p>" + error_msg + b"</p>"
+                b"<p>You can close this window.</p></body></html>"
             )
+            try:
+                self.wfile.flush()
+            except Exception:
+                pass
+            self.close_connection = True
+            _signal_and_shutdown()
             return
 
         if "code" in query_params:
+            FacebookCallbackHandler.last_request_path = self.path
             FacebookCallbackHandler.oauth_code = query_params["code"][0]
             FacebookCallbackHandler.oauth_state = query_params.get("state", [None])[0]
+
             self.send_response(200)
             self.send_header("Content-Type", "text/html")
+            self.send_header("Cache-Control", "no-store")
             self.end_headers()
+
             self.wfile.write(
-                b"<html><body><h1>Authorization Successful!</h1>"
-                b"<p>You can close this window.</p></body></html>"
+                b"<html><head>"
+                b"<meta name=\"viewport\" content=\"width=device-width, initial-scale=1\">"
+                b"</head><body>"
+                b"<h1>Authorization Successful!</h1>"
+                b"<p>You can close this window.</p>"
+                b"<script>\n"
+                b"  try { setTimeout(function(){ window.open('', '_self'); window.close(); }, 250); } catch (e) {}\n"
+                b"</script>"
+                b"</body></html>"
             )
+            try:
+                self.wfile.flush()
+            except Exception:
+                pass
+            self.close_connection = True
+            _signal_and_shutdown()
             return
 
         self.send_response(400)
         self.send_header("Content-Type", "text/html")
+        self.send_header("Cache-Control", "no-store")
         self.end_headers()
         self.wfile.write(b"Invalid callback")
+        try:
+            self.wfile.flush()
+        except Exception:
+            pass
+        self.close_connection = True
 
     def log_message(self, format, *args):
         """Suppress default logging."""
@@ -992,53 +1049,69 @@ class FacebookCredentialFlow(CredentialFlow):
         self._server_thread = None
 
         self.prepare_called = False
+
+        self.app_secret_path = self.config.get("app_secret_path", "secrets/facebook_app_secret.txt")
+        self.access_token_path = self.config.get("access_token_path", "secrets/facebook_access_token.txt")
+        self.user_access_token_path = self.config.get(
+            "user_access_token_path",
+            "secrets/facebook_user_access_token.txt",
+        )
+
         self.app_secret_file: Optional[Path] = None
-    
+        self.access_token_file: Optional[Path] = None
+        self.user_access_token_file: Optional[Path] = None
+
+    def _resolve_project_path(self, path_value: Union[str, Path]) -> Path:
+        path = Path(path_value).expanduser()
+        if path.is_absolute():
+            return path
+        project_root = Path(__file__).resolve().parent.parent
+        return (project_root / path).resolve()
+
     def prepare(self) -> bool:
         """Prepare Facebook credential flow."""
         self.prepare_called = True
         self._emit_event("flow_prepare", {"step": "validating_config"})
-        
-        app_secret_path_str = self.config.get("app_secret_path", "secrets/facebook_app_secret.txt")
-        self.app_secret_file = Path(app_secret_path_str)
+
+        self.app_secret_path = self.config.get("app_secret_path", self.app_secret_path)
+        self.access_token_path = self.config.get("access_token_path", self.access_token_path)
+        self.user_access_token_path = self.config.get("user_access_token_path", self.user_access_token_path)
+
         try:
+            self.app_secret_file = self._resolve_project_path(self.app_secret_path)
             self.app_secret_file.parent.mkdir(parents=True, exist_ok=True)
         except Exception as e:
             self.result.error_message = f"Failed to create app secret directory: {e}"
             self.result.error_category = "file_system"
             return False
-        
-        access_token_path_str = self.config.get("access_token_path", "secrets/facebook_access_token.txt")
-        access_token_path = Path(access_token_path_str)
+
         try:
-            access_token_path.parent.mkdir(parents=True, exist_ok=True)
+            self.access_token_file = self._resolve_project_path(self.access_token_path)
+            self.access_token_file.parent.mkdir(parents=True, exist_ok=True)
         except Exception as e:
             self.result.error_message = f"Failed to create access token directory: {e}"
             self.result.error_category = "file_system"
             return False
 
-        user_access_token_path_str = self.config.get(
-            "user_access_token_path",
-            "secrets/facebook_user_access_token.txt",
-        )
-        user_access_token_path = Path(user_access_token_path_str)
         try:
-            user_access_token_path.parent.mkdir(parents=True, exist_ok=True)
+            self.user_access_token_file = self._resolve_project_path(self.user_access_token_path)
+            self.user_access_token_file.parent.mkdir(parents=True, exist_ok=True)
         except Exception as e:
             self.result.error_message = f"Failed to create user token directory: {e}"
             self.result.error_category = "file_system"
             return False
-        
-        try:
-            Path("secrets").mkdir(parents=True, exist_ok=True)
-        except Exception as e:
-            self.result.error_message = f"Failed to create secrets directory: {e}"
-            self.result.error_category = "file_system"
-            return False
-        
-        self._emit_event("flow_prepare", {"step": "config_validated"})
+
+        self._emit_event(
+            "flow_prepare",
+            {
+                "step": "config_validated",
+                "app_secret_path": self.app_secret_path,
+                "access_token_path": self.access_token_path,
+                "user_access_token_path": self.user_access_token_path,
+            },
+        )
         return True
-    
+
     def run(self, page: Page, context: BrowserContext) -> Dict[str, Any]:
         """Execute Facebook credential flow.
 
@@ -1204,17 +1277,33 @@ class FacebookCredentialFlow(CredentialFlow):
 
     def cleanup(self) -> None:
         """Clean up OAuth callback server resources."""
-        if self._server:
+        if not self._server:
+            return
+
+        server = self._server
+        server_thread = self._server_thread
+
+        def _shutdown_server() -> None:
             try:
-                self._server.shutdown()
-                if self._server_thread:
-                    self._server_thread.join(timeout=2)
-                self._server.server_close()
-            except Exception:
-                pass
-            finally:
-                self._server = None
-                self._server_thread = None
+                server.shutdown()
+            except Exception as exc:
+                logger.debug("Facebook OAuth server shutdown error: %s", exc)
+
+        try:
+            shutdown_thread = threading.Thread(target=_shutdown_server, daemon=True)
+            shutdown_thread.start()
+            shutdown_thread.join(timeout=2)
+
+            if server_thread:
+                server_thread.join(timeout=2)
+
+            try:
+                server.server_close()
+            except Exception as exc:
+                logger.debug("Facebook OAuth server close error: %s", exc)
+        finally:
+            self._server = None
+            self._server_thread = None
 
     def _is_port_available(self, port: int) -> bool:
         try:
@@ -1227,20 +1316,51 @@ class FacebookCredentialFlow(CredentialFlow):
 
     def _start_callback_server(self) -> tuple:
         """Start HTTP server for OAuth callback."""
-        server = HTTPServer(("localhost", self.callback_port), FacebookCallbackHandler)
-        server.socket.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
-        server_thread = threading.Thread(target=server.serve_forever, daemon=True)
-        server_thread.start()
-        self._server = server
-        self._server_thread = server_thread
-        return server, server_thread
+        if self._server:
+            self.cleanup()
+
+        try:
+            server = ThreadingHTTPServer(("localhost", self.callback_port), FacebookCallbackHandler)
+            server.socket.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
+            if hasattr(server, "daemon_threads"):
+                server.daemon_threads = True
+
+            server_thread = threading.Thread(
+                target=server.serve_forever,
+                kwargs={"poll_interval": 0.25},
+                daemon=True,
+            )
+            server_thread.start()
+
+            self._server = server
+            self._server_thread = server_thread
+            self._emit_event("flow_run", {"step": "callback_server_started", "port": self.callback_port})
+            return server, server_thread
+        except Exception as e:
+            raise RuntimeError(f"Failed to start OAuth callback server: {e}")
 
     def _wait_for_callback(self, timeout: int = 300) -> tuple:
+        logger.info("Facebook OAuth callback wait: timeout=%ss", timeout)
+        self._emit_event(
+            "flow_run",
+            {
+                "step": "waiting_for_oauth_callback",
+                "timeout_seconds": timeout,
+                "redirect_uri": self.redirect_uri,
+            },
+        )
+
         start_time = time.time()
+        last_progress_log = start_time
+
         while time.time() - start_time < timeout:
+            if self._cancelled:
+                return None, "cancelled", None
+
             if FacebookCallbackHandler.oauth_error:
                 error = FacebookCallbackHandler.oauth_error
                 FacebookCallbackHandler.oauth_error = None
+                FacebookCallbackHandler.oauth_event.clear()
                 return None, error, None
 
             if FacebookCallbackHandler.oauth_code:
@@ -1248,10 +1368,39 @@ class FacebookCredentialFlow(CredentialFlow):
                 state = FacebookCallbackHandler.oauth_state
                 FacebookCallbackHandler.oauth_code = None
                 FacebookCallbackHandler.oauth_state = None
+                FacebookCallbackHandler.oauth_event.clear()
                 return code, None, state
 
-            time.sleep(0.5)
+            try:
+                FacebookCallbackHandler.oauth_event.wait(timeout=0.5)
+            except Exception:
+                time.sleep(0.5)
 
+            current_time = time.time()
+            if current_time - last_progress_log >= 30:
+                elapsed = int(current_time - start_time)
+                remaining = max(0, int(timeout - elapsed))
+                logger.debug(
+                    "Facebook OAuth callback wait: still waiting (%ss elapsed, %ss remaining)",
+                    elapsed,
+                    remaining,
+                )
+                self._emit_event(
+                    "flow_run",
+                    {
+                        "step": "waiting_for_oauth_callback",
+                        "elapsed_seconds": elapsed,
+                        "remaining_seconds": remaining,
+                        "last_request_path": FacebookCallbackHandler.last_request_path,
+                    },
+                )
+                last_progress_log = current_time
+
+        logger.warning(
+            "Facebook OAuth callback wait: timed out after %ss (last_request_path=%s)",
+            int(time.time() - start_time),
+            FacebookCallbackHandler.last_request_path,
+        )
         return None, None, None
 
     def _exchange_oauth_code_for_user_token(self, app_id: str, app_secret: str, code: str) -> str:
@@ -1293,6 +1442,8 @@ class FacebookCredentialFlow(CredentialFlow):
         FacebookCallbackHandler.oauth_code = None
         FacebookCallbackHandler.oauth_error = None
         FacebookCallbackHandler.oauth_state = None
+        FacebookCallbackHandler.last_request_path = None
+        FacebookCallbackHandler.oauth_event.clear()
 
         self.oauth_state = secrets.token_urlsafe(16)
         self._start_callback_server()
@@ -1322,86 +1473,107 @@ class FacebookCredentialFlow(CredentialFlow):
         except Exception:
             oauth_page = page
 
-        if self.use_system_browser:
-            try:
-                opened = webbrowser.open(auth_url, new=1, autoraise=True)
-                if opened:
-                    used_system_browser = True
-                    self._emit_event(
-                        "flow_run",
-                        {
-                            "step": "system_browser_opened",
-                            "message": (
-                                "Complete Facebook sign-in in your default browser. "
-                                "A Playwright browser tab will also open as a fallback."
-                            ),
-                            "url": auth_url,
-                        },
-                    )
-            except Exception:
-                used_system_browser = False
-
         try:
-            oauth_page.goto(auth_url)
-            oauth_page.wait_for_load_state()
+            if self.use_system_browser:
+                try:
+                    opened = webbrowser.open(auth_url, new=1, autoraise=True)
+                    if opened:
+                        used_system_browser = True
+                        self._emit_event(
+                            "flow_run",
+                            {
+                                "step": "system_browser_opened",
+                                "message": (
+                                    "Complete Facebook sign-in in your default browser. "
+                                    "A Playwright browser tab will also open as a fallback."
+                                ),
+                                "url": auth_url,
+                            },
+                        )
+                except Exception:
+                    used_system_browser = False
+
             try:
-                oauth_page.bring_to_front()
-            except Exception:
-                pass
+                oauth_page.goto(auth_url)
+                oauth_page.wait_for_load_state()
+                try:
+                    oauth_page.bring_to_front()
+                except Exception:
+                    pass
+
+                self._emit_event(
+                    "flow_run",
+                    {
+                        "step": "waiting_for_user_authorization",
+                        "mode": "playwright",
+                        "message": "Sign in to Facebook in the Playwright window and approve access.",
+                    },
+                )
+            except Exception as exc:
+                if not used_system_browser:
+                    raise
+                self._emit_event(
+                    "flow_run",
+                    {
+                        "step": "oauth_playwright_failed",
+                        "message": f"Could not open Playwright OAuth window: {exc}",
+                    },
+                )
+
+            code, error, state = self._wait_for_callback(timeout=300)
+            if error == "cancelled":
+                raise RuntimeError("Facebook OAuth flow was cancelled")
+            if error:
+                raise RuntimeError(f"User denied authorization: {error}")
+
+            if not code:
+                raise RuntimeError(
+                    "OAuth flow timeout: no authorization code received within 5 minutes.\n\n"
+                    f"Expected redirect URI: {self.redirect_uri}\n"
+                    f"Last callback request: {FacebookCallbackHandler.last_request_path or 'none'}\n\n"
+                    "Troubleshooting:\n"
+                    f"• Ensure port {self.callback_port} is not blocked by a firewall\n"
+                    "• Verify the redirect URI is listed under 'Valid OAuth Redirect URIs' in your Facebook app\n"
+                    "• Retry the flow and complete approval promptly"
+                )
+
+            if state and self.oauth_state and state != self.oauth_state:
+                raise RuntimeError("OAuth state mismatch. Please retry the authorization flow.")
 
             self._emit_event(
                 "flow_run",
                 {
-                    "step": "waiting_for_user_authorization",
-                    "mode": "playwright",
-                    "message": "Sign in to Facebook in the Playwright window and approve access.",
+                    "step": "oauth_callback_received",
+                    "last_request_path": FacebookCallbackHandler.last_request_path,
+                    "used_system_browser": used_system_browser,
                 },
             )
-        except Exception as exc:
-            if not used_system_browser:
-                raise
+
+            user_token = self._exchange_oauth_code_for_user_token(app_id, app_secret, code)
+            if not user_token:
+                raise RuntimeError("OAuth token exchange did not return an access token")
+
             self._emit_event(
                 "flow_run",
                 {
-                    "step": "oauth_playwright_failed",
-                    "message": f"Could not open Playwright OAuth window: {exc}",
+                    "step": "oauth_complete",
+                    "used_system_browser": used_system_browser,
                 },
             )
 
-        code, error, state = self._wait_for_callback(timeout=300)
-        if error:
-            raise RuntimeError(f"User denied authorization: {error}")
+            return user_token
 
-        if not code:
-            raise RuntimeError("OAuth flow timeout: no authorization code received.")
-
-        if state and self.oauth_state and state != self.oauth_state:
-            raise RuntimeError("OAuth state mismatch. Please retry the authorization flow.")
-
-        user_token = self._exchange_oauth_code_for_user_token(app_id, app_secret, code)
-        if not user_token:
-            raise RuntimeError("OAuth token exchange did not return an access token")
-
-        self._emit_event(
-            "flow_run",
-            {
-                "step": "oauth_complete",
-                "used_system_browser": used_system_browser,
-            },
-        )
-
-        if oauth_context:
-            try:
-                oauth_context.close()
-            except Exception:
-                pass
-        elif oauth_page is not page:
-            try:
-                oauth_page.close()
-            except Exception:
-                pass
-
-        return user_token
+        finally:
+            if oauth_context:
+                try:
+                    oauth_context.close()
+                except Exception:
+                    pass
+            elif oauth_page is not None and oauth_page is not page:
+                try:
+                    oauth_page.close()
+                except Exception:
+                    pass
 
     def _detect_facebook_error_page(self, page: Page) -> bool:
         """
@@ -1705,54 +1877,50 @@ class FacebookCredentialFlow(CredentialFlow):
         if not page_access_token:
             raise RuntimeError("Missing page_access_token in credentials")
         
-        # Save app_secret to file
-        app_secret_path = str(self.app_secret_file) if self.app_secret_file else "secrets/facebook_app_secret.txt"
-        if atomic_write_file(app_secret_path, app_secret):
-            self.result.secret_files[app_secret_path] = app_secret
-            self._emit_event("flow_persist", {"step": "app_secret_saved", "path": app_secret_path})
+        app_secret_file = self.app_secret_file or self._resolve_project_path(self.app_secret_path)
+        if atomic_write_file(app_secret_file, app_secret):
+            self.result.secret_files[str(app_secret_file)] = app_secret
+            self._emit_event("flow_persist", {"step": "app_secret_saved", "path": str(app_secret_file)})
         else:
-            raise RuntimeError(f"Failed to write app_secret to {app_secret_path}")
-        
-        # Save page access token to configured path
-        token_path = self.config.get("access_token_path", "secrets/facebook_access_token.txt")
-        if atomic_write_file(token_path, page_access_token):
-            self.result.secret_files[token_path] = page_access_token
-            self._emit_event("flow_persist", {"step": "access_token_saved", "path": token_path})
+            raise RuntimeError(f"Failed to write app_secret to {app_secret_file}")
+
+        access_token_file = self.access_token_file or self._resolve_project_path(self.access_token_path)
+        if atomic_write_file(access_token_file, page_access_token):
+            self.result.secret_files[str(access_token_file)] = page_access_token
+            self._emit_event("flow_persist", {"step": "access_token_saved", "path": str(access_token_file)})
         else:
-            raise RuntimeError(f"Failed to write access token to {token_path}")
+            raise RuntimeError(f"Failed to write page access token to {access_token_file}")
 
         user_access_token = credentials.get("user_access_token")
-        user_access_token_path = self.config.get(
-            "user_access_token_path",
-            "secrets/facebook_user_access_token.txt",
-        )
         if user_access_token:
-            if atomic_write_file(user_access_token_path, user_access_token):
-                self.result.secret_files[user_access_token_path] = user_access_token
+            user_access_token_file = self.user_access_token_file or self._resolve_project_path(
+                self.user_access_token_path
+            )
+            if atomic_write_file(user_access_token_file, user_access_token):
+                self.result.secret_files[str(user_access_token_file)] = user_access_token
                 self._emit_event(
                     "flow_persist",
-                    {"step": "user_access_token_saved", "path": user_access_token_path},
+                    {"step": "user_access_token_saved", "path": str(user_access_token_file)},
                 )
             else:
-                raise RuntimeError(f"Failed to write user access token to {user_access_token_path}")
+                raise RuntimeError(f"Failed to write user access token to {user_access_token_file}")
 
-        # Prepare config updates (clear app_secret from config, use file path instead)
         config_updates = {
             "upload": {
                 "facebook": {
                     "app_id": app_id,
                     "app_secret": "",  # Clear from config for security
-                    "app_secret_path": app_secret_path,
-                    "access_token_path": token_path,
-                    "user_access_token_path": user_access_token_path,
+                    "app_secret_path": self.app_secret_path,
+                    "access_token_path": self.access_token_path,
+                    "user_access_token_path": self.user_access_token_path,
                     "page_id": page_id,
                     "page_name": page_name,
                     "access_token_updated_at": access_token_updated_at,
-                    "enabled": True
+                    "enabled": True,
                 }
             }
         }
-        
+
         self._emit_event("flow_persist", {"step": "config_prepared"})
         return config_updates
 
