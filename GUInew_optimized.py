@@ -3711,7 +3711,7 @@ Note: Page tokens have specific expiration policies."""
     def _complete_test(self, dialog, progress_bar, success: bool, platform_name: str, message: str = ""):
         """
         Complete the test connection dialog by stopping progress and displaying the result.
-        
+
         Args:
             dialog: Test dialog window
             progress_bar: Progress bar widget
@@ -3723,7 +3723,7 @@ Note: Page tokens have specific expiration policies."""
             # Stop progress bar
             if progress_bar:
                 progress_bar.stop()
-            
+
             # Update status label with result
             if hasattr(dialog, 'status_var') and hasattr(dialog, 'status_label'):
                 if success:
@@ -3732,15 +3732,15 @@ Note: Page tokens have specific expiration policies."""
                 else:
                     dialog.status_var.set("✗ Test failed")
                     dialog.status_label.config(fg="#c62828")  # Red
-            
+
             # Display detailed message if provided
             if message and hasattr(dialog, 'message_var'):
                 dialog.message_var.set(message)
-            
+
             # Enable close button
             if hasattr(dialog, 'close_button'):
                 dialog.close_button.config(state=tk.NORMAL)
-            
+
             # Determine platform key for logging
             platform_key = None
             for key, display in UPLOAD_PLATFORM_DISPLAY.items():
@@ -3749,15 +3749,17 @@ Note: Page tokens have specific expiration policies."""
                     break
             if platform_key is None:
                 platform_key = "uploads"
-            
+
             # Log result with structured logging
             if success:
-                self._log_upload_event(platform_key, "TEST", f"{platform_name} connection test passed", level="success", 
+                self._log_upload_event(platform_key, "TEST", f"{platform_name} connection test passed", level="success",
                                        details={"message": message} if message else None)
+                # After successful test, refresh platform status to show as "connected"
+                self._refresh_platform_status(target_platform=platform_key)
             else:
-                self._log_upload_event(platform_key, "TEST", f"{platform_name} connection test failed", level="error", 
+                self._log_upload_event(platform_key, "TEST", f"{platform_name} connection test failed", level="error",
                                        details={"message": message} if message else None)
-            
+
         except Exception as e:
             self.add_log(f"Error completing test: {e}", level="error")
     
@@ -5195,6 +5197,17 @@ Note: Page tokens have specific expiration policies."""
                 preserved_values["piper_executable"] = piper_exec
                 logger.info(f"save_config: Preserving piper_executable value: {piper_exec}")
             
+            # Preserve platform enabled states (not in widgets)
+            for platform in UPLOAD_PLATFORM_ORDER:
+                # Check both "upload" (modular) and "uploads" (legacy) keys
+                upload_key = "upload" if "upload" in self.config else "uploads"
+                enabled = self.config.get(upload_key, {}).get(platform, {}).get("enabled")
+                if enabled is not None:
+                    if "platform_enabled" not in preserved_values:
+                        preserved_values["platform_enabled"] = {}
+                    preserved_values["platform_enabled"][platform] = enabled
+                    logger.info(f"save_config: Preserving {platform} enabled state: {enabled}")
+            
             # Preserve Facebook credentials that aren't in widgets
             facebook_app_id = self.config.get("upload", {}).get("facebook", {}).get("app_id")
             if facebook_app_id:
@@ -5245,6 +5258,18 @@ Note: Page tokens have specific expiration policies."""
                     self.config["settings"]["tts"] = {}
                 self.config["settings"]["tts"]["piper_executable"] = preserved_values["piper_executable"]
                 logger.info(f"save_config: Restored piper_executable value: {preserved_values['piper_executable']}")
+            
+            # Restore platform enabled states after widget collection
+            if "platform_enabled" in preserved_values:
+                # Use same key as was used for preservation
+                upload_key = "upload" if "upload" in self.config else "uploads"
+                if upload_key not in self.config:
+                    self.config[upload_key] = {}
+                for platform, enabled in preserved_values["platform_enabled"].items():
+                    if platform not in self.config[upload_key]:
+                        self.config[upload_key][platform] = {}
+                    self.config[upload_key][platform]["enabled"] = enabled
+                    logger.info(f"save_config: Restored {platform} enabled state: {enabled}")
             
             # Restore Facebook credentials after widget collection
             if "facebook_app_id" in preserved_values:
