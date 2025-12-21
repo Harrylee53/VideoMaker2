@@ -508,13 +508,58 @@ class TestFacebookCredentialFlow:
         assert result is True
         assert flow.app_secret_file == Path(str(app_secret_path))
         assert app_secret_path.parent.exists()
-    
+
+    def test_run_coerces_numeric_config_values(self, tmp_path):
+        """Test run() coerces numeric config values to strings before using strip()."""
+        config = {
+            "app_id": 123456789,
+            "app_secret": 987654321,
+            "page_id": 111222333,
+            "app_secret_path": str(tmp_path / "secrets" / "facebook_app_secret.txt"),
+            "access_token_path": str(tmp_path / "secrets" / "facebook_access_token.txt"),
+            "user_access_token_path": str(tmp_path / "secrets" / "facebook_user_access_token.txt"),
+        }
+        flow = FacebookCredentialFlow(config)
+        assert flow.prepare() is True
+
+        mock_page = Mock()
+        mock_context = Mock()
+
+        pages = [
+            {
+                "id": str(config["page_id"]),
+                "name": "Test Page",
+                "access_token": "page_token_123",
+                "perms": ["pages_manage_posts", "pages_read_engagement"],
+            }
+        ]
+
+        with patch.object(
+            flow,
+            "_collect_user_access_token_via_oauth",
+            return_value="short_user_token",
+        ), patch.object(
+            flow,
+            "_exchange_for_long_lived_user_token",
+            return_value="long_lived_user_token",
+        ), patch.object(
+            flow,
+            "_fetch_user_pages",
+            return_value=pages,
+        ):
+            result = flow.run(mock_page, mock_context)
+
+        assert result["app_id"] == str(config["app_id"])
+        assert result["app_secret"] == str(config["app_secret"])
+        assert result["page_id"] == str(config["page_id"])
+        assert result["page_access_token"] == "page_token_123"
+
     @patch('requests.get')
     def test_fetch_user_pages_success(self, mock_get):
         """Test fetching user's Facebook pages."""
         config = {}
         flow = FacebookCredentialFlow(config)
-        
+
         # Mock Graph API response
         mock_response = Mock()
         mock_response.json.return_value = {

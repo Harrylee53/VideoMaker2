@@ -99,7 +99,8 @@ class FacebookAdapter(BaseUploadAdapter):
             AuthenticationError: If authentication fails
         """
         try:
-            self.page_id = (self.config.get("page_id") or "").strip()
+            page_id_value = self.config.get("page_id")
+            self.page_id = str(page_id_value).strip() if page_id_value is not None else ""
             if not self.page_id:
                 raise AuthenticationError(
                     "Facebook page_id not configured",
@@ -161,7 +162,8 @@ class FacebookAdapter(BaseUploadAdapter):
     def refresh_token(self) -> bool:
         """Refresh the stored page access token using the long-lived user token."""
         try:
-            page_id = (self.config.get("page_id") or "").strip()
+            page_id_value = self.config.get("page_id")
+            page_id = str(page_id_value).strip() if page_id_value is not None else ""
             if not page_id:
                 return False
 

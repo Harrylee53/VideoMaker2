@@ -37,6 +37,12 @@ from uploads.credential_automation import atomic_write_file, persist_config_upda
 logger = logging.getLogger(__name__)
 
 
+def _coerce_to_str(value: Any) -> str:
+    if value is None:
+        return ""
+    return str(value).strip()
+
+
 class YouTubeCallbackHandler(BaseHTTPRequestHandler):
     """HTTP request handler for capturing OAuth callbacks."""
     
@@ -1128,8 +1134,8 @@ class FacebookCredentialFlow(CredentialFlow):
         use_graph_api_explorer = bool(self.config.get("use_graph_api_explorer", False))
 
         try:
-            app_id = (self.config.get("app_id") or "").strip()
-            app_secret = (self.config.get("app_secret") or "").strip()
+            app_id = _coerce_to_str(self.config.get("app_id"))
+            app_secret = _coerce_to_str(self.config.get("app_secret"))
 
             if not app_secret and self.app_secret_file and self.app_secret_file.exists():
                 try:
@@ -1211,8 +1217,8 @@ class FacebookCredentialFlow(CredentialFlow):
             ]
             self._emit_event("flow_run", {"step": "pages_fetched", "pages": sanitized_pages})
 
-            configured_page_id = (self.config.get("page_id") or "").strip()
-            configured_page_name = (self.config.get("page_name") or "").strip()
+            configured_page_id = _coerce_to_str(self.config.get("page_id"))
+            configured_page_name = _coerce_to_str(self.config.get("page_name"))
 
             selected_page = None
             if configured_page_id:
@@ -1866,12 +1872,12 @@ class FacebookCredentialFlow(CredentialFlow):
         """Persist Facebook credentials."""
         self._emit_event("flow_persist", {"step": "saving_credentials"})
         
-        app_id = credentials.get("app_id")
-        app_secret = credentials.get("app_secret")
-        page_access_token = credentials.get("page_access_token")
-        page_id = credentials.get("page_id")
-        page_name = credentials.get("page_name", "")
-        access_token_updated_at = credentials.get("access_token_updated_at", "")
+        app_id = _coerce_to_str(credentials.get("app_id"))
+        app_secret = _coerce_to_str(credentials.get("app_secret"))
+        page_access_token = _coerce_to_str(credentials.get("page_access_token"))
+        page_id = _coerce_to_str(credentials.get("page_id"))
+        page_name = _coerce_to_str(credentials.get("page_name", ""))
+        access_token_updated_at = _coerce_to_str(credentials.get("access_token_updated_at", ""))
         
         if not app_id or not app_secret:
             raise RuntimeError("Missing app_id or app_secret in credentials")
@@ -1893,7 +1899,7 @@ class FacebookCredentialFlow(CredentialFlow):
         else:
             raise RuntimeError(f"Failed to write page access token to {access_token_file}")
 
-        user_access_token = credentials.get("user_access_token")
+        user_access_token = _coerce_to_str(credentials.get("user_access_token"))
         if user_access_token:
             user_access_token_file = self.user_access_token_file or self._resolve_project_path(
                 self.user_access_token_path
@@ -2002,10 +2008,10 @@ class InstagramCredentialFlow(CredentialFlow):
             )
         
         # Read Facebook credentials
-        app_id = self.facebook_config.get("app_id", "").strip()
+        app_id = _coerce_to_str(self.facebook_config.get("app_id"))
         app_secret_path = self.facebook_config.get("app_secret_path", "secrets/facebook_app_secret.txt")
         page_access_token_path = self.facebook_config.get("access_token_path", "secrets/facebook_access_token.txt")
-        page_id = self.facebook_config.get("page_id", "").strip()
+        page_id = _coerce_to_str(self.facebook_config.get("page_id"))
         
         if not app_id:
             raise RuntimeError("Facebook app_id not configured. Complete Facebook automation first.")
