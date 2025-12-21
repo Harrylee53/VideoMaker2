@@ -2,6 +2,7 @@
 Facebook Graph API upload adapter.
 """
 
+import logging
 import time
 from pathlib import Path
 from typing import Dict, Any, Optional
@@ -307,13 +308,102 @@ class FacebookAdapter(BaseUploadAdapter):
             timeout=60
         )
         
-        response.raise_for_status()
-        data = response.json()
+        # Check HTTP status code first
+        status_code = response.status_code
         
-        video_id = data.get("id")
-        if not video_id:
+        # Parse response
+        logger = logging.getLogger(__name__)
+        try:
+            data = response.json()
+        except Exception as e:
+            # If JSON parsing fails, check status code
+            logger.error(
+                f"Facebook finish_upload: Failed to parse JSON response. "
+                f"Status: {status_code}, Response text: {response.text[:500]}"
+            )
+            response.raise_for_status()
             raise PlatformError(
-                "Failed to finalize Facebook upload",
+                f"Facebook returned invalid response format: {str(e)}",
+                platform="facebook"
+            )
+        
+        # Log response for debugging
+        logger.debug(
+            f"Facebook finish_upload response: Status={status_code}, "
+            f"Response keys={list(data.keys()) if isinstance(data, dict) else 'not dict'}, "
+            f"Has 'id'={'id' in data if isinstance(data, dict) else False}"
+        )
+        
+        # Check for Facebook API errors in response body
+        # Facebook can return 200 OK but include error in JSON body
+        if "error" in data:
+            error_info = data["error"]
+            error_message = error_info.get("message", "Unknown Facebook API error")
+            error_code = error_info.get("code", "unknown")
+            error_type = error_info.get("type", "unknown")
+            
+            raise PlatformError(
+                f"Facebook API error: {error_message} (code: {error_code}, type: {error_type})",
+                platform="facebook"
+            )
+        
+        # If status code is not 2xx, raise error
+        if status_code < 200 or status_code >= 300:
+            response.raise_for_status()
+        
+        # Check for video ID
+        # Facebook Graph API should return an "id" field on successful upload completion
+        video_id = data.get("id")
+        
+        # Also check alternative field names that Facebook might use
+        if not video_id:
+            video_id = data.get("video_id") or data.get("post_id")
+        
+        if not video_id:
+            # Check if Facebook returned success=True (upload succeeded, video processing)
+            # Facebook does validation checks before accepting uploads, so success=True means upload succeeded
+            if isinstance(data, dict) and data.get("success") is True:
+                logger.info(
+                    f"Facebook upload succeeded (success=True) but video ID not yet available. "
+                    f"Video is processing. Using upload_session_id as temporary identifier: {upload_session_id}"
+                )
+                
+                # Use upload_session_id as temporary platform_id
+                # The video is successfully uploaded, just processing
+                video_id = f"session_{upload_session_id}"
+                
+                # Try to get the actual video ID by querying the upload session
+                # This is a best-effort attempt - if it fails, we still mark as success
+                try:
+                    # Query the video using the session ID or check page videos
+                    # Note: Facebook may not expose this immediately, so this might fail
+                    # But we've already succeeded, so we'll use the session ID
+                    pass  # Could implement polling here if needed
+                except Exception:
+                    # If we can't get the video ID, that's okay - upload succeeded
+                    pass
+                
+                # Construct a placeholder URL - actual URL will be available once video processes
+                permalink = f"https://www.facebook.com/{self.page_id}/videos"
+                
+                return {
+                    "platform_id": video_id,
+                    "platform_url": permalink,
+                    "note": "Video uploaded successfully, processing. Video ID will be available once processing completes."
+                }
+            
+            # If we got here, status code is 2xx and no error in response
+            # But no video ID and no success indicator - this is unexpected
+            logger.error(
+                f"Facebook finish_upload: Status {status_code} but no video ID or success indicator found. "
+                f"Response keys: {list(data.keys()) if isinstance(data, dict) else 'not dict'}, "
+                f"Response: {data}. This is an unexpected response format."
+            )
+            
+            # No clear success indicator - treat as failure
+            raise PlatformError(
+                f"Failed to finalize Facebook upload: No video ID or success indicator in response. "
+                f"Status: {status_code}, Response: {data}",
                 platform="facebook"
             )
         
@@ -372,6 +462,13 @@ class FacebookAdapter(BaseUploadAdapter):
             
             with open(job.video_path, "rb") as video_file:
                 while bytes_uploaded < file_size:
+                    # Check if we should stop
+                    if hasattr(self, '_should_stop') and self._should_stop():
+                        raise PlatformError(
+                            "Upload stopped by user",
+                            platform="facebook"
+                        )
+                    
                     # Read chunk
                     chunk = video_file.read(self.CHUNK_SIZE)
                     if not chunk:
