@@ -2288,30 +2288,45 @@ class TikTokSessionCredentialFlow(CredentialFlow):
             return False
     
     def run(self, page: Page, context: BrowserContext) -> Dict[str, Any]:
-        """Run TikTok credential flow using system browser."""
+        """Run TikTok credential flow using Playwright browser with login detection."""
         try:
             self._emit_event("flow_run", {"step": "opening_browser"})
             
-            # Create monitoring session to capture cookies
-            self.monitoring_session = requests.Session()
-            
-            # Open TikTok login page in system browser
+            # Navigate to TikTok login page in Playwright browser
             self._emit_event("flow_run", {"step": "navigating_to_login"})
-            webbrowser.open(self.login_url)
+            page.goto(self.login_url)
+            page.wait_for_load_state()
             
             self._emit_event("flow_run", {
                 "step": "awaiting_login",
-                "message": "Please complete login manually in your browser. The app will detect successful authentication.",
+                "message": "Please complete login manually in the browser window. The app will detect successful authentication.",
                 "timeout_seconds": self.login_timeout
             })
             
-            # Monitor for successful login
-            session_id = self._monitor_login_progress()
+            # Monitor for successful login using URL-based detection
+            login_success = self._wait_for_login_detection(page, context)
+            
+            if not login_success:
+                raise RuntimeError(
+                    f"Login timeout: Unable to detect successful TikTok authentication within {self.login_timeout} seconds.\n\n"
+                    "Please ensure you:\n"
+                    "• Completed the login process in the browser window\n"
+                    "• Successfully logged into your TikTok account\n"
+                    "• Saw the TikTok home feed or profile page after logging in"
+                )
+            
+            self._emit_event("flow_run", {"step": "login_detected"})
+            
+            # Extract session ID from cookies
+            session_id = self._extract_session_id(context)
             
             if not session_id:
-                raise RuntimeError("Login timeout: Unable to detect successful TikTok authentication")
+                raise RuntimeError(
+                    "Login was detected but no session ID cookie was found.\n"
+                    "This may indicate TikTok is using a different authentication method."
+                )
             
-            self._emit_event("flow_run", {"step": "login_detected", "session_id_found": True})
+            self._emit_event("flow_run", {"step": "session_id_extracted", "session_id_found": True})
             
             return {
                 "session_id": session_id,
@@ -2321,53 +2336,109 @@ class TikTokSessionCredentialFlow(CredentialFlow):
         except Exception as e:
             raise RuntimeError(f"TikTok credential flow failed: {e}")
     
-    def _monitor_login_progress(self) -> Optional[str]:
-        """Monitor for successful login by checking session cookies."""
-        start_time = time.time()
-        last_check_time = 0
+    def _wait_for_login_detection(self, page: Page, context: BrowserContext, timeout: int = None) -> bool:
+        """
+        Wait for successful login by monitoring URL redirect and cookies.
         
-        while time.time() - start_time < self.login_timeout:
+        Args:
+            page: Playwright page object
+            context: Playwright browser context
+            timeout: Timeout in seconds (defaults to self.login_timeout)
+            
+        Returns:
+            True if login detected, False if timeout
+        """
+        if timeout is None:
+            timeout = self.login_timeout
+            
+        start_time = time.time()
+        last_logged_time = start_time
+        
+        logger.info(f"Waiting for TikTok login (timeout: {timeout}s)")
+        
+        while time.time() - start_time < timeout:
             try:
-                current_time = time.time()
+                if self._cancelled:
+                    raise RuntimeError("TikTok credential flow was cancelled")
                 
-                # Check every 2 seconds to avoid too many requests
-                if current_time - last_check_time >= 2:
-                    # Check if we have a valid session ID
-                    session_id = self.monitoring_session.cookies.get("sessionid")
-                    if session_id:
-                        self._emit_event("flow_run", {"step": "session_detected"})
-                        return session_id
-                    
-                    # Also check if we can access the feed (indicates login success)
-                    try:
-                        response = self.monitoring_session.get(self.feed_url, timeout=5)
-                        if response.status_code == 200:
-                            # Try to extract session from response cookies
-                            session_id = self.monitoring_session.cookies.get("sessionid")
-                            if session_id:
-                                self._emit_event("flow_run", {"step": "feed_access_granted"})
-                                return session_id
-                    except Exception:
-                        pass  # Continue monitoring
-                    
-                    last_check_time = current_time
+                current_url = page.url
                 
-                # Emit progress every 30 seconds
-                elapsed = int(current_time - start_time)
-                if elapsed % 30 == 0 and elapsed > 0:
-                    self._emit_event("flow_run", {
-                        "step": "waiting_for_login",
-                        "elapsed_seconds": elapsed,
-                        "timeout_remaining": self.login_timeout - elapsed
-                    })
+                # After login, TikTok redirects from /login to home/feed/profile
+                # Check if we're no longer on the login page
+                if 'login' not in current_url and 'tiktok.com' in current_url:
+                    logger.info(f"Login detected: URL changed to {current_url}")
+                    return True
                 
-                time.sleep(1)
+                # Also check for session cookies as an additional signal
+                cookies = context.cookies()
+                for cookie in cookies:
+                    cookie_name = cookie.get('name', '').lower()
+                    # TikTok uses various session cookie names
+                    if cookie_name in ['sessionid', 'sessionid_ss', 'sid_tt', 'sid_guard']:
+                        cookie_value = cookie.get('value', '')
+                        if cookie_value and len(cookie_value) > 10:
+                            logger.info(f"Login detected: Found session cookie '{cookie.get('name')}'")
+                            return True
                 
             except Exception as e:
-                self._emit_event("flow_run", {"step": "monitoring_error", "error": str(e)})
-                time.sleep(2)
+                logger.debug(f"Error checking login status: {e}")
+            
+            # Log progress every 30 seconds
+            current_time = time.time()
+            if current_time - last_logged_time > 30:
+                remaining = int(timeout - (current_time - start_time))
+                logger.info(f"Still waiting for login... ({remaining}s remaining)")
+                self._emit_event("flow_run", {
+                    "step": "waiting_for_login",
+                    "remaining_seconds": remaining
+                })
+                last_logged_time = current_time
+            
+            time.sleep(1)
         
-        return None
+        logger.warning(f"Login detection timed out after {timeout}s")
+        return False
+    
+    def _extract_session_id(self, context: BrowserContext) -> Optional[str]:
+        """
+        Extract TikTok session ID from browser cookies.
+        
+        Args:
+            context: Playwright browser context
+            
+        Returns:
+            Session ID string or None if not found
+        """
+        try:
+            cookies = context.cookies()
+            
+            # TikTok uses multiple potential cookie names for session IDs
+            # Priority order: sessionid, sessionid_ss, sid_tt, sid_guard
+            session_cookie_names = ['sessionid', 'sessionid_ss', 'sid_tt', 'sid_guard']
+            
+            for cookie_name in session_cookie_names:
+                for cookie in cookies:
+                    if cookie.get('name', '').lower() == cookie_name:
+                        session_value = cookie.get('value', '')
+                        if session_value and len(session_value) > 10:
+                            logger.info(f"Extracted session ID from cookie: {cookie_name}")
+                            return session_value
+            
+            # If no exact match, look for any cookie containing 'session'
+            for cookie in cookies:
+                cookie_name = cookie.get('name', '').lower()
+                if 'session' in cookie_name or 'sid' in cookie_name:
+                    session_value = cookie.get('value', '')
+                    if session_value and len(session_value) > 10:
+                        logger.info(f"Extracted session ID from cookie: {cookie.get('name')}")
+                        return session_value
+            
+            logger.warning("No session cookie found in browser context")
+            return None
+            
+        except Exception as e:
+            logger.error(f"Error extracting session ID: {e}")
+            return None
     
     def persist(self, credentials: Dict[str, Any]) -> Dict[str, Any]:
         """Persist TikTok session credentials."""

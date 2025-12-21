@@ -65,7 +65,8 @@ def test_tiktok_session_credential_flow():
     
     # Test that session monitoring methods exist
     try:
-        assert hasattr(flow, '_monitor_login_progress')
+        assert hasattr(flow, '_wait_for_login_detection')
+        assert hasattr(flow, '_extract_session_id')
         assert hasattr(flow, 'persist')
         assert hasattr(flow, 'run')
         print("✅ All required methods are present")
