@@ -3,6 +3,7 @@ Upload manager for coordinating multi-platform video uploads.
 """
 
 import json
+import logging
 import uuid
 from datetime import datetime
 from pathlib import Path
@@ -285,6 +286,8 @@ class UploadManager:
         if self.running:
             return
         
+        # Clear any old worker references before starting new ones
+        self.workers.clear()
         self.running = True
         
         for i in range(num_workers):
@@ -293,14 +296,18 @@ class UploadManager:
             self.workers.append(worker)
     
     def stop_workers(self):
-        """Stop all worker threads."""
+        """Stop all worker threads (non-blocking)."""
+        logger = logging.getLogger(__name__)
+        logger.info("Stop signal received - halting upload workers")
+        
+        # Set flag to stop workers - they'll check this and exit gracefully
         self.running = False
         
-        # Wait for workers to finish
-        for worker in self.workers:
-            worker.join(timeout=5)
-        
-        self.workers.clear()
+        # Don't block waiting for workers - they'll check the running flag and exit
+        # Workers are daemon threads, so they'll be cleaned up automatically
+        # We keep the worker list for reference but workers will exit on their own
+        # This prevents UI freezing from blocking join() calls
+        logger.info("Stop signal set - workers will exit on next check (non-blocking)")
     
     def _worker(self):
         """Worker thread that processes upload queue."""
@@ -312,6 +319,12 @@ class UploadManager:
             except Exception:
                 continue
 
+            # Check if we should stop before processing
+            if not self.running:
+                # Mark task as done since we're not processing it
+                self.job_queue.task_done()
+                break
+
             try:
                 with self.lock:
                     job = self.jobs.get(job_id)
@@ -320,9 +333,10 @@ class UploadManager:
                         self.cancelled_jobs.discard(job_id)
 
                 if not job or cancelled or job.status == UploadStatus.CANCELLED:
+                    self.job_queue.task_done()
                     continue
 
-                # Process job
+                # Process job (will check running flag internally)
                 self._process_job(job)
 
                 # Save history after each job
@@ -342,18 +356,44 @@ class UploadManager:
             job: Job to process
         """
         try:
+            # Check if we should stop before starting
+            if not self.running:
+                logger = logging.getLogger(__name__)
+                logger.info(f"Stopping job {job.job_id} ({job.platform}) - stop signal received")
+                job.status = UploadStatus.CANCELLED
+                self._emit_event(UploadEvent(
+                    event_type="job_cancelled",
+                    job_id=job.job_id,
+                    platform=job.platform,
+                    data={"reason": "Upload stopped by user"}
+                ))
+                return
+            
             # Get platform configuration
             platform_config = self.config.get(job.platform, {})
             
-            # Create adapter
+            # Create adapter with stop check callback
             adapter_class = self.ADAPTERS[job.platform]
             adapter = adapter_class(
                 config=platform_config,
                 event_callback=self._emit_event
             )
+            # Pass stop check function to adapter
+            adapter._should_stop = lambda: not self.running or job.status == UploadStatus.CANCELLED
             
             # Upload with retry
             result = adapter.upload_with_retry(job)
+            
+            # Check if we were stopped during upload
+            if not self.running or job.status == UploadStatus.CANCELLED:
+                job.status = UploadStatus.CANCELLED
+                self._emit_event(UploadEvent(
+                    event_type="job_cancelled",
+                    job_id=job.job_id,
+                    platform=job.platform,
+                    data={"reason": "Upload stopped during processing"}
+                ))
+                return
             
             # Mark as completed
             job.mark_completed(
@@ -369,6 +409,17 @@ class UploadManager:
             ))
             
         except UploadException as e:
+            # Check if we were stopped
+            if not self.running or job.status == UploadStatus.CANCELLED:
+                job.status = UploadStatus.CANCELLED
+                self._emit_event(UploadEvent(
+                    event_type="job_cancelled",
+                    job_id=job.job_id,
+                    platform=job.platform,
+                    data={"reason": "Upload stopped during error handling"}
+                ))
+                return
+            
             # Mark as failed
             job.mark_failed(str(e), e.category)
             
@@ -383,6 +434,17 @@ class UploadManager:
             ))
             
         except Exception as e:
+            # Check if we were stopped
+            if not self.running or job.status == UploadStatus.CANCELLED:
+                job.status = UploadStatus.CANCELLED
+                self._emit_event(UploadEvent(
+                    event_type="job_cancelled",
+                    job_id=job.job_id,
+                    platform=job.platform,
+                    data={"reason": "Upload stopped during exception"}
+                ))
+                return
+            
             # Unexpected error
             job.mark_failed(str(e), ErrorCategory.UNKNOWN)
             

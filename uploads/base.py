@@ -115,9 +115,17 @@ class BaseUploadAdapter(ABC):
         retry_delay = 1  # Initial delay in seconds
         
         while job.can_retry or job.retry_count == 0:
+            # Check if we should stop
+            if hasattr(self, '_should_stop') and self._should_stop():
+                raise UploadException("Upload stopped by user")
+            
             try:
                 # Ensure authentication
                 if not self._authenticated or self._is_token_expired():
+                    # Check stop before auth
+                    if hasattr(self, '_should_stop') and self._should_stop():
+                        raise UploadException("Upload stopped by user")
+                    
                     self._emit_event("auth_start", job)
                     job.status = UploadStatus.AUTHENTICATING
                     if not self.authenticate():
@@ -139,10 +147,20 @@ class BaseUploadAdapter(ABC):
                 last_exception = e
                 
             except UploadException as e:
+                # Check if this is a stop signal
+                if "stopped by user" in str(e).lower():
+                    raise
                 last_exception = e
                 
             except Exception as e:
+                # Check if this is a stop signal
+                if "stopped" in str(e).lower():
+                    raise UploadException("Upload stopped by user")
                 last_exception = UploadException(str(e))
+            
+            # Check stop before retrying
+            if hasattr(self, '_should_stop') and self._should_stop():
+                raise UploadException("Upload stopped by user")
             
             # Increment retry counter
             job.increment_retry()
