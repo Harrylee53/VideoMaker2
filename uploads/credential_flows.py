@@ -2281,7 +2281,7 @@ class TikTokSessionCredentialFlow(CredentialFlow):
             self.result.error_category = "configuration"
             return False
     
-    def run(self) -> Dict[str, Any]:
+    def run(self, page: Page, context: BrowserContext) -> Dict[str, Any]:
         """Run TikTok credential flow using system browser."""
         try:
             self._emit_event("flow_run", {"step": "opening_browser"})
