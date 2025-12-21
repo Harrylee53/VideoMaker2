@@ -1210,7 +1210,6 @@ class FacebookCredentialFlow(CredentialFlow):
                 {
                     "id": str(p.get("id", "")),
                     "name": p.get("name", ""),
-                    "perms": [perm for perm in (p.get("perms") or [])],
                     "tasks": [task for task in (p.get("tasks") or [])],
                 }
                 for p in pages
@@ -1251,13 +1250,9 @@ class FacebookCredentialFlow(CredentialFlow):
             page_name = selected_page.get("name", "")
             self._emit_event("flow_run", {"step": "page_selected", "page_id": page_id, "page_name": page_name})
 
-            required_scopes = {"pages_manage_posts", "pages_read_engagement"}
-            granted_scopes = {str(scope).lower() for scope in (selected_page.get("perms") or [])}
-            missing_scopes = [scope for scope in required_scopes if scope not in granted_scopes]
-            if granted_scopes and missing_scopes:
-                raise RuntimeError(
-                    "The selected page token is missing required permissions: " + ", ".join(missing_scopes)
-                )
+            # Note: Permission validation is not performed here as the 'perms' field is deprecated.
+            # The OAuth flow ensures the user grants the required scopes (pages_show_list, pages_manage_posts, pages_read_engagement).
+            # If permissions are insufficient, the upload will fail with a clear error message.
 
             page_access_token = selected_page.get("access_token")
             if not page_access_token:
@@ -1826,7 +1821,21 @@ class FacebookCredentialFlow(CredentialFlow):
             if not long_token:
                 raise RuntimeError("Graph API did not return a long-lived user access token")
             return long_token
+        except requests.exceptions.HTTPError as e:
+            # Log the actual Facebook error response for better debugging
+            error_detail = ""
+            try:
+                error_data = e.response.json()
+                if "error" in error_data:
+                    error_info = error_data["error"]
+                    error_detail = f" - {error_info.get('message', 'Unknown error')} (Code: {error_info.get('code', 'N/A')})"
+            except Exception:
+                error_detail = f" - HTTP {e.response.status_code}"
+            
+            logger.error(f"Failed to exchange user access token for long-lived token: {e}{error_detail}")
+            raise RuntimeError(f"Failed to exchange user access token: {e}{error_detail}")
         except Exception as e:
+            logger.error(f"Failed to exchange user access token: {e}")
             raise RuntimeError(f"Failed to exchange user access token: {e}")
     
     def _fetch_user_pages(self, user_token: str) -> list:
@@ -1838,7 +1847,7 @@ class FacebookCredentialFlow(CredentialFlow):
                 f"{self.graph_api_url}/me/accounts",
                 params={
                     "access_token": user_token,
-                    "fields": "id,name,access_token,perms,tasks",
+                    "fields": "id,name,access_token,tasks",
                 },
                 timeout=10
             )
@@ -1846,7 +1855,21 @@ class FacebookCredentialFlow(CredentialFlow):
             data = response.json()
             
             return data.get("data", [])
+        except requests.exceptions.HTTPError as e:
+            # Log the actual Facebook error response for better debugging
+            error_detail = ""
+            try:
+                error_data = e.response.json()
+                if "error" in error_data:
+                    error_info = error_data["error"]
+                    error_detail = f" - {error_info.get('message', 'Unknown error')} (Code: {error_info.get('code', 'N/A')})"
+            except Exception:
+                error_detail = f" - HTTP {e.response.status_code}"
+            
+            logger.error(f"Failed to fetch Facebook pages: {e}{error_detail}")
+            raise RuntimeError(f"Failed to fetch user pages: {e}{error_detail}")
         except Exception as e:
+            logger.error(f"Failed to fetch Facebook pages: {e}")
             raise RuntimeError(f"Failed to fetch user pages: {e}")
     
     def _fetch_page_access_token(self, page_id: str, user_token: str) -> str:
@@ -1865,7 +1888,21 @@ class FacebookCredentialFlow(CredentialFlow):
             response.raise_for_status()
             data = response.json()
             return data.get("access_token", "")
+        except requests.exceptions.HTTPError as e:
+            # Log the actual Facebook error response for better debugging
+            error_detail = ""
+            try:
+                error_data = e.response.json()
+                if "error" in error_data:
+                    error_info = error_data["error"]
+                    error_detail = f" - {error_info.get('message', 'Unknown error')} (Code: {error_info.get('code', 'N/A')})"
+            except Exception:
+                error_detail = f" - HTTP {e.response.status_code}"
+            
+            logger.error(f"Failed to fetch page access token for page {page_id}: {e}{error_detail}")
+            raise RuntimeError(f"Failed to fetch page access token: {e}{error_detail}")
         except Exception as e:
+            logger.error(f"Failed to fetch page access token for page {page_id}: {e}")
             raise RuntimeError(f"Failed to fetch page access token: {e}")
     
     def persist(self, credentials: Dict[str, Any]) -> Dict[str, Any]:
