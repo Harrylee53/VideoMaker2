@@ -530,7 +530,7 @@ class TestFacebookCredentialFlow:
                 "id": str(config["page_id"]),
                 "name": "Test Page",
                 "access_token": "page_token_123",
-                "perms": ["pages_manage_posts", "pages_read_engagement"],
+                "tasks": ["ANALYZE", "ADVERTISE", "MODERATE", "CREATE_CONTENT"],
             }
         ]
 
