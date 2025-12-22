@@ -346,6 +346,58 @@ class UploadManager:
         with self.lock:
             return [job for job in self.jobs.values() if job.platform == platform]
     
+    def reset_cancelled_jobs(self) -> int:
+        """
+        Reset all cancelled jobs to pending and re-queue them.
+        
+        Returns:
+            Number of jobs that were reset
+        """
+        self.logger.info("=== RESET CANCELLED JOBS DEBUG ===")
+        self.logger.info(f"Looking for cancelled jobs to reset")
+        self.logger.info(f"  Jobs dict size: {len(self.jobs)} jobs")
+        self.logger.info(f"  Cancelled jobs set size: {len(self.cancelled_jobs)} jobs")
+        self.logger.info(f"  Queue size before reset: {self.job_queue.qsize()}")
+        
+        reset_count = 0
+        
+        with self.lock:
+            # Find all cancelled jobs
+            cancelled_jobs = []
+            for job_id, job in self.jobs.items():
+                if job.status == UploadStatus.CANCELLED:
+                    cancelled_jobs.append((job_id, job))
+            
+            self.logger.info(f"Found {len(cancelled_jobs)} cancelled jobs to reset")
+            
+            # Reset each cancelled job
+            for job_id, job in cancelled_jobs:
+                self.logger.info(f"Resetting job {job_id}:")
+                self.logger.info(f"  Platform: {job.platform}")
+                self.logger.info(f"  Title: {job.title}")
+                self.logger.info(f"  Status before: {job.status.value}")
+                
+                # Reset status to pending
+                job.status = UploadStatus.PENDING
+                
+                # Remove from cancelled set
+                if job_id in self.cancelled_jobs:
+                    self.cancelled_jobs.remove(job_id)
+                
+                # Re-add to queue
+                self.job_queue.put(job_id)
+                reset_count += 1
+                
+                self.logger.info(f"  Status after: {job.status.value}")
+                self.logger.info(f"  Re-queued: yes")
+        
+        self.logger.info(f"Reset {reset_count} cancelled jobs to pending")
+        self.logger.info(f"  Queue size after reset: {self.job_queue.qsize()}")
+        self.logger.info(f"  Cancelled jobs set size after: {len(self.cancelled_jobs)} jobs")
+        self.logger.info("=== RESET CANCELLED JOBS COMPLETE ===")
+        
+        return reset_count
+
     def start_workers(self, num_workers: int = 1):
         """
         Start worker threads to process upload queue.
