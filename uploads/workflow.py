@@ -20,15 +20,13 @@ logger = logging.getLogger(__name__)
 
 class UploadWorkflow:
     """Coordinates video generation and upload workflows."""
-    
-    def __init__(self, upload_config: Dict[str, Any], 
-                 storage_path: str = "data/upload_history.json"):
-        """
-        Initialize upload workflow.
-        
+
+    def __init__(self, upload_config: Dict[str, Any], storage_path: str = "upload_history.json"):
+        """Initialize upload workflow.
+
         Args:
             upload_config: Upload configuration from ConfigManager
-            storage_path: Path to persistent upload history
+            storage_path: Path to persistent upload history file
         """
         self.upload_config = upload_config
         self.manager = UploadManager(upload_config, storage_path)
@@ -285,19 +283,32 @@ class UploadWorkflow:
             return False
     
     def get_upload_history(self) -> Dict[str, Any]:
-        """
-        Get upload history and statistics.
-        
-        Returns:
-            Dictionary with job list and statistics
-        """
-        jobs = self.manager.get_all_jobs()
-        stats = self.manager.get_statistics()
-        
+        """Get persistent upload history and basic statistics."""
+        entries = self.manager.get_history_entries()
+
+        success = len([e for e in entries if e.get("status") == "success"])
+        failed = len([e for e in entries if e.get("status") == "failed"])
+        by_platform: Dict[str, Dict[str, int]] = {}
+        for entry in entries:
+            platform = entry.get("platform")
+            if not platform:
+                continue
+            bucket = by_platform.setdefault(platform, {"success": 0, "failed": 0})
+            status = entry.get("status")
+            if status == "success":
+                bucket["success"] += 1
+            elif status == "failed":
+                bucket["failed"] += 1
+
         return {
-            'statistics': stats,
-            'jobs': [job.to_dict() for job in jobs],
-            'last_updated': datetime.now().isoformat()
+            "statistics": {
+                "total": len(entries),
+                "success": success,
+                "failed": failed,
+                "by_platform": by_platform,
+            },
+            "entries": entries,
+            "last_updated": datetime.now().isoformat(),
         }
     
     def clear_history(self):

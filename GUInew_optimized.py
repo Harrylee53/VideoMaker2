@@ -321,9 +321,17 @@ class OptimizedRedditVideoMakerGUI:
         self.upload_manager = None
         self.upload_event_queue = queue.Queue()
         self._upload_event_after_id = None
+
+        # Current session queue (in-memory only)
         self.upload_queue_tree = None
-        self.upload_queue_groups = {}
-        self.upload_job_rows = {}
+        self.upload_queue_state = {}  # job_id -> {values, tags, video_path, platform}
+        self.upload_job_rows = {}  # job_id -> tree iid
+
+        # Optional detachable queue window
+        self.upload_queue_popout_window = None
+        self.upload_queue_popout_tree = None
+
+        self.upload_queue_groups = {}  # legacy (no longer used)
         self.upload_platform_vars = {}
         self.upload_status_vars = {}
         self.upload_badge_vars = {}
@@ -336,8 +344,12 @@ class OptimizedRedditVideoMakerGUI:
         self.upload_worker_count_var = tk.IntVar(value=1)
         self.upload_log_window = None
         self.upload_log_text_widget = None
+
+        # Persistent upload history
+        self.upload_history_path = BASE_DIR / "upload_history.json"
         self.upload_history_tree = None
         self.upload_history_summary_var = tk.StringVar(value="")
+
         self.upload_videos_tree = None  # Tree for the new videos table
         self._video_file_paths = {}  # Mapping from tree item IDs to file paths
 
@@ -2363,35 +2375,43 @@ class OptimizedRedditVideoMakerGUI:
                   command=lambda: self.upload_videos_tree.selection_remove(self.upload_videos_tree.selection())).pack(side=tk.LEFT)
 
     def _setup_upload_queue_section(self, parent):
-        """Setup the upload queue section (keeping existing functionality)."""
+        """Setup the upload queue section."""
         queue_frame = ttk.LabelFrame(parent, text="Upload Queue", padding=6)
         queue_frame.grid(row=2, column=0, sticky="nsew")
         queue_frame.columnconfigure(0, weight=1)
-        queue_frame.rowconfigure(0, weight=1)
+        queue_frame.rowconfigure(1, weight=1)
 
-        columns = ("platforms", "next_action", "retry", "progress")
+        header = ttk.Frame(queue_frame)
+        header.grid(row=0, column=0, columnspan=2, sticky="ew", pady=(0, 6))
+        header.columnconfigure(0, weight=1)
+
+        ttk.Button(header, text="Pop Out Queue", command=self._open_queue_popout).grid(row=0, column=1, sticky="e")
+
+        columns = ("video", "targets", "next_action", "retries", "progress")
         self.upload_queue_tree = ttk.Treeview(
             queue_frame,
             columns=columns,
-            show="tree headings",
-            selectmode="extended"
+            show="headings",
+            selectmode="extended",
         )
-        self.upload_queue_tree.heading("#0", text="Video")
-        self.upload_queue_tree.heading("platforms", text="Targets")
-        self.upload_queue_tree.heading("next_action", text="Next action")
-        self.upload_queue_tree.heading("retry", text="Retries")
+        self.upload_queue_tree.heading("video", text="Video")
+        self.upload_queue_tree.heading("targets", text="Targets")
+        self.upload_queue_tree.heading("next_action", text="Next Action")
+        self.upload_queue_tree.heading("retries", text="Retries")
         self.upload_queue_tree.heading("progress", text="Progress")
-        self.upload_queue_tree.column("#0", width=300, stretch=True)
-        self.upload_queue_tree.column("platforms", width=120, stretch=False)
-        self.upload_queue_tree.column("next_action", width=140, stretch=True)
-        self.upload_queue_tree.column("retry", width=60, anchor="center")
-        self.upload_queue_tree.column("progress", width=120, anchor="center")
-        self.upload_queue_tree.grid(row=0, column=0, sticky="nsew")
+
+        self.upload_queue_tree.column("video", width=260, stretch=True)
+        self.upload_queue_tree.column("targets", width=140, stretch=False)
+        self.upload_queue_tree.column("next_action", width=220, stretch=True)
+        self.upload_queue_tree.column("retries", width=80, anchor="center", stretch=False)
+        self.upload_queue_tree.column("progress", width=110, anchor="center", stretch=False)
+
+        self.upload_queue_tree.grid(row=1, column=0, sticky="nsew")
 
         queue_scroll_y = ttk.Scrollbar(queue_frame, orient=tk.VERTICAL, command=self.upload_queue_tree.yview)
-        queue_scroll_y.grid(row=0, column=1, sticky="ns")
+        queue_scroll_y.grid(row=1, column=1, sticky="ns")
         queue_scroll_x = ttk.Scrollbar(queue_frame, orient=tk.HORIZONTAL, command=self.upload_queue_tree.xview)
-        queue_scroll_x.grid(row=1, column=0, sticky="ew")
+        queue_scroll_x.grid(row=2, column=0, sticky="ew")
 
         self.upload_queue_tree.configure(yscrollcommand=queue_scroll_y.set, xscrollcommand=queue_scroll_x.set)
         self.upload_queue_tree.tag_configure("completed", foreground="#2e7d32")
@@ -2755,105 +2775,65 @@ class OptimizedRedditVideoMakerGUI:
         self._refresh_upload_history_view(from_disk=True)
 
     def _refresh_upload_history_view(self, from_disk: bool = False):
-        """Refresh the Upload History tab treeview.
+        """Refresh the Upload History tab treeview."""
+        _ = from_disk
 
-        Args:
-            from_disk: If True, ask UploadManager to reload persisted history before
-                repopulating the table.
-        """
-        self.add_log("=== UI REFRESH UPLOAD HISTORY DEBUG ===", level="info")
-        self.add_log(f"Refresh upload history called - from_disk: {from_disk}", level="info")
-        
         if not self.upload_history_tree:
-            self.add_log("Upload history tree not available for refresh", level="warning")
             return
 
-        if not self.upload_manager:
-            self.add_log("Upload manager not available during refresh", level="warning")
-            for item in self.upload_history_tree.get_children():
-                self.upload_history_tree.delete(item)
-            self.upload_history_summary_var.set("Upload manager not initialized")
-            return
+        entries = self._load_upload_history_entries()
 
-        # Reload from disk if requested
-        if from_disk and hasattr(self.upload_manager, "reload_history"):
-            self.add_log("Reloading upload history from disk", level="info")
-            try:
-                loaded_count = self.upload_manager.reload_history(replace=True)
-                self.add_log(f"Reloaded {loaded_count} jobs from disk", level="info")
-            except Exception as exc:
-                self.add_log(f"Failed to reload upload history: {exc}", level="warning")
+        def _parse_timestamp(value):
+            if not value:
+                return datetime.datetime.min
+            if isinstance(value, datetime.datetime):
+                return value
+            if isinstance(value, str):
+                try:
+                    return datetime.datetime.fromisoformat(value)
+                except (TypeError, ValueError):
+                    return datetime.datetime.min
+            return datetime.datetime.min
 
-        # Get all jobs
-        jobs = list(self.upload_manager.get_all_jobs() or [])
-        self.add_log(f"Retrieved {len(jobs)} jobs from upload manager", level="info")
-        
-        # Log job states before displaying
-        job_summary = []
-        for job in jobs:
-            job_summary.append(f"{job.job_id[:8]}:{job.platform}:{job.status.value}")
-        
-        self.add_log(f"Job states before display: {', '.join(job_summary)}", level="info")
-        
-        # Filter for finalized jobs (completed, failed, cancelled)
-        finalized_jobs = [
-            job for job in jobs
-            if job.status in {UploadStatus.COMPLETED, UploadStatus.FAILED, UploadStatus.CANCELLED}
-        ]
-        
-        self.add_log(f"Finalized jobs (will be displayed): {len(finalized_jobs)} jobs", level="info")
-        
-        # Log cancelled jobs specifically
-        cancelled_jobs = [job for job in jobs if job.status == UploadStatus.CANCELLED]
-        if cancelled_jobs:
-            cancelled_summaries = []
-            for job in cancelled_jobs:
-                cancelled_summaries.append(f"{job.job_id[:8]}:{job.platform}")
-            self.add_log(f"CANCELLED jobs found: {len(cancelled_jobs)} jobs - {', '.join(cancelled_summaries)}", level="warning")
-        
-        # Clear existing items from tree
-        children = self.upload_history_tree.get_children()
-        self.add_log(f"Clearing {len(children)} existing items from history tree", level="info")
-        for item in children:
-            self.upload_history_tree.delete(item)
-
-        def sort_key(job):
-            return self._get_history_finalized_at(job) or datetime.datetime.min
-
-        finalized_jobs.sort(key=sort_key, reverse=True)
-        finalized_jobs = finalized_jobs[:UPLOAD_HISTORY_MAX_ROWS]
+        filtered = [e for e in entries if e.get("status") in {"success", "failed"}]
+        filtered.sort(key=lambda e: _parse_timestamp(e.get("completed_time")), reverse=True)
+        filtered = filtered[:UPLOAD_HISTORY_MAX_ROWS]
 
         for item in self.upload_history_tree.get_children():
             self.upload_history_tree.delete(item)
 
-        for job in finalized_jobs:
-            self._upsert_history_row(job, allow_reorder=False)
+        for entry in filtered:
+            self._upsert_history_entry(entry, allow_reorder=False)
 
-        total = len(finalized_jobs)
-        self.upload_history_summary_var.set(f"Showing {total} job{'s' if total != 1 else ''}")
+        total = len(filtered)
+        self.upload_history_summary_var.set(f"Showing {total} entr{'y' if total == 1 else 'ies'}")
 
-    def _get_history_finalized_at(self, job):
-        """Return the timestamp that represents the end of a job."""
-        if not job:
-            return None
-        return job.completed_at or job.updated_at
-
-    def _get_history_scheduled_for(self, job):
-        """Determine scheduled datetime for a job."""
-        if not job:
-            return None
-        if getattr(job, "schedule_time", None):
-            return job.schedule_time
-        scheduled = (job.metadata or {}).get("scheduled_for")
-        if scheduled:
+    def _load_upload_history_entries(self) -> list:
+        """Load persisted upload history entries."""
+        if self.upload_manager and hasattr(self.upload_manager, "get_history_entries"):
             try:
-                return datetime.datetime.fromisoformat(scheduled)
-            except (TypeError, ValueError):
-                return None
-        return None
+                return list(self.upload_manager.get_history_entries() or [])
+            except Exception:
+                return []
+
+        path = getattr(self, "upload_history_path", BASE_DIR / "upload_history.json")
+        if not path.exists():
+            return []
+
+        try:
+            payload = json.loads(path.read_text(encoding="utf-8"))
+        except Exception:
+            return []
+
+        if not isinstance(payload, dict):
+            return []
+        entries = payload.get("entries")
+        if not isinstance(entries, list):
+            return []
+        return entries
 
     def _format_history_datetime(self, value):
-        """Format a datetime object for the Upload History table."""
+        """Format an ISO datetime string (or datetime) for the Upload History table."""
         if not value:
             return ""
         if isinstance(value, str):
@@ -2865,64 +2845,60 @@ class OptimizedRedditVideoMakerGUI:
             return ""
         return value.strftime("%Y-%m-%d %H:%M")
 
-    def _upsert_history_row(self, job, allow_reorder: bool = True):
-        """Insert or update a history row for the given job."""
-        if not self.upload_history_tree or not job:
+    def _upsert_history_entry(self, entry: Dict[str, Any], allow_reorder: bool = True):
+        """Insert or update a history row for the given history entry."""
+        if not self.upload_history_tree or not entry:
             return
 
-        video_name = Path(job.video_path).name if getattr(job, "video_path", None) else ""
-        platform = UPLOAD_PLATFORM_DISPLAY.get(job.platform, job.platform)
-        scheduled_for = self._format_history_datetime(self._get_history_scheduled_for(job))
-        completed_at = self._format_history_datetime(self._get_history_finalized_at(job))
-        status_label = job.status.value.title() if getattr(job, "status", None) else ""
-        error_message = job.error_message or ""
+        entry_id = entry.get("id") or entry.get("job_id")
+        if not entry_id:
+            entry_id = f"{entry.get('platform', '')}:{entry.get('video_name', '')}:{entry.get('completed_time', '')}"
 
-        tag = None
-        if job.status == UploadStatus.COMPLETED:
+        platform_key = entry.get("platform") or ""
+        platform_label = UPLOAD_PLATFORM_DISPLAY.get(platform_key, platform_key.title() or "")
+
+        scheduled_for = self._format_history_datetime(entry.get("scheduled_time"))
+        completed_at = self._format_history_datetime(entry.get("completed_time"))
+
+        status = entry.get("status")
+        if status == "success":
+            status_label = "Success"
             tag = "completed"
-        elif job.status == UploadStatus.CANCELLED:
-            tag = "cancelled"
-        elif job.status == UploadStatus.FAILED:
+        elif status == "failed":
+            status_label = "Failed"
             tag = "failed"
+        else:
+            status_label = str(status or "")
+            tag = None
 
-        values = (video_name, platform, scheduled_for, completed_at, status_label, error_message)
-        iid = job.job_id
+        values = (
+            entry.get("video_name") or "",
+            platform_label,
+            scheduled_for,
+            completed_at,
+            status_label,
+            entry.get("error") or "",
+        )
+
+        tags = (tag,) if tag else ()
+        iid = str(entry_id)
 
         if self.upload_history_tree.exists(iid):
-            self.upload_history_tree.item(iid, values=values, tags=(tag,) if tag else ())
+            self.upload_history_tree.item(iid, values=values, tags=tags)
             if allow_reorder:
                 self.upload_history_tree.move(iid, "", 0)
         else:
             insert_pos = 0 if allow_reorder else tk.END
-            self.upload_history_tree.insert(
-                "",
-                insert_pos,
-                iid=iid,
-                values=values,
-                tags=(tag,) if tag else (),
-            )
+            self.upload_history_tree.insert("", insert_pos, iid=iid, values=values, tags=tags)
 
         children = self.upload_history_tree.get_children()
         if len(children) > UPLOAD_HISTORY_MAX_ROWS:
             for extra in children[UPLOAD_HISTORY_MAX_ROWS:]:
                 self.upload_history_tree.delete(extra)
 
-        total = len(self.upload_history_tree.get_children())
-        self.upload_history_summary_var.set(f"Showing {total} job{'s' if total != 1 else ''}")
-
-    def _on_job_finalized(self, job_id: str):
-        """Append/update the history table for a completed/failed/cancelled job."""
-        if not self.upload_manager or not job_id:
-            return
-        try:
-            job = self.upload_manager.get_job(job_id)
-        except Exception:  # pylint: disable=broad-except
-            job = None
-        if not job:
-            return
-        if job.status not in {UploadStatus.COMPLETED, UploadStatus.FAILED, UploadStatus.CANCELLED}:
-            return
-        self._upsert_history_row(job, allow_reorder=True)
+    def _upsert_history_entry_from_disk(self):
+        """Convenience wrapper to reload history entries from disk."""
+        self._refresh_upload_history_view(from_disk=True)
 
     # _build_platform_controls method removed - replaced with _setup_compact_platform_section
 
@@ -4190,6 +4166,137 @@ Note: Page tokens have specific expiration policies."""
         has_selection = bool(self.upload_queue_tree.selection())
         self.remove_from_queue_btn.config(state=tk.NORMAL if has_selection else tk.DISABLED)
 
+    def _iter_queue_trees(self):
+        """Yield all active queue Treeviews (main + pop-out)."""
+        if self.upload_queue_tree is not None:
+            yield self.upload_queue_tree
+        if self.upload_queue_popout_tree is not None and self.upload_queue_popout_tree.winfo_exists():
+            yield self.upload_queue_popout_tree
+
+    def _upsert_queue_row(self, job_id: str, values, tag: Optional[str] = None, meta: Optional[Dict[str, Any]] = None):
+        """Insert/update a queue row in all queue views."""
+        if not job_id:
+            return
+
+        normalized_values = list(values or [])
+        while len(normalized_values) < 5:
+            normalized_values.append("")
+
+        row_state = self.upload_queue_state.get(job_id, {})
+        row_state.update({"values": tuple(normalized_values), "tag": tag})
+        if meta:
+            row_state.update(meta)
+        self.upload_queue_state[job_id] = row_state
+        self.upload_job_rows[job_id] = job_id
+
+        tags = (tag,) if tag else ()
+        for tree in self._iter_queue_trees():
+            if tree.exists(job_id):
+                tree.item(job_id, values=tuple(normalized_values), tags=tags)
+            else:
+                tree.insert("", tk.END, iid=job_id, values=tuple(normalized_values), tags=tags)
+
+    def _remove_queue_row(self, job_id: str):
+        """Remove a queue row from all queue views."""
+        if not job_id:
+            return
+
+        for tree in self._iter_queue_trees():
+            try:
+                if tree.exists(job_id):
+                    tree.delete(job_id)
+            except Exception:
+                pass
+
+        self.upload_queue_state.pop(job_id, None)
+        self.upload_job_rows.pop(job_id, None)
+
+    def _ensure_queue_rows_for_pending_jobs(self):
+        """Ensure any pending jobs in the manager are visible in the queue Treeview."""
+        if not self.upload_manager:
+            return
+
+        for job in self.upload_manager.get_all_jobs() or []:
+            if job.status in {UploadStatus.COMPLETED, UploadStatus.FAILED, UploadStatus.CANCELLED}:
+                continue
+            if job.job_id in self.upload_job_rows:
+                continue
+
+            video_name = Path(job.video_path).name
+            targets = UPLOAD_PLATFORM_DISPLAY.get(job.platform, job.platform.title())
+            retries = f"{job.retry_count}/{job.max_retries}"
+            progress = f"{(job.progress.percentage or 0.0):.1f}%"
+            self._upsert_queue_row(
+                job.job_id,
+                (video_name, targets, "Queued", retries, progress),
+                meta={"video_path": job.video_path, "platform": job.platform},
+            )
+
+    def _open_queue_popout(self):
+        """Open a detachable window showing the upload queue."""
+        if self.upload_queue_popout_window is not None and self.upload_queue_popout_window.winfo_exists():
+            self.upload_queue_popout_window.lift()
+            return
+
+        window = tk.Toplevel(self.root)
+        window.title("Upload Queue")
+        window.geometry("1100x500")
+        window.minsize(700, 300)
+
+        window.columnconfigure(0, weight=1)
+        window.rowconfigure(0, weight=1)
+
+        columns = ("video", "targets", "next_action", "retries", "progress")
+        tree = ttk.Treeview(window, columns=columns, show="headings", selectmode="extended")
+        tree.heading("video", text="Video")
+        tree.heading("targets", text="Targets")
+        tree.heading("next_action", text="Next Action")
+        tree.heading("retries", text="Retries")
+        tree.heading("progress", text="Progress")
+
+        tree.column("video", width=320, stretch=True)
+        tree.column("targets", width=160, stretch=False)
+        tree.column("next_action", width=280, stretch=True)
+        tree.column("retries", width=90, anchor="center", stretch=False)
+        tree.column("progress", width=120, anchor="center", stretch=False)
+
+        tree.grid(row=0, column=0, sticky="nsew")
+
+        scroll_y = ttk.Scrollbar(window, orient=tk.VERTICAL, command=tree.yview)
+        scroll_y.grid(row=0, column=1, sticky="ns")
+        scroll_x = ttk.Scrollbar(window, orient=tk.HORIZONTAL, command=tree.xview)
+        scroll_x.grid(row=1, column=0, sticky="ew")
+        tree.configure(yscrollcommand=scroll_y.set, xscrollcommand=scroll_x.set)
+
+        tree.tag_configure("completed", foreground="#2e7d32")
+        tree.tag_configure("failed", foreground="#c62828")
+        tree.tag_configure("running", foreground="#1a73e8")
+
+        self.upload_queue_popout_window = window
+        self.upload_queue_popout_tree = tree
+
+        # Populate from current state
+        for job_id, state in self.upload_queue_state.items():
+            values = state.get("values")
+            tag = state.get("tag")
+            tags = (tag,) if tag else ()
+            try:
+                tree.insert("", tk.END, iid=job_id, values=values, tags=tags)
+            except Exception:
+                continue
+
+        def _on_close():
+            try:
+                if self.upload_queue_popout_tree is not None:
+                    self.upload_queue_popout_tree.destroy()
+            except Exception:
+                pass
+            self.upload_queue_popout_tree = None
+            self.upload_queue_popout_window = None
+            window.destroy()
+
+        window.protocol("WM_DELETE_WINDOW", _on_close)
+
     def _enqueue_selected_videos(self):
         """Create upload jobs for the selected files and platforms."""
         if not self.upload_manager:
@@ -4236,7 +4343,10 @@ Note: Page tokens have specific expiration policies."""
             messagebox.showerror("Queue errors", "\n".join(errors))
 
     def _queue_video_for_platforms(self, file_path, platforms, upload_settings):
-        """Create UI rows and UploadManager jobs for a video."""
+        """Create UploadManager jobs for a video and add them to the session queue UI."""
+        if not self.upload_manager:
+            raise RuntimeError("Upload manager not initialized")
+
         resolved_path = Path(file_path).expanduser().resolve()
         if not resolved_path.exists():
             raise FileNotFoundError(f"File not found: {resolved_path}")
@@ -4245,22 +4355,6 @@ Note: Page tokens have specific expiration policies."""
         base_caption = self.caption_var.get().strip() or title
         base_tags = self._parse_hashtags(self.hashtags_var.get())
         base_schedule_datetime = self.schedule_datetime_var.get().strip()
-
-        parent_id = self.upload_queue_tree.insert(
-            "",
-            tk.END,
-            text=resolved_path.name,
-            values=(
-                ", ".join(UPLOAD_PLATFORM_DISPLAY[p] for p in platforms),
-                "Queued",
-                "0",
-                "0%",
-            )
-        )
-        self.upload_queue_groups[parent_id] = {
-            "file": str(resolved_path),
-            "platforms": {},
-        }
 
         for platform in platforms:
             override = self.upload_override_vars.get(platform, {})
@@ -4276,7 +4370,6 @@ Note: Page tokens have specific expiration policies."""
                     tags = override_tags
                 schedule_datetime_str = override["schedule"].get().strip()
 
-            # Convert datetime string to datetime object
             schedule_time = None
             if schedule_datetime_str:
                 try:
@@ -4285,6 +4378,12 @@ Note: Page tokens have specific expiration policies."""
                     self.add_log(f"Invalid schedule datetime: {schedule_datetime_str}", level="warning")
 
             platform_config = upload_settings.get(platform, {})
+            metadata = {
+                "subreddit": subreddit,
+                "is_compilation": is_compilation,
+                "scheduled_for": schedule_time.isoformat() if schedule_time else None,
+            }
+
             job = self.upload_manager.create_job(
                 platform=platform,
                 video_path=str(resolved_path),
@@ -4292,43 +4391,24 @@ Note: Page tokens have specific expiration policies."""
                 description=caption,
                 tags=tags,
                 visibility=platform_config.get("visibility"),
-                metadata={
-                    "subreddit": subreddit,
-                    "is_compilation": is_compilation,
-                }
+                metadata=metadata,
             )
-            
-            # Set schedule_time on the job
+
             if schedule_time:
                 job.schedule_time = schedule_time
-                scheduled_str = f"Scheduled for {schedule_time.strftime('%Y-%m-%d %H:%M')}"
+                next_action = f"Scheduled ({schedule_time.strftime('%Y-%m-%d %H:%M')})"
             else:
-                scheduled_str = "Queued"
-            
-            child_id = self.upload_queue_tree.insert(
-                parent_id,
-                tk.END,
-                text=f"→ {UPLOAD_PLATFORM_DISPLAY[platform]}",
-                values=(
-                    "",
-                    scheduled_str,
-                    f"0/{job.max_retries}",
-                    "0%",
-                )
+                next_action = "Queued"
+
+            targets = UPLOAD_PLATFORM_DISPLAY.get(platform, platform.title())
+            retries = f"0/{job.max_retries}"
+            self._upsert_queue_row(
+                job.job_id,
+                (resolved_path.name, targets, next_action, retries, "0.0%"),
+                meta={"video_path": str(resolved_path), "platform": platform},
             )
-            self.upload_queue_groups[parent_id]["platforms"][platform] = {
-                "job_id": job.job_id,
-                "item": child_id,
-            }
-            self.upload_job_rows[job.job_id] = {
-                "parent": parent_id,
-                "item": child_id,
-                "platform": platform,
-            }
 
             self.upload_manager.queue_job(job)
-
-        self._update_parent_summary(parent_id)
 
     def _build_job_title(self, base_title, platform):
         """Return a platform-appropriate title string."""
@@ -4385,39 +4465,28 @@ Note: Page tokens have specific expiration policies."""
         )
 
     def _remove_selected_queue_items(self):
-        """Remove selected queue entries and cancel their jobs."""
+        """Remove selected session queue entries.
+
+        This permanently deletes the jobs from the UploadManager session so they
+        will not be uploaded or re-queued.
+        """
         selection = self.upload_queue_tree.selection()
         if not selection:
             return
 
-        for item_id in selection:
-            if item_id in self.upload_queue_groups:
-                group = self.upload_queue_groups.pop(item_id)
-                for platform_data in group.get("platforms", {}).values():
-                    self._cancel_job_by_id(platform_data.get("job_id"))
-                self.upload_queue_tree.delete(item_id)
-            else:
-                job_id = None
-                parent_id = None
-                platform = None
-                for known_job_id, info in list(self.upload_job_rows.items()):
-                    if info["item"] == item_id:
-                        job_id = known_job_id
-                        parent_id = info["parent"]
-                        platform = info["platform"]
-                        break
-                if job_id:
-                    self._cancel_job_by_id(job_id)
-                    self.upload_queue_tree.delete(item_id)
-                    self.upload_job_rows.pop(job_id, None)
-                    group = self.upload_queue_groups.get(parent_id)
-                    if group:
-                        group["platforms"].pop(platform, None)
-                        if not group["platforms"]:
-                            self.upload_queue_groups.pop(parent_id, None)
-                            self.upload_queue_tree.delete(parent_id)
-                        else:
-                            self._update_parent_summary(parent_id)
+        if not self.upload_manager:
+            return
+
+        for job_id in selection:
+            try:
+                remove_method = getattr(self.upload_manager, "remove_job", None)
+                if remove_method:
+                    remove_method(job_id)
+            except Exception as exc:  # pylint: disable=broad-except
+                self.add_log(f"Failed to remove job {job_id}: {exc}", level="warning")
+
+            self._remove_queue_row(job_id)
+
         self.remove_from_queue_btn.config(state=tk.DISABLED)
 
     def _cancel_job_by_id(self, job_id):
@@ -4466,20 +4535,12 @@ Note: Page tokens have specific expiration policies."""
         except Exception as e:
             self.add_log(f"Error logging manager state before start: {e}", level="warning")
         
-        # Reset cancelled jobs to pending and re-queue them BEFORE starting workers
-        # This ensures that cancelled jobs from previous sessions are processed
+        # Ensure pending jobs are visible in the queue before starting workers
         try:
-            reset_count = 0
-            if hasattr(self.upload_manager, 'reset_cancelled_jobs'):
-                reset_count = self.upload_manager.reset_cancelled_jobs()
-                self.add_log(f"Reset {reset_count} cancelled jobs to pending and re-queued them", level="info")
-                
-                # Log updated state after reset
-                self.add_log(f"Manager queue size after reset: {self.upload_manager.job_queue.qsize()}", level="info")
-                self.add_log(f"Manager cancelled jobs set size after reset: {len(self.upload_manager.cancelled_jobs)} jobs", level="info")
-        except Exception as e:
-            self.add_log(f"Error resetting cancelled jobs: {e}", level="warning")
-        
+            self._ensure_queue_rows_for_pending_jobs()
+        except Exception as exc:  # pylint: disable=broad-except
+            self.add_log(f"Failed to sync pending jobs into queue view: {exc}", level="warning")
+
         # Call manager start
         self.upload_manager.start_workers(num_workers=workers)
         
@@ -4591,28 +4652,24 @@ Note: Page tokens have specific expiration policies."""
             self.upload_log_text_widget.configure(state="disabled")
 
     def _clear_upload_history(self):
-        """Remove upload history and reset UI state."""
-        if not messagebox.askyesno("Clear history", "Clear the upload queue and history?"):
+        """Clear the persistent upload history file."""
+        if not messagebox.askyesno(
+            "Clear history",
+            "Clear upload history?\n\nThis does not affect the current session queue.",
+        ):
             return
+
         if self.upload_manager and hasattr(self.upload_manager, "clear_history"):
             try:
                 self.upload_manager.clear_history()
             except Exception as exc:  # pylint: disable=broad-except
                 self.add_log(f"Failed to clear upload history: {exc}", level="warning")
-        for item in self.upload_queue_tree.get_children():
-            self.upload_queue_tree.delete(item)
-        self.upload_queue_groups.clear()
-        self.upload_job_rows.clear()
-        self.upload_history_log.clear()
 
         if self.upload_history_tree:
             for item in self.upload_history_tree.get_children():
                 self.upload_history_tree.delete(item)
-        self.upload_history_summary_var.set("Showing 0 jobs")
 
-        for platform in UPLOAD_PLATFORM_ORDER:
-            self._update_platform_progress(platform, 0)
-            self._set_platform_badge(platform, "")
+        self.upload_history_summary_var.set("Showing 0 entries")
         self.status_bar.config(text="Upload history cleared")
 
     def _sync_settings_module(self):
@@ -4642,12 +4699,11 @@ Note: Page tokens have specific expiration policies."""
         """Instantiate the upload manager and attach callbacks."""
         try:
             upload_settings = self._get_upload_settings_for_ui()
-            storage_path = BASE_DIR / "data" / "upload_history.json"
-            storage_path.parent.mkdir(parents=True, exist_ok=True)
+            storage_path = BASE_DIR / "upload_history.json"
             self.upload_manager = UploadManager(upload_settings, storage_path=str(storage_path))
             self.upload_manager.add_event_callback(self._on_upload_event)
             self.add_log("Upload manager initialized", level="info")
-            self._refresh_upload_history_view(from_disk=False)
+            self._refresh_upload_history_view(from_disk=True)
         except Exception as exc:  # pylint: disable=broad-except
             self.upload_manager = None
             self.add_log(f"Failed to initialize UploadManager: {exc}", level="error")
@@ -5018,111 +5074,195 @@ Note: Page tokens have specific expiration policies."""
 
     def _handle_upload_event(self, event):
         """Update UI components based on an upload event."""
+        event_type = event.event_type
         platform = event.platform
         platform_name = UPLOAD_PLATFORM_DISPLAY.get(platform, platform.title())
-        job_info = self.upload_job_rows.get(event.job_id)
+
+        data = event.data if isinstance(event.data, dict) else {}
+        job_snapshot = data.get("job") if isinstance(data.get("job"), dict) else None
+        history_entry = data.get("history_entry") if isinstance(data.get("history_entry"), dict) else None
+
         job = self.upload_manager.get_job(event.job_id) if self.upload_manager else None
-        event_type = event.event_type
+
+        # Ensure a queue row exists for this job id (fixes blank queue + enables real-time updates)
+        if event.job_id and event.job_id not in self.upload_job_rows:
+            video_path = None
+            retry_count = 0
+            max_retries = 0
+            progress_pct = 0.0
+
+            if job is not None:
+                video_path = getattr(job, "video_path", None)
+                retry_count = getattr(job, "retry_count", 0)
+                max_retries = getattr(job, "max_retries", 0)
+                progress_pct = getattr(getattr(job, "progress", None), "percentage", 0.0) or 0.0
+            elif job_snapshot is not None:
+                video_path = job_snapshot.get("video_path")
+                retry_count = int(job_snapshot.get("retry_count") or 0)
+                max_retries = int(job_snapshot.get("max_retries") or 0)
+                progress_pct = float((job_snapshot.get("progress") or {}).get("percentage") or 0.0)
+                platform = job_snapshot.get("platform") or platform
+                platform_name = UPLOAD_PLATFORM_DISPLAY.get(platform, platform.title())
+
+            if video_path:
+                video_name = Path(video_path).name
+                targets = UPLOAD_PLATFORM_DISPLAY.get(platform, platform.title())
+                retries = f"{retry_count}/{max_retries or '?'}"
+                self._upsert_queue_row(
+                    event.job_id,
+                    (video_name, targets, "Queued", retries, f"{progress_pct:.1f}%"),
+                    meta={"video_path": video_path, "platform": platform},
+                )
+
+        message = None
 
         if event_type == "job_queued":
             self._update_queue_child(event.job_id, next_action="Queued")
             self._set_platform_badge(platform, "Queued", "#1a73e8")
-            self._append_upload_log(f"{platform_name}: job queued")
-            return
+            message = "Job queued"
 
-        if not job_info:
-            if event_type in {"job_completed", "upload_complete", "job_failed", "quota_exceeded", "job_cancelled"}:
-                self._on_job_finalized(event.job_id)
-            self._append_upload_log(f"{platform_name}: {event_type}")
-            return
-
-        message = None
-        if event_type == "auth_start":
+        elif event_type == "auth_start":
             self._set_platform_badge(platform, "Authenticating…", "#1a73e8")
-            self._update_platform_progress(platform, 0, f"Authenticating")
+            self._update_platform_progress(platform, 0, "Authenticating")
             self._update_queue_child(event.job_id, next_action="Authenticating", tag="running")
             message = "Authentication started"
+
         elif event_type == "auth_success":
             self._set_platform_badge(platform, "Authenticated", "#2e7d32")
             self._update_platform_progress(platform, 0, "Authenticated")
+            self._update_queue_child(event.job_id, next_action="Authenticated", tag="running")
             message = "Authentication succeeded"
+
         elif event_type == "preparing":
             self._update_queue_child(event.job_id, next_action="Preparing", tag="running")
             self._update_platform_progress(platform, 0, "Preparing")
             message = "Preparing upload"
+
         elif event_type == "upload_start":
             self._set_platform_badge(platform, "Uploading", "#1a73e8")
             self._update_queue_child(event.job_id, next_action="Uploading", tag="running")
             self._update_platform_progress(platform, 0, "Uploading")
             message = "Upload started"
+
         elif event_type == "progress":
-            percentage = event.data.get("percentage")
-            if percentage is None and job:
-                percentage = job.progress.percentage
+            percentage = data.get("percentage")
+            if percentage is None and job is not None:
+                percentage = getattr(getattr(job, "progress", None), "percentage", 0.0)
             if percentage is None:
                 percentage = 0.0
-            self._update_queue_child(event.job_id, progress=f"{percentage:.1f}%", next_action="Uploading", tag="running")
+            try:
+                percentage = float(percentage)
+            except (TypeError, ValueError):
+                percentage = 0.0
+
+            self._update_queue_child(
+                event.job_id,
+                progress=f"{percentage:.1f}%",
+                next_action="Uploading",
+                tag="running",
+            )
             self._update_platform_progress(platform, percentage, f"Uploading ({percentage:.1f}%)")
             message = f"Progress {percentage:.1f}%"
+
         elif event_type == "processing":
-            note = event.data.get("message", "Processing")
+            note = data.get("message", "Processing")
             self._update_queue_child(event.job_id, next_action=note, tag="running")
             self._update_platform_progress(platform, 0, note)
             message = note
+
         elif event_type == "retry":
-            retry_count = event.data.get("retry_count") or (job.retry_count if job else 0)
-            max_retries = event.data.get("max_retries") or (job.max_retries if job else "?")
+            retry_count = data.get("retry_count")
+            max_retries = data.get("max_retries")
+            if job is not None:
+                retry_count = retry_count if retry_count is not None else getattr(job, "retry_count", 0)
+                max_retries = max_retries if max_retries is not None else getattr(job, "max_retries", "?")
+
             self._set_platform_badge(platform, "Retrying", "#f9a825")
-            self._update_queue_child(event.job_id, next_action="Retrying", retry=f"{retry_count}/{max_retries}", tag="running")
+            self._update_queue_child(
+                event.job_id,
+                next_action="Retrying",
+                retry=f"{retry_count}/{max_retries}",
+                tag="running",
+            )
             self._update_platform_progress(platform, 0, f"Retrying ({retry_count}/{max_retries})")
             message = f"Retry {retry_count}/{max_retries}"
+
         elif event_type in {"job_completed", "upload_complete"}:
             self._set_platform_badge(platform, "Completed", "#2e7d32")
-            self._update_queue_child(event.job_id, next_action="Completed", progress="100%", tag="completed")
+            self._update_queue_child(event.job_id, next_action="Completed", progress="100.0%", tag="completed")
             self._update_platform_progress(platform, 100, "Completed")
             message = "Upload completed"
+
         elif event_type in {"job_failed", "quota_exceeded"}:
-            error_text = event.data.get("error") or "Upload failed"
+            error_text = data.get("error") or "Upload failed"
             self._set_platform_badge(platform, "Failed", "#c62828")
             self._update_queue_child(event.job_id, next_action=f"Failed: {error_text}", tag="failed")
             self._update_platform_progress(platform, 0, "Failed")
             message = error_text
+
         elif event_type == "job_cancelled":
             self._set_platform_badge(platform, "Cancelled", "#757575")
             self._update_queue_child(event.job_id, next_action="Cancelled", tag="failed")
             self._update_platform_progress(platform, 0, "Cancelled")
             message = "Upload cancelled"
-        else:
-            message = event_type.replace("_", " ").title()
-            self._append_upload_log(f"{platform_name}: {message}")
-            return
 
         if message:
             self._append_upload_log(f"{platform_name}: {message}")
             self.status_bar.config(text=f"{platform_name}: {message}")
 
-        if event_type in {"job_completed", "upload_complete", "job_failed", "quota_exceeded", "job_cancelled"}:
-            self._on_job_finalized(event.job_id)
+        # Finalize: move to history and remove from session queue
+        if event_type in {"job_completed", "upload_complete", "job_failed", "quota_exceeded"}:
+            if history_entry:
+                self._upsert_history_entry(history_entry)
+            else:
+                self._refresh_upload_history_view(from_disk=True)
+
+            # Remove from queue after a short delay so the user can see the final state.
+            self.root.after(1200, lambda jid=event.job_id: self._remove_queue_row(jid))
+
+            # If the session queue is empty, re-enable controls.
+            def _maybe_finish():
+                if not self.upload_queue_state:
+                    try:
+                        self.upload_stop_btn.config(state=tk.DISABLED)
+                        self.upload_start_btn.config(state=tk.NORMAL)
+                        self.status_bar.config(text="Uploads complete")
+                    except Exception:
+                        pass
+
+            self.root.after(1300, _maybe_finish)
 
     def _update_queue_child(self, job_id, next_action=None, retry=None, progress=None, tag=None):
-        """Update a child queue row and recompute its parent summary."""
-        info = self.upload_job_rows.get(job_id)
-        if not info:
+        """Update a queue row.
+
+        Column mapping (values):
+        0=Video | 1=Targets | 2=Next Action | 3=Retries | 4=Progress
+        """
+        if not job_id:
             return
-        item_id = info["item"]
-        values = list(self.upload_queue_tree.item(item_id, "values"))
-        while len(values) < 4:
+
+        state = self.upload_queue_state.get(job_id, {})
+        values = list(state.get("values") or [])
+        if not values:
+            for tree in self._iter_queue_trees():
+                try:
+                    if tree.exists(job_id):
+                        values = list(tree.item(job_id, "values") or [])
+                        break
+                except Exception:
+                    continue
+
+        while len(values) < 5:
             values.append("")
+
         if next_action is not None:
-            values[1] = next_action
+            values[2] = next_action
         if retry is not None:
-            values[2] = retry
+            values[3] = retry
         if progress is not None:
-            values[3] = progress
-        self.upload_queue_tree.item(item_id, values=values)
-        if tag:
-            self.upload_queue_tree.item(item_id, tags=(tag,))
-        self._update_parent_summary(info["parent"])
+            values[4] = progress
+
+        self._upsert_queue_row(job_id, tuple(values), tag=tag)
 
     # ==================== DIAGNOSTICS TAB ====================
 
@@ -8375,7 +8515,11 @@ Note: Page tokens have specific expiration policies."""
         self._scan_all_sources()
 
     def _enqueue_selected_videos(self):
-        """Add selected videos from the new tree to upload queue."""
+        """Add selected videos from the Available Videos table to the session upload queue."""
+        if not self.upload_manager:
+            messagebox.showwarning("Upload Manager", "Upload manager is not initialized.")
+            return
+
         selected_items = self.upload_videos_tree.selection()
         if not selected_items:
             messagebox.showwarning("No Selection", "Please select videos to add to the queue.")
@@ -8383,31 +8527,44 @@ Note: Page tokens have specific expiration policies."""
 
         selected_paths = []
         for item_id in selected_items:
-            if hasattr(self, '_video_file_paths') and item_id in self._video_file_paths:
-                video_path = self._video_file_paths[item_id]
-                selected_paths.append(video_path)
+            if hasattr(self, "_video_file_paths") and item_id in self._video_file_paths:
+                selected_paths.append(self._video_file_paths[item_id])
 
         if not selected_paths:
             messagebox.showwarning("No Paths", "Could not get video paths from selection.")
             return
 
-        upload_settings = self._get_upload_settings_for_ui()
-        enabled_platforms = []
-        for platform in UPLOAD_PLATFORM_ORDER:
-            platform_settings = upload_settings.get(platform, {})
-            if platform_settings.get("enabled", False):
-                enabled_platforms.append(platform)
-
-        if not enabled_platforms:
-            messagebox.showwarning("No Platforms", "No upload platforms are enabled. Please enable at least one platform.")
+        selected_platforms = [platform for platform, var in self.upload_platform_vars.items() if var.get()]
+        if not selected_platforms:
+            messagebox.showwarning("No Platforms", "Select at least one target platform.")
             return
 
-        # Create queue entries for selected videos
-        for video_path in selected_paths:
-            video_name = Path(video_path).name
-            self._queue_video_for_platforms(video_path, enabled_platforms, {})
+        for platform in selected_platforms:
+            if not self._validate_override(platform):
+                messagebox.showerror(
+                    "Invalid override",
+                    f"Fix the override settings for {UPLOAD_PLATFORM_DISPLAY[platform]} before queuing.",
+                )
+                return
 
-        messagebox.showinfo("Added to Queue", f"Added {len(selected_paths)} video(s) to the upload queue.")
+        upload_settings = self._get_upload_settings_for_ui()
+
+        queued_count = 0
+        errors = []
+        for video_path in selected_paths:
+            try:
+                self._queue_video_for_platforms(video_path, selected_platforms, upload_settings)
+                queued_count += 1
+            except Exception as exc:  # pylint: disable=broad-except
+                self.add_log(f"Failed to queue {video_path}: {exc}", level="error")
+                errors.append(f"{Path(video_path).name}: {exc}")
+
+        if errors:
+            messagebox.showerror("Queue errors", "\n".join(errors))
+
+        if queued_count:
+            self.status_bar.config(text=f"Queued {queued_count} video(s) for upload")
+            messagebox.showinfo("Added to Queue", f"Added {queued_count} video(s) to the upload queue.")
 
     def _auto_generate_hashtags(self):
         """Auto-generate hashtags for upload."""
@@ -8424,18 +8581,14 @@ Note: Page tokens have specific expiration policies."""
                     video_path = self._video_file_paths[item_id]
                     selected_paths.append(video_path)
         else:
-            # Fallback to old queue selection
+            # Fallback to queue selection
             queue_selection = self.upload_queue_tree.selection()
             if queue_selection:
-                item_id = queue_selection[0]
-                if item_id in self.upload_queue_groups:
-                    selected_paths.append(self.upload_queue_groups[item_id]["file"])
-                else:
-                    for group_id, group in self.upload_queue_groups.items():
-                        for data in group.get("platforms", {}).values():
-                            if data.get("item") == item_id:
-                                selected_paths.append(group["file"])
-                                break
+                job_id = queue_selection[0]
+                state = self.upload_queue_state.get(job_id, {})
+                video_path = state.get("video_path")
+                if video_path:
+                    selected_paths.append(video_path)
 
         topic_tags = []
         for path in selected_paths:

@@ -21,57 +21,60 @@ from uploads.facebook import FacebookAdapter
 
 
 class UploadManager:
-    """
-    Manages video uploads across multiple platforms.
-    
+    """Manages video uploads across multiple platforms.
+
+    This manager keeps the *current upload session* in memory only (jobs dict + queue).
+    Completed/failed uploads are appended to a persistent history file.
+
     Features:
     - Queue-based job management
     - Multi-threaded uploads
-    - Status tracking and history
     - Event emission for UI/CLI updates
-    - Persistent job storage
+    - Persistent upload history (success/failed only)
     """
-    
+
     ADAPTERS = {
         "youtube": YouTubeAdapter,
         "tiktok": TikTokAdapter,
         "instagram": InstagramAdapter,
-        "facebook": FacebookAdapter
+        "facebook": FacebookAdapter,
     }
-    
-    def __init__(self, config: Dict[str, Any], storage_path: str = "data/upload_history.json"):
-        """
-        Initialize upload manager.
-        
+
+    def __init__(self, config: Dict[str, Any], storage_path: str = "upload_history.json"):
+        """Initialize upload manager.
+
         Args:
             config: Upload configuration (from UploadConfig)
-            storage_path: Path to store upload history
+            storage_path: Path to store persistent upload history entries
         """
         self.config = config
         self.storage_path = Path(storage_path)
-        self.storage_path.parent.mkdir(parents=True, exist_ok=True)
-        
-        # Job management
+        if self.storage_path.parent:
+            self.storage_path.parent.mkdir(parents=True, exist_ok=True)
+
+        self.history_lock = Lock()
+
+        # Job management (session-only)
         self.jobs: Dict[str, UploadJob] = {}
         self.job_queue: Queue = Queue()
         self.lock = Lock()
         self.cancelled_jobs: set[str] = set()
-        
+
         # Event callbacks
         self.event_callbacks: List[Callable] = []
-        
+
         # Workers
         self.workers: List[Thread] = []
         self.running = False
-        
+
         # Logger for lifecycle debugging
         self.logger = logging.getLogger(__name__)
         self.logger.info("=== UploadManager Lifecycle Debug: Initialized ===")
         self.logger.info(f"Initial jobs dict: {len(self.jobs)} jobs")
         self.logger.info(f"Initial queue size: {self.job_queue.qsize()}")
-        
-        # Load history
-        self._load_history()
+
+        # History is separate from the session queue; do not load jobs from disk.
+        self._ensure_history_file()
     
     def add_event_callback(self, callback: Callable[[UploadEvent], None]):
         """
@@ -220,82 +223,110 @@ class UploadManager:
             job_id=job_id,
             platform=job.platform,
         ))
-        
-        self._save_history()
+
         self.logger.info(f"Cancellation complete for job {job_id}")
         return True
-    
-    def clear_history(self):
-        """Clear persisted job history and drain the queue."""
-        self.logger.info("=== CLEAR HISTORY DEBUG ===")
-        self.logger.info(f"Clearing upload history and draining queue")
-        self.logger.info(f"  Current jobs dict size: {len(self.jobs)} jobs")
-        self.logger.info(f"  Current cancelled jobs set size: {len(self.cancelled_jobs)} jobs")
-        self.logger.info(f"  Current queue size: {self.job_queue.qsize()}")
-        
-        with self.lock:
-            self.jobs.clear()
-            self.cancelled_jobs.clear()
-        
-        drained = True
-        drained_count = 0
-        while drained:
-            try:
-                job_id = self.job_queue.get_nowait()
-                self.job_queue.task_done()
-                drained_count += 1
-                self.logger.info(f"Drained job {job_id} from queue")
-            except Empty:
-                drained = False
-        
-        self.logger.info(f"Drained {drained_count} jobs from queue")
-        self.logger.info(f"After clearing - jobs dict size: {len(self.jobs)} jobs")
-        self.logger.info(f"After clearing - cancelled jobs set size: {len(self.cancelled_jobs)} jobs")
-        self.logger.info(f"After clearing - queue size: {self.job_queue.qsize()}")
-        
-        if self.storage_path.exists():
-            try:
-                self.storage_path.unlink()
-                self.logger.info(f"Removed history file: {self.storage_path}")
-            except Exception:
-                self.logger.warning(f"Failed to remove history file: {self.storage_path}")
-                pass
 
-    def reload_history(self, replace: bool = True) -> int:
-        """Reload persisted upload history from disk.
+    def remove_job(self, job_id: str) -> bool:
+        """Permanently remove a job from the current session.
+
+        This is used by the GUI when a user removes an item from the session queue.
+        The job is removed from the jobs dict and purged from the pending queue.
+        Removed jobs are *not* written to history.
 
         Args:
-            replace: If True, replace the in-memory job list with the contents of the
-                history file. If False, merge jobs from disk into the existing map.
+            job_id: Upload job id
 
         Returns:
-            Number of jobs loaded from disk.
+            True if a job was removed, False otherwise.
         """
-        if not self.storage_path.exists():
-            if replace:
-                with self.lock:
-                    self.jobs.clear()
+        if not job_id:
+            return False
+
+        with self.lock:
+            job = self.jobs.get(job_id)
+            if job:
+                job.status = UploadStatus.CANCELLED
+                self.cancelled_jobs.add(job_id)
+
+        removed_from_queue = self._purge_job_from_queue(job_id)
+
+        removed_from_jobs = False
+        with self.lock:
+            if job_id in self.jobs:
+                self.jobs.pop(job_id, None)
+                self.cancelled_jobs.discard(job_id)
+                removed_from_jobs = True
+
+        if removed_from_jobs or removed_from_queue:
+            self.logger.info(f"Removed job {job_id} from session (queue_removed={removed_from_queue})")
+            return True
+        return False
+
+    def _purge_job_from_queue(self, job_id: str) -> int:
+        """Remove all occurrences of a job id from the pending queue.
+
+        Returns:
+            Number of queue entries removed.
+        """
+        if not job_id:
             return 0
 
+        removed = 0
         try:
-            with open(self.storage_path, "r") as f:
-                data = json.load(f)
-
-            loaded: Dict[str, UploadJob] = {}
-            for job_data in data.get("jobs", []):
-                job = self._job_from_dict(job_data)
-                if job:
-                    loaded[job.job_id] = job
-
-            with self.lock:
-                if replace:
-                    self.jobs.clear()
-                self.jobs.update(loaded)
-
-            return len(loaded)
-
+            with self.job_queue.mutex:
+                original = list(self.job_queue.queue)
+                if not original:
+                    return 0
+                filtered = [item for item in original if item != job_id]
+                removed = len(original) - len(filtered)
+                if removed:
+                    self.job_queue.queue.clear()
+                    self.job_queue.queue.extend(filtered)
+                    # Keep join() from hanging by decrementing unfinished_tasks.
+                    self.job_queue.unfinished_tasks = max(0, self.job_queue.unfinished_tasks - removed)
+                    self.job_queue.all_tasks_done.notify_all()
+                    self.job_queue.not_full.notify_all()
         except Exception:
             return 0
+
+        return removed
+
+    def _remove_session_job(self, job_id: str):
+        """Remove a job from the in-memory session map."""
+        if not job_id:
+            return
+        with self.lock:
+            self.jobs.pop(job_id, None)
+            self.cancelled_jobs.discard(job_id)
+
+    def clear_history(self):
+        """Clear the persistent upload history file.
+
+        This does *not* affect the current in-memory session queue.
+        """
+        self.logger.info("=== CLEAR HISTORY DEBUG ===")
+        self.logger.info("Clearing persistent upload history")
+
+        with self.history_lock:
+            try:
+                if self.storage_path.exists():
+                    self.storage_path.unlink()
+                self._ensure_history_file()
+            except Exception as exc:  # pylint: disable=broad-except
+                self.logger.warning(f"Failed to clear history file {self.storage_path}: {exc}")
+
+    def reload_history(self, replace: bool = True) -> int:
+        """Reload persisted upload history entries from disk.
+
+        Args:
+            replace: Deprecated (kept for backward compatibility).
+
+        Returns:
+            Number of history entries loaded from disk.
+        """
+        _ = replace
+        return len(self.get_history_entries())
 
     def get_job(self, job_id: str) -> Optional[UploadJob]:
         """
@@ -353,12 +384,9 @@ class UploadManager:
         Returns:
             Number of jobs that were reset
         """
-        self.logger.info("=== RESET CANCELLED JOBS DEBUG ===")
-        self.logger.info(f"Looking for cancelled jobs to reset")
-        self.logger.info(f"  Jobs dict size: {len(self.jobs)} jobs")
-        self.logger.info(f"  Cancelled jobs set size: {len(self.cancelled_jobs)} jobs")
-        self.logger.info(f"  Queue size before reset: {self.job_queue.qsize()}")
-        
+        self.logger.info("reset_cancelled_jobs() is deprecated; cancelled jobs are not auto-reset.")
+        return 0
+
         reset_count = 0
         skipped_count = 0
         
@@ -584,9 +612,6 @@ class UploadManager:
                 # Process job (will check running flag internally)
                 self._process_job(job)
 
-                # Save history after each job
-                self._save_history()
-
             except Exception as e:
                 # Worker should never crash; move on to next job
                 self.logger.error(f"Worker {worker_name}: Error processing job {job_id}: {e}")
@@ -670,15 +695,22 @@ class UploadManager:
             self.logger.info(f"Job {job.job_id} completed successfully")
             job.mark_completed(
                 platform_id=result["platform_id"],
-                platform_url=result["platform_url"]
+                platform_url=result["platform_url"],
             )
-            
+
+            history_entry = self.append_history_entry(self._build_history_entry_for_job(job))
+            event_data = dict(result or {})
+            event_data["job"] = job.to_dict()
+            event_data["history_entry"] = history_entry
+
             self._emit_event(UploadEvent(
                 event_type="job_completed",
                 job_id=job.job_id,
                 platform=job.platform,
-                data=result
+                data=event_data,
             ))
+
+            self._remove_session_job(job.job_id)
             
         except UploadException as e:
             # Check if we were stopped
@@ -699,18 +731,25 @@ class UploadManager:
             self.logger.error(f"  Job state: id={job.job_id}, platform={job.platform}, status={job.status.value}")
             self.logger.error(f"  Video path: {job.video_path}")
             job.mark_failed(str(e), e.category)
-            
+
+            history_entry = self.append_history_entry(self._build_history_entry_for_job(job))
+            event_data = {
+                "error": str(e),
+                "category": e.category.value,
+                "full_error": repr(e),
+                "job_status_before_failure": job.status.value if job else "unknown",
+                "job": job.to_dict(),
+                "history_entry": history_entry,
+            }
+
             self._emit_event(UploadEvent(
                 event_type="job_failed",
                 job_id=job.job_id,
                 platform=job.platform,
-                data={
-                    "error": str(e),
-                    "category": e.category.value,
-                    "full_error": repr(e),
-                    "job_status_before_failure": job.status.value if job else "unknown"
-                }
+                data=event_data,
             ))
+
+            self._remove_session_job(job.job_id)
             
         except Exception as e:
             # Check if we were stopped
@@ -733,117 +772,140 @@ class UploadManager:
             self.logger.error(f"  Video path: {job.video_path}")
             self.logger.exception(f"Full traceback for job {job.job_id}:")
             job.mark_failed(str(e), ErrorCategory.UNKNOWN)
-            
+
+            history_entry = self.append_history_entry(self._build_history_entry_for_job(job))
+            event_data = {
+                "error": str(e),
+                "category": ErrorCategory.UNKNOWN.value,
+                "full_error": repr(e),
+                "error_type": type(e).__name__,
+                "job_status_before_failure": job.status.value if job else "unknown",
+                "job": job.to_dict(),
+                "history_entry": history_entry,
+            }
+
             self._emit_event(UploadEvent(
                 event_type="job_failed",
                 job_id=job.job_id,
                 platform=job.platform,
-                data={
-                    "error": str(e),
-                    "category": ErrorCategory.UNKNOWN.value,
-                    "full_error": repr(e),
-                    "error_type": type(e).__name__,
-                    "job_status_before_failure": job.status.value if job else "unknown"
-                }
+                data=event_data,
             ))
+
+            self._remove_session_job(job.job_id)
         
         self.logger.info(f"=== PROCESS JOB COMPLETE ===")
         self.logger.info(f"Job {job.job_id} final status: {job.status.value}")
     
     def upload_sync(self, job: UploadJob) -> bool:
-        """
-        Upload synchronously without using queue.
-        
-        Args:
-            job: Job to upload
-            
-        Returns:
-            True if successful, False otherwise
-        """
+        """Upload synchronously without using the worker queue."""
         self._process_job(job)
-        self._save_history()
         return job.status == UploadStatus.COMPLETED
-    
-    def _load_history(self):
-        """Load upload history from disk."""
-        if not self.storage_path.exists():
-            return
-        
-        try:
-            with open(self.storage_path, "r") as f:
-                data = json.load(f)
-            
-            # Reconstruct jobs
-            for job_data in data.get("jobs", []):
-                job = self._job_from_dict(job_data)
-                if job:
-                    self.jobs[job.job_id] = job
-                    
-        except Exception:
-            pass  # If history is corrupted, start fresh
-    
-    def _save_history(self):
-        """Save upload history to disk."""
-        try:
-            data = {
+
+    def _ensure_history_file(self):
+        """Create an empty history file if it does not exist."""
+        with self.history_lock:
+            if self.storage_path.exists():
+                return
+            payload = {
+                "version": 1,
                 "last_updated": datetime.now().isoformat(),
-                "jobs": [job.to_dict() for job in self.jobs.values()]
+                "entries": [],
             }
-            
-            with open(self.storage_path, "w") as f:
-                json.dump(data, f, indent=2)
-                
-        except Exception:
-            pass  # Non-critical error
-    
-    def _job_from_dict(self, data: Dict) -> Optional[UploadJob]:
-        """Reconstruct UploadJob from dictionary."""
+            self._write_history_payload(payload)
+
+    def _read_history_payload(self) -> Dict[str, Any]:
+        """Read the history JSON file, returning a normalized payload."""
+        payload = {
+            "version": 1,
+            "last_updated": datetime.now().isoformat(),
+            "entries": [],
+        }
+
+        if not self.storage_path.exists():
+            return payload
+
         try:
-            from uploads.models import UploadProgress
-            
-            job = UploadJob(
-                job_id=data["job_id"],
-                platform=data["platform"],
-                video_path=data["video_path"],
-                title=data["title"],
-                description=data["description"],
-                tags=data.get("tags", []),
-                visibility=data.get("visibility", "private"),
-                metadata=data.get("metadata", {}),
-                max_retries=data.get("max_retries", 3)
-            )
-            
-            job.status = UploadStatus(data["status"])
-            job.retry_count = data.get("retry_count", 0)
-            job.error_message = data.get("error_message")
-            
-            if data.get("error_category"):
-                job.error_category = ErrorCategory(data["error_category"])
-            
-            # Restore progress
-            progress_data = data.get("progress", {})
-            job.progress.bytes_uploaded = progress_data.get("bytes_uploaded", 0)
-            job.progress.bytes_total = progress_data.get("bytes_total", 0)
-            job.progress.percentage = progress_data.get("percentage", 0)
-            job.progress.status_message = progress_data.get("status_message", "")
-            
-            # Restore timestamps
-            if data.get("created_at"):
-                job.created_at = datetime.fromisoformat(data["created_at"])
-            if data.get("updated_at"):
-                job.updated_at = datetime.fromisoformat(data["updated_at"])
-            if data.get("completed_at"):
-                job.completed_at = datetime.fromisoformat(data["completed_at"])
-            if data.get("schedule_time"):
-                job.schedule_time = datetime.fromisoformat(data["schedule_time"])
-            
-            job.platform_id = data.get("platform_id")
-            job.platform_url = data.get("platform_url")
-            
-            return job
-            
+            with open(self.storage_path, "r", encoding="utf-8") as handle:
+                data = json.load(handle)
+            if isinstance(data, dict):
+                payload.update({k: v for k, v in data.items() if k in {"version", "last_updated", "entries"}})
+            if not isinstance(payload.get("entries"), list):
+                payload["entries"] = []
         except Exception:
-            return None
+            return payload
+
+        return payload
+
+    def _write_history_payload(self, payload: Dict[str, Any]):
+        """Persist history payload atomically."""
+        tmp_path = self.storage_path.with_suffix(self.storage_path.suffix + ".tmp")
+        backup_path = self.storage_path.with_suffix(self.storage_path.suffix + ".backup")
+
+        payload = dict(payload or {})
+        payload.setdefault("version", 1)
+        payload["last_updated"] = datetime.now().isoformat()
+        payload.setdefault("entries", [])
+
+        try:
+            if self.storage_path.exists():
+                try:
+                    backup_path.write_text(self.storage_path.read_text(encoding="utf-8"), encoding="utf-8")
+                except Exception:
+                    pass
+
+            tmp_path.write_text(json.dumps(payload, indent=2), encoding="utf-8")
+            tmp_path.replace(self.storage_path)
+        finally:
+            try:
+                if tmp_path.exists():
+                    tmp_path.unlink()
+            except Exception:
+                pass
+
+    def get_history_entries(self, limit: Optional[int] = None) -> List[Dict[str, Any]]:
+        """Return persisted upload history entries."""
+        with self.history_lock:
+            payload = self._read_history_payload()
+        entries = list(payload.get("entries", []))
+        if limit is not None:
+            return entries[-limit:]
+        return entries
+
+    def append_history_entry(self, entry: Dict[str, Any]) -> Dict[str, Any]:
+        """Append an entry to the history file."""
+        with self.history_lock:
+            payload = self._read_history_payload()
+            entries = payload.setdefault("entries", [])
+            entries.append(entry)
+            self._write_history_payload(payload)
+        return entry
+
+    def _build_history_entry_for_job(self, job: UploadJob) -> Dict[str, Any]:
+        """Convert an UploadJob into a persisted history entry."""
+        scheduled_time = None
+        if getattr(job, "schedule_time", None):
+            scheduled_time = job.schedule_time.isoformat()
+        else:
+            scheduled_time = (job.metadata or {}).get("scheduled_for")
+
+        completed_time = None
+        if getattr(job, "completed_at", None):
+            completed_time = job.completed_at.isoformat()
+        elif getattr(job, "updated_at", None):
+            completed_time = job.updated_at.isoformat()
+
+        status = "success" if job.status == UploadStatus.COMPLETED else "failed"
+
+        return {
+            "id": job.job_id,
+            "video_name": Path(job.video_path).name if getattr(job, "video_path", None) else "",
+            "platform": job.platform,
+            "scheduled_time": scheduled_time,
+            "completed_time": completed_time,
+            "status": status,
+            "platform_url": getattr(job, "platform_url", None),
+            "error": getattr(job, "error_message", None),
+        }
     
     def get_statistics(self) -> Dict[str, Any]:
         """
