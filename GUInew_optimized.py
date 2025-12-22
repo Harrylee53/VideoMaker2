@@ -4466,6 +4466,20 @@ Note: Page tokens have specific expiration policies."""
         except Exception as e:
             self.add_log(f"Error logging manager state before start: {e}", level="warning")
         
+        # Reset cancelled jobs to pending and re-queue them BEFORE starting workers
+        # This ensures that cancelled jobs from previous sessions are processed
+        try:
+            reset_count = 0
+            if hasattr(self.upload_manager, 'reset_cancelled_jobs'):
+                reset_count = self.upload_manager.reset_cancelled_jobs()
+                self.add_log(f"Reset {reset_count} cancelled jobs to pending and re-queued them", level="info")
+                
+                # Log updated state after reset
+                self.add_log(f"Manager queue size after reset: {self.upload_manager.job_queue.qsize()}", level="info")
+                self.add_log(f"Manager cancelled jobs set size after reset: {len(self.upload_manager.cancelled_jobs)} jobs", level="info")
+        except Exception as e:
+            self.add_log(f"Error resetting cancelled jobs: {e}", level="warning")
+        
         # Call manager start
         self.upload_manager.start_workers(num_workers=workers)
         
