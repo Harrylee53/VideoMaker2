@@ -441,8 +441,11 @@ class OptimizedRedditVideoMakerGUI:
         config_frame = ttk.Frame(self.notebook)
         self.notebook.add(config_frame, text="Configuration")
 
-        # Use grid layout to properly position buttons and scrollable content
-        config_frame.grid_rowconfigure(1, weight=1)
+        # Configure grid layout to allow proper expansion
+        # Row 0: buttons (fixed height)
+        # Row 1: credential status (fixed height) 
+        # Row 2: scrollable content (expands to fill remaining space)
+        config_frame.grid_rowconfigure(2, weight=1)  # Only row 2 gets expansion weight
         config_frame.grid_columnconfigure(0, weight=1)
 
         # Control buttons - row 0
@@ -451,7 +454,7 @@ class OptimizedRedditVideoMakerGUI:
         # Credential status badges - row 1 (between buttons and content)
         self._setup_credential_status(config_frame)
 
-        # Create scrollable container - row 2
+        # Create scrollable container - row 2 (expands to fill remaining space)
         container = ttk.Frame(config_frame)
         container.grid(row=2, column=0, sticky="nsew", padx=5, pady=(5, 0))
 
