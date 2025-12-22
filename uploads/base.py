@@ -111,61 +111,89 @@ class BaseUploadAdapter(ABC):
         Raises:
             UploadException: If all retries fail
         """
+        import logging
+        logger = logging.getLogger(__name__)
+        
+        logger.info(f"=== ADAPTER UPLOAD_WITH_RETRY START ===")
+        logger.info(f"Job: {job.job_id} on {job.platform}")
+        logger.info(f"  Status: {job.status.value}")
+        logger.info(f"  Retry count: {job.retry_count}")
+        logger.info(f"  Max retries: {job.max_retries}")
+        logger.info(f"  Can retry: {job.can_retry}")
+        
         last_exception = None
         retry_delay = 1  # Initial delay in seconds
         
         while job.can_retry or job.retry_count == 0:
             # Check if we should stop
             if hasattr(self, '_should_stop') and self._should_stop():
+                logger.warning(f"Stopping job {job.job_id} - _should_stop returned True")
+                logger.warning(f"  self.running: {getattr(self, 'running', 'not set')}")
+                logger.warning(f"  job.status: {job.status.value}")
                 raise UploadException("Upload stopped by user")
+            
+            logger.info(f"Starting attempt for job {job.job_id} (retry_count={job.retry_count})")
             
             try:
                 # Ensure authentication
                 if not self._authenticated or self._is_token_expired():
+                    logger.info(f"Authentication needed for job {job.job_id}")
                     # Check stop before auth
                     if hasattr(self, '_should_stop') and self._should_stop():
+                        logger.warning(f"Stopping job {job.job_id} during auth check")
                         raise UploadException("Upload stopped by user")
                     
                     self._emit_event("auth_start", job)
                     job.status = UploadStatus.AUTHENTICATING
                     if not self.authenticate():
-                        raise UploadException("Authentication failed")
+                        raise AuthenticationError("Authentication failed", platform=job.platform)
                     self._emit_event("auth_success", job)
                 
+                logger.info(f"Attempting upload for job {job.job_id}")
                 # Attempt upload
                 result = self.upload(job)
+                logger.info(f"Upload successful for job {job.job_id}: {result}")
                 return result
                 
             except QuotaExceededError as e:
                 # Don't retry quota errors
+                logger.error(f"Quota exceeded for job {job.job_id}: {e}")
                 self._emit_event("quota_exceeded", job, {"error": str(e)})
                 raise
                 
             except NetworkError as e:
                 if not e.retryable:
+                    logger.error(f"Non-retryable network error for job {job.job_id}: {e}")
                     raise
+                logger.warning(f"Retryable network error for job {job.job_id}: {e}")
                 last_exception = e
                 
             except UploadException as e:
                 # Check if this is a stop signal
                 if "stopped by user" in str(e).lower():
+                    logger.warning(f"Upload stopped by user for job {job.job_id}")
                     raise
+                logger.error(f"UploadException for job {job.job_id}: {e}")
                 last_exception = e
                 
             except Exception as e:
                 # Check if this is a stop signal
                 if "stopped" in str(e).lower():
+                    logger.warning(f"Upload stopped by user for job {job.job_id}")
                     raise UploadException("Upload stopped by user")
+                logger.error(f"Unexpected exception for job {job.job_id}: {e}", exc_info=True)
                 last_exception = UploadException(str(e))
             
             # Check stop before retrying
             if hasattr(self, '_should_stop') and self._should_stop():
+                logger.warning(f"Stopping job {job.job_id} before retry")
                 raise UploadException("Upload stopped by user")
             
             # Increment retry counter
             job.increment_retry()
             
             if job.can_retry:
+                logger.info(f"Retrying job {job.job_id} after {retry_delay}s (attempt {job.retry_count})")
                 self._emit_event("retry", job, {
                     "retry_count": job.retry_count,
                     "max_retries": job.max_retries,
@@ -174,11 +202,14 @@ class BaseUploadAdapter(ABC):
                 time.sleep(retry_delay)
                 retry_delay = min(retry_delay * 2, 60)  # Exponential backoff, max 60s
             else:
+                logger.info(f"Job {job.job_id} exhausted all retries")
                 break
         
         # All retries exhausted
         if last_exception:
+            logger.error(f"Job {job.job_id} failed with: {last_exception}")
             raise last_exception
+        logger.error(f"Job {job.job_id} failed after all retries")
         raise UploadException("Upload failed after all retries")
     
     def _is_token_expired(self) -> bool:
