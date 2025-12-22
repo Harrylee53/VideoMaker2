@@ -4653,6 +4653,148 @@ Note: Page tokens have specific expiration policies."""
             self.add_log(f"Failed to initialize UploadManager: {exc}", level="error")
             messagebox.showerror("Upload Manager", f"Failed to initialize UploadManager:\n{exc}")
 
+    def _on_upload_event(self, event):
+        """
+        Handle upload events from the upload manager and update the GUI in real-time.
+        
+        Args:
+            event: UploadEvent object containing event data
+        """
+        try:
+            # Schedule the actual event processing on the main thread
+            self.root.after(0, lambda: self._process_upload_event(event))
+        except Exception as e:
+            self.add_log(f"Error scheduling upload event: {e}", level="error")
+
+    def _process_upload_event(self, event):
+        """
+        Process upload event and update the UI. Runs on the main thread.
+        
+        Args:
+            event: UploadEvent object containing event data
+        """
+        try:
+            if not self.upload_manager:
+                return
+                
+            # Get the job details
+            job = self.upload_manager.get_job(event.job_id)
+            if not job:
+                return
+            
+            # Find the tree items for this job
+            job_row = self.upload_job_rows.get(event.job_id)
+            if not job_row:
+                # Job hasn't been added to the tree yet, ignore for now
+                return
+                
+            parent_id = job_row.get("parent")
+            item_id = job_row.get("item")
+            platform = job_row.get("platform")
+            
+            if not item_id:
+                return
+            
+            # Process different event types
+            event_type = event.event_type
+            
+            if event_type == "job_queued":
+                # Update status to "Queued"
+                current_values = self.upload_queue_tree.item(item_id, "values")
+                if current_values and len(current_values) >= 4:
+                    new_values = (current_values[0], "Queued", current_values[2], current_values[3])
+                    self.upload_queue_tree.item(item_id, values=new_values)
+            
+            elif event_type in ["upload_start", "job_started"]:
+                # Update status to "Uploading"
+                current_values = self.upload_queue_tree.item(item_id, "values")
+                if current_values and len(current_values) >= 4:
+                    new_values = (current_values[0], "Uploading", current_values[2], current_values[3])
+                    self.upload_queue_tree.item(item_id, values=new_values)
+                    
+                # Update platform badge
+                if platform and platform in self.upload_badge_vars:
+                    self.upload_badge_vars[platform].set("Uploading")
+                    self._set_platform_badge(platform, "Uploading", "#1a73e8")
+            
+            elif event_type == "progress":
+                # Update progress percentage
+                progress_data = event.data or {}
+                percentage = progress_data.get("percentage", job.progress.percentage or 0.0)
+                
+                current_values = self.upload_queue_tree.item(item_id, "values")
+                if current_values and len(current_values) >= 4:
+                    # Format retry count as "current/max"
+                    retry_display = f"{job.retry_count}/{job.max_retries}"
+                    if retry_display == current_values[2]:
+                        # Don't update retry if it hasn't changed (avoid flicker)
+                        retry_display = current_values[2]
+                    
+                    new_values = (current_values[0], current_values[1], retry_display, f"{percentage:.1f}%")
+                    self.upload_queue_tree.item(item_id, values=new_values)
+                
+                # Update platform progress
+                if platform and platform in self.upload_progress_vars:
+                    self.upload_progress_vars[platform].set(percentage)
+                
+            elif event_type == "job_retry":
+                # Update retry count and status
+                current_values = self.upload_queue_tree.item(item_id, "values")
+                if current_values and len(current_values) >= 4:
+                    retry_display = f"{job.retry_count}/{job.max_retries}"
+                    new_values = (current_values[0], "Retrying", retry_display, current_values[3])
+                    self.upload_queue_tree.item(item_id, values=new_values)
+                
+                # Update platform badge
+                if platform and platform in self.upload_badge_vars:
+                    self.upload_badge_vars[platform].set("Retrying")
+                    self._set_platform_badge(platform, "Retrying", "#f57c00")
+            
+            elif event_type == "job_completed":
+                # Update status to "Completed"
+                current_values = self.upload_queue_tree.item(item_id, "values")
+                if current_values and len(current_values) >= 4:
+                    new_values = (current_values[0], "Completed", current_values[2], "100.0%")
+                    self.upload_queue_tree.item(item_id, values=new_values)
+                
+                # Update platform badge and progress
+                if platform and platform in self.upload_badge_vars:
+                    self.upload_badge_vars[platform].set("Completed")
+                    self._set_platform_badge(platform, "Completed", "#2e7d32")
+                if platform and platform in self.upload_progress_vars:
+                    self.upload_progress_vars[platform].set(100.0)
+            
+            elif event_type in ["job_failed", "upload_failed"]:
+                # Update status to "Failed"
+                current_values = self.upload_queue_tree.item(item_id, "values")
+                if current_values and len(current_values) >= 4:
+                    error_msg = job.error_message or "Failed"
+                    new_values = (current_values[0], error_msg, current_values[2], current_values[3])
+                    self.upload_queue_tree.item(item_id, values=new_values)
+                
+                # Update platform badge
+                if platform and platform in self.upload_badge_vars:
+                    self.upload_badge_vars[platform].set("Failed")
+                    self._set_platform_badge(platform, "Failed", "#c62828")
+            
+            elif event_type == "job_cancelled":
+                # Update status to "Cancelled"
+                current_values = self.upload_queue_tree.item(item_id, "values")
+                if current_values and len(current_values) >= 4:
+                    new_values = (current_values[0], "Cancelled", current_values[2], current_values[3])
+                    self.upload_queue_tree.item(item_id, values=new_values)
+                
+                # Update platform badge
+                if platform and platform in self.upload_badge_vars:
+                    self.upload_badge_vars[platform].set("Cancelled")
+                    self._set_platform_badge(platform, "Cancelled", "#757575")
+            
+            # Refresh the tree view to ensure updates are visible
+            self.upload_queue_tree.update_idletasks()
+            
+        except Exception as e:
+            self.add_log(f"Error processing upload event {event.event_type} for job {event.job_id}: {e}", level="error")
+
     def _refresh_platform_status(self, target_platform=None):
         """Refresh credential status indicators for status, connected, and last updated."""
         upload_settings = self._get_upload_settings_for_ui()
