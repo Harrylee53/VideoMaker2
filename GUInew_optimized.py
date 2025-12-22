@@ -441,9 +441,19 @@ class OptimizedRedditVideoMakerGUI:
         config_frame = ttk.Frame(self.notebook)
         self.notebook.add(config_frame, text="Configuration")
 
-        # Create scrollable container
+        # Use grid layout to properly position buttons and scrollable content
+        config_frame.grid_rowconfigure(1, weight=1)
+        config_frame.grid_columnconfigure(0, weight=1)
+
+        # Control buttons - row 0
+        self._setup_config_buttons(config_frame)
+
+        # Credential status badges - row 1 (between buttons and content)
+        self._setup_credential_status(config_frame)
+
+        # Create scrollable container - row 2
         container = ttk.Frame(config_frame)
-        container.pack(fill=tk.BOTH, expand=True, padx=5, pady=5)
+        container.grid(row=2, column=0, sticky="nsew", padx=5, pady=(5, 0))
 
         canvas = tk.Canvas(container)
         scrollbar = ttk.Scrollbar(container, orient="vertical", command=canvas.yview)
@@ -463,12 +473,6 @@ class OptimizedRedditVideoMakerGUI:
         canvas.pack(side="left", fill="both", expand=True)
         scrollbar.pack(side="right", fill="y")
 
-        # Control buttons
-        self._setup_config_buttons(config_frame)
-
-        # Credential status badges
-        self._setup_credential_status(config_frame)
-
     def _bind_mousewheel_scrolling(self, canvas):
         """Bind mouse wheel scrolling to canvas."""
         def _on_mousewheel(event):
@@ -483,7 +487,7 @@ class OptimizedRedditVideoMakerGUI:
     def _setup_config_buttons(self, parent):
         """Setup configuration control buttons."""
         btn_frame = ttk.Frame(parent)
-        btn_frame.pack(fill=tk.X, pady=(5, 0))
+        btn_frame.grid(row=0, column=0, sticky="ew", padx=5, pady=(5, 0))
 
         buttons = [
             ("Reload Config", self.load_config),
@@ -500,7 +504,7 @@ class OptimizedRedditVideoMakerGUI:
     def _setup_credential_status(self, parent):
         """Setup credential status display."""
         self.creds_frame = ttk.Frame(parent)
-        self.creds_frame.pack(fill=tk.X, pady=(6, 0))
+        self.creds_frame.grid(row=1, column=0, sticky="ew", padx=5, pady=(6, 0))
 
         self.tiktok_status = ttk.Label(self.creds_frame, text="TikTok: Unknown", foreground="#666")
         self.eleven_status = ttk.Label(self.creds_frame, text="ElevenLabs: Unknown", foreground="#666")
