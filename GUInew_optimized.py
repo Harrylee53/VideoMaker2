@@ -2321,7 +2321,7 @@ class OptimizedRedditVideoMakerGUI:
                       width=10).pack(side=tk.LEFT, padx=2)
 
     def _setup_available_videos_table(self, parent):
-        """Setup the available videos table with sortable columns."""
+        """Setup the available videos table with sortable columns and context menu."""
         # Source folders section
         source_frame = ttk.LabelFrame(parent, text="Source Folders", padding=4)
         source_frame.grid(row=0, column=0, sticky="ew", pady=(0, 8))
@@ -2380,6 +2380,250 @@ class OptimizedRedditVideoMakerGUI:
                   command=lambda: self._select_all_videos()).pack(side=tk.LEFT, padx=(0, 6))
         ttk.Button(buttons_frame, text="Clear Selection", 
                   command=lambda: self.upload_videos_tree.selection_remove(self.upload_videos_tree.selection())).pack(side=tk.LEFT)
+        
+        # Context menu for right-click on videos
+        self._setup_upload_context_menu()
+        
+        # Bind right-click event
+        self.upload_videos_tree.bind("<Button-3>", self._on_video_right_click)
+        self.upload_videos_tree.bind("<Button-2>", self._on_video_right_click)  # For macOS
+
+    def _setup_upload_context_menu(self):
+        """Setup context menu for Available Videos table."""
+        self.upload_context_menu = tk.Menu(self.root, tearoff=0)
+        self.upload_context_menu.add_command(label="Edit Upload Settings", command=self._open_edit_upload_settings_dialog)
+        self.upload_context_menu.add_command(label="Add to Upload Queue", command=self._enqueue_selected_videos)
+        self.upload_context_menu.add_separator()
+        self.upload_context_menu.add_command(label="Open Video File", command=self._open_selected_video_file)
+        self.upload_context_menu.add_command(label="Show in Folder", command=self._show_video_in_folder)
+
+    def _on_video_right_click(self, event):
+        """Handle right-click on videos in Available Videos table."""
+        # Select the item under the cursor
+        item = self.upload_videos_tree.identify_row(event.y)
+        if item:
+            self.upload_videos_tree.selection_set(item)
+        
+        # Show context menu
+        try:
+            self.upload_context_menu.tk_popup(event.x_root, event.y_root)
+        finally:
+            self.upload_context_menu.grab_release()
+
+    def _open_edit_upload_settings_dialog(self):
+        """Open dialog to edit upload settings for selected video."""
+        selection = self.upload_videos_tree.selection()
+        if not selection:
+            messagebox.showinfo("No Selection", "Please select a video to edit upload settings.")
+            return
+
+        # Get video path from selected item
+        item_id = selection[0]
+        if item_id not in self._video_file_paths:
+            messagebox.showerror("Error", "Could not find video path for selected item.")
+            return
+
+        video_path = self._video_file_paths[item_id]
+        self._open_upload_settings_dialog(video_path)
+
+    def _open_upload_settings_dialog(self, video_path):
+        """Open dialog to edit upload settings for a specific video."""
+        dialog = tk.Toplevel(self.root)
+        dialog.title("Edit Upload Settings")
+        dialog.transient(self.root)
+        dialog.grab_set()
+        dialog.geometry("600x500")
+        dialog.columnconfigure(0, weight=1)
+        dialog.rowconfigure(1, weight=1)
+
+        # Video info header
+        video_name = Path(video_path).name
+        ttk.Label(dialog, text=f"Video: {video_name}", font=("Arial", 10, "bold")).grid(
+            row=0, column=0, sticky="w", padx=10, pady=10
+        )
+
+        # Create notebook for settings
+        notebook = ttk.Notebook(dialog)
+        notebook.grid(row=1, column=0, sticky="nsew", padx=10, pady=(0, 10))
+
+        # Tab 1: Global Settings
+        global_frame = ttk.Frame(notebook)
+        notebook.add(global_frame, text="Global Settings")
+        global_frame.columnconfigure(1, weight=1)
+
+        # Caption
+        ttk.Label(global_frame, text="Caption:").grid(row=0, column=0, sticky="e", padx=10, pady=5)
+        caption_var = tk.StringVar()
+        caption_entry = ttk.Entry(global_frame, textvariable=caption_var, width=50)
+        caption_entry.grid(row=0, column=1, sticky="ew", padx=10, pady=5)
+
+        # Hashtags
+        ttk.Label(global_frame, text="Hashtags:").grid(row=1, column=0, sticky="e", padx=10, pady=5)
+        hashtags_var = tk.StringVar()
+        hashtags_entry = ttk.Entry(global_frame, textvariable=hashtags_var, width=50)
+        hashtags_entry.grid(row=1, column=1, sticky="ew", padx=10, pady=5)
+
+        # Schedule
+        ttk.Label(global_frame, text="Schedule:").grid(row=2, column=0, sticky="e", padx=10, pady=5)
+        schedule_var = tk.StringVar()
+        schedule_entry = ttk.Entry(global_frame, textvariable=schedule_var, width=30)
+        schedule_entry.grid(row=2, column=1, sticky="w", padx=10, pady=5)
+        ttk.Button(global_frame, text="Pick…", command=lambda: self._open_schedule_picker_dialog(schedule_var)).grid(
+            row=2, column=1, sticky="e", padx=10, pady=5
+        )
+
+        # Tab 2: Platform Overrides
+        platform_frame = ttk.Frame(notebook)
+        notebook.add(platform_frame, text="Platform Overrides")
+        platform_frame.columnconfigure(0, weight=1)
+        platform_frame.rowconfigure(1, weight=1)
+
+        # Platform selection
+        ttk.Label(platform_frame, text="Platform:").grid(row=0, column=0, sticky="w", padx=10, pady=5)
+        platform_var = tk.StringVar()
+        platform_combo = ttk.Combobox(platform_frame, textvariable=platform_var, 
+                                    values=list(UPLOAD_PLATFORM_DISPLAY.values()), state="readonly")
+        platform_combo.grid(row=0, column=0, sticky="e", padx=10, pady=5)
+
+        # Platform-specific settings
+        platform_settings_frame = ttk.LabelFrame(platform_frame, text="Platform Settings", padding=10)
+        platform_settings_frame.grid(row=1, column=0, sticky="nsew", padx=10, pady=5)
+        platform_settings_frame.columnconfigure(1, weight=1)
+
+        platform_caption_var = tk.StringVar()
+        platform_hashtags_var = tk.StringVar()
+        platform_schedule_var = tk.StringVar()
+
+        ttk.Label(platform_settings_frame, text="Caption:").grid(row=0, column=0, sticky="e", padx=5, pady=5)
+        ttk.Entry(platform_settings_frame, textvariable=platform_caption_var, width=40).grid(row=0, column=1, sticky="ew", padx=5, pady=5)
+
+        ttk.Label(platform_settings_frame, text="Hashtags:").grid(row=1, column=0, sticky="e", padx=5, pady=5)
+        ttk.Entry(platform_settings_frame, textvariable=platform_hashtags_var, width=40).grid(row=1, column=1, sticky="ew", padx=5, pady=5)
+
+        ttk.Label(platform_settings_frame, text="Schedule:").grid(row=2, column=0, sticky="e", padx=5, pady=5)
+        ttk.Entry(platform_settings_frame, textvariable=platform_schedule_var, width=25).grid(row=2, column=1, sticky="w", padx=5, pady=5)
+        ttk.Button(platform_settings_frame, text="Pick…", command=lambda: self._open_schedule_picker_dialog(platform_schedule_var)).grid(
+            row=2, column=1, sticky="e", padx=5, pady=5
+        )
+
+        # Load existing metadata if available
+        self._load_video_metadata_for_dialog(video_path, caption_var, hashtags_var, schedule_var)
+
+        # Buttons
+        button_frame = ttk.Frame(dialog)
+        button_frame.grid(row=2, column=0, sticky="ew", padx=10, pady=(0, 10))
+        button_frame.columnconfigure(1, weight=1)
+
+        ttk.Button(button_frame, text="Save", command=lambda: self._save_video_metadata_dialog(
+            video_path, caption_var, hashtags_var, schedule_var, platform_var, platform_caption_var, 
+            platform_hashtags_var, platform_schedule_var, dialog
+        )).pack(side=tk.RIGHT, padx=5)
+        ttk.Button(button_frame, text="Cancel", command=dialog.destroy).pack(side=tk.RIGHT, padx=5)
+
+    def _load_video_metadata_for_dialog(self, video_path, caption_var, hashtags_var, schedule_var):
+        """Load existing metadata for the video into the dialog."""
+        try:
+            from utils.upload_metadata import get_metadata_manager
+            manager = get_metadata_manager()
+            metadata = manager.load_metadata(video_path)
+            
+            if metadata:
+                caption_var.set(metadata.title)
+                hashtags_var.set(" ".join(metadata.hashtags))
+                if metadata.scheduled_for:
+                    schedule_var.set(metadata.scheduled_for)
+        except Exception as e:
+            self.add_log(f"Error loading video metadata: {e}", level="warning")
+
+    def _save_video_metadata_dialog(self, video_path, caption_var, hashtags_var, schedule_var, 
+                                   platform_var, platform_caption_var, platform_hashtags_var, platform_schedule_var, dialog):
+        """Save metadata from dialog to file."""
+        try:
+            from utils.upload_metadata import get_metadata_manager, create_video_metadata
+            
+            manager = get_metadata_manager()
+            metadata = manager.load_metadata(video_path)
+            
+            if not metadata:
+                # Create new metadata
+                metadata = create_video_metadata(video_path)
+            
+            # Update global settings
+            metadata.title = caption_var.get().strip()
+            metadata.hashtags = [tag.strip() for tag in hashtags_var.get().split() if tag.strip()]
+            metadata.scheduled_for = schedule_var.get().strip() if schedule_var.get().strip() else None
+            
+            # Update platform-specific settings
+            platform_name = platform_var.get()
+            if platform_name:
+                # Map display name to internal name
+                platform_key = None
+                for key, display in UPLOAD_PLATFORM_DISPLAY.items():
+                    if display == platform_name:
+                        platform_key = key
+                        break
+                
+                if platform_key:
+                    # Update platform-specific settings
+                    if platform_caption_var.get().strip():
+                        metadata.platforms[platform_key].status = "custom"
+                    if platform_hashtags_var.get().strip():
+                        metadata.platforms[platform_key].status = "custom"
+                    if platform_schedule_var.get().strip():
+                        metadata.platforms[platform_key].status = "custom"
+            
+            # Save metadata
+            manager.save_metadata(metadata)
+            
+            self.add_log(f"Saved upload settings for {Path(video_path).name}", level="success")
+            dialog.destroy()
+            
+        except Exception as e:
+            self.add_log(f"Error saving video metadata: {e}", level="error")
+            messagebox.showerror("Error", f"Failed to save metadata: {e}")
+
+    def _open_schedule_picker_dialog(self, variable):
+        """Open schedule picker dialog for a specific variable."""
+        self._open_schedule_picker(platform=None, variable=variable)
+
+    def _open_selected_video_file(self):
+        """Open the selected video file."""
+        selection = self.upload_videos_tree.selection()
+        if not selection:
+            return
+
+        item_id = selection[0]
+        if item_id not in self._video_file_paths:
+            return
+
+        video_path = self._video_file_paths[item_id]
+        try:
+            import webbrowser
+            webbrowser.open(video_path)
+        except Exception as e:
+            self.add_log(f"Error opening video file: {e}", level="error")
+
+    def _show_video_in_folder(self):
+        """Show the selected video file in file explorer."""
+        selection = self.upload_videos_tree.selection()
+        if not selection:
+            return
+
+        item_id = selection[0]
+        if item_id not in self._video_file_paths:
+            return
+
+        video_path = self._video_file_paths[item_id]
+        try:
+            import subprocess
+            if sys.platform == "win32":
+                subprocess.run(["explorer", "/select,", video_path])
+            elif sys.platform == "darwin":
+                subprocess.run(["open", "-R", video_path])
+            else:
+                subprocess.run(["xdg-open", str(Path(video_path).parent)])
+        except Exception as e:
+            self.add_log(f"Error showing video in folder: {e}", level="error")
 
     def _setup_upload_queue_section(self, parent):
         """Setup the upload queue section."""
