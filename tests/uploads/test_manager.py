@@ -413,3 +413,73 @@ class TestUploadManager:
         
         assert job.status == UploadStatus.COMPLETED
         assert job.platform_id == "video_123"
+    
+    def test_stop_and_restart_workers(self, upload_configs, test_video_file):
+        """Test that workers can be stopped and restarted without issues."""
+        manager = UploadManager(upload_configs)
+        
+        # Start workers first time
+        manager.start_workers(num_workers=1)
+        assert manager.running is True
+        assert len(manager.workers) == 1
+        
+        # Stop workers
+        manager.stop_workers()
+        assert manager.running is False
+        
+        # Start workers again - should work without issues
+        manager.start_workers(num_workers=1)
+        assert manager.running is True
+        assert len(manager.workers) == 1
+        
+        # Clean up
+        manager.stop_workers()
+    
+    def test_stop_clears_queue(self, upload_configs, test_video_file):
+        """Test that stopping workers clears the job queue."""
+        manager = UploadManager(upload_configs)
+        
+        # Create and queue multiple jobs
+        jobs = []
+        for i in range(3):
+            job = manager.create_job(
+                platform="youtube",
+                video_path=test_video_file,
+                title=f"Test Video {i}",
+                description=f"Description {i}"
+            )
+            manager.queue_job(job)
+            jobs.append(job)
+        
+        # Verify jobs are queued
+        assert manager.job_queue.qsize() == 3
+        
+        # Start workers
+        manager.start_workers(num_workers=1)
+        
+        # Stop workers immediately - should clear queue
+        manager.stop_workers()
+        
+        # Queue should be empty after stop
+        assert manager.job_queue.empty()
+        
+        # Jobs should be marked as cancelled (if they weren't completed)
+        for job in jobs:
+            if job.status in [UploadStatus.PENDING, UploadStatus.PROCESSING]:
+                assert job.status == UploadStatus.CANCELLED
+    
+    def test_multiple_stop_start_cycles(self, upload_configs, test_video_file):
+        """Test multiple stop/start cycles work correctly."""
+        manager = UploadManager(upload_configs)
+        
+        # Multiple cycles
+        for cycle in range(3):
+            # Start workers
+            manager.start_workers(num_workers=1)
+            assert manager.running is True
+            assert len(manager.workers) == 1
+            
+            # Stop workers
+            manager.stop_workers()
+            assert manager.running is False
+            assert len(manager.workers) == 1  # Workers list preserved but running=False

@@ -283,9 +283,7 @@ class UploadManager:
         Args:
             num_workers: Number of worker threads
         """
-        if self.running:
-            return
-        
+        # Allow starting workers even if they were previously stopped
         # Clear any old worker references before starting new ones
         self.workers.clear()
         self.running = True
@@ -302,6 +300,30 @@ class UploadManager:
         
         # Set flag to stop workers - they'll check this and exit gracefully
         self.running = False
+        
+        # Clear the job queue to prevent blocking on stale jobs
+        # This ensures new jobs can be queued immediately after stopping
+        cleared_count = 0
+        while True:
+            try:
+                job_id = self.job_queue.get_nowait()
+                self.job_queue.task_done()
+                cleared_count += 1
+                # Mark job as cancelled if it exists
+                with self.lock:
+                    job = self.jobs.get(job_id)
+                    if job and job.status not in [UploadStatus.COMPLETED, UploadStatus.FAILED]:
+                        job.status = UploadStatus.CANCELLED
+                        self._emit_event(UploadEvent(
+                            event_type="job_cancelled",
+                            job_id=job_id,
+                            platform=job.platform,
+                            data={"reason": "Upload stopped by user"}
+                        ))
+            except Empty:
+                break
+        
+        logger.info(f"Cleared {cleared_count} pending jobs from queue")
         
         # Don't block waiting for workers - they'll check the running flag and exit
         # Workers are daemon threads, so they'll be cleaned up automatically
@@ -342,11 +364,17 @@ class UploadManager:
                 # Save history after each job
                 self._save_history()
 
-            except Exception:
+            except Exception as e:
                 # Worker should never crash; move on to next job
+                logger = logging.getLogger(__name__)
+                logger.error(f"Worker error processing job {job_id}: {e}")
                 pass
             finally:
-                self.job_queue.task_done()
+                # Ensure task_done is always called
+                try:
+                    self.job_queue.task_done()
+                except Exception:
+                    pass
     
     def _process_job(self, job: UploadJob):
         """
