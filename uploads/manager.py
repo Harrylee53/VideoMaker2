@@ -360,6 +360,7 @@ class UploadManager:
         self.logger.info(f"  Queue size before reset: {self.job_queue.qsize()}")
         
         reset_count = 0
+        skipped_count = 0
         
         with self.lock:
             # Find all cancelled jobs
@@ -372,13 +373,26 @@ class UploadManager:
             
             # Reset each cancelled job
             for job_id, job in cancelled_jobs:
-                self.logger.info(f"Resetting job {job_id}:")
+                self.logger.info(f"Evaluating job {job_id} for reset:")
                 self.logger.info(f"  Platform: {job.platform}")
                 self.logger.info(f"  Title: {job.title}")
+                self.logger.info(f"  Video path: {job.video_path}")
                 self.logger.info(f"  Status before: {job.status.value}")
+                self.logger.info(f"  Error message (if any): {job.error_message}")
+                self.logger.info(f"  Retry count: {job.retry_count}")
                 
-                # Reset status to pending
+                # Validate that video file still exists before resetting
+                if not Path(job.video_path).exists():
+                    self.logger.warning(f"  SKIPPING: Video file does not exist: {job.video_path}")
+                    skipped_count += 1
+                    continue
+                
+                # Reset job state completely
                 job.status = UploadStatus.PENDING
+                job.error_message = None
+                job.error_category = None
+                job.retry_count = 0
+                job.progress = UploadProgress()  # Reset progress
                 
                 # Remove from cancelled set
                 if job_id in self.cancelled_jobs:
@@ -389,9 +403,14 @@ class UploadManager:
                 reset_count += 1
                 
                 self.logger.info(f"  Status after: {job.status.value}")
+                self.logger.info(f"  Error cleared: yes")
+                self.logger.info(f"  Retry count reset: yes")
+                self.logger.info(f"  Progress reset: yes")
                 self.logger.info(f"  Re-queued: yes")
         
         self.logger.info(f"Reset {reset_count} cancelled jobs to pending")
+        if skipped_count > 0:
+            self.logger.info(f"Skipped {skipped_count} jobs due to missing video files")
         self.logger.info(f"  Queue size after reset: {self.job_queue.qsize()}")
         self.logger.info(f"  Cancelled jobs set size after: {len(self.cancelled_jobs)} jobs")
         self.logger.info("=== RESET CANCELLED JOBS COMPLETE ===")
@@ -509,6 +528,24 @@ class UploadManager:
                 self.logger.info(f"Worker {worker_name}: Got job {job_id} from queue")
                 self.logger.info(f"  Queue size after getting job: {self.job_queue.qsize()}")
                 self.logger.info(f"  Running flag check after getting job: {self.running}")
+                
+                # Log current job state when pulled from queue
+                with self.lock:
+                    current_job = self.jobs.get(job_id)
+                    if current_job:
+                        self.logger.info(f"  Job state when pulled from queue:")
+                        self.logger.info(f"    - Job ID: {current_job.job_id}")
+                        self.logger.info(f"    - Platform: {current_job.platform}")
+                        self.logger.info(f"    - Status: {current_job.status.value}")
+                        self.logger.info(f"    - Title: {current_job.title}")
+                        self.logger.info(f"    - Video path: {current_job.video_path}")
+                        self.logger.info(f"    - Error message: {current_job.error_message}")
+                        self.logger.info(f"    - Error category: {current_job.error_category}")
+                        self.logger.info(f"    - Retry count: {current_job.retry_count}")
+                        self.logger.info(f"    - Max retries: {current_job.max_retries}")
+                        self.logger.info(f"    - In cancelled set: {job_id in self.cancelled_jobs}")
+                    else:
+                        self.logger.warning(f"  WARNING: Job {job_id} not found in jobs dict")
             except Empty:
                 continue
             except Exception as e:
@@ -580,7 +617,13 @@ class UploadManager:
         self.logger.info(f"  Platform: {job.platform}")
         self.logger.info(f"  Title: {job.title}")
         self.logger.info(f"  Current status: {job.status.value}")
+        self.logger.info(f"  Video path: {job.video_path}")
+        self.logger.info(f"  Error message: {job.error_message}")
+        self.logger.info(f"  Error category: {job.error_category}")
+        self.logger.info(f"  Retry count: {job.retry_count}")
+        self.logger.info(f"  Max retries: {job.max_retries}")
         self.logger.info(f"  Running flag: {self.running}")
+        self.logger.info(f"  Job exists in jobs dict: {job.job_id in self.jobs}")
         
         try:
             # Check if we should stop before starting
@@ -651,6 +694,10 @@ class UploadManager:
                 return
             
             self.logger.error(f"Job {job.job_id} failed with UploadException: {e}")
+            self.logger.error(f"  Error details: {str(e)}")
+            self.logger.error(f"  Error category: {e.category.value}")
+            self.logger.error(f"  Job state: id={job.job_id}, platform={job.platform}, status={job.status.value}")
+            self.logger.error(f"  Video path: {job.video_path}")
             job.mark_failed(str(e), e.category)
             
             self._emit_event(UploadEvent(
@@ -659,7 +706,9 @@ class UploadManager:
                 platform=job.platform,
                 data={
                     "error": str(e),
-                    "category": e.category.value
+                    "category": e.category.value,
+                    "full_error": repr(e),
+                    "job_status_before_failure": job.status.value if job else "unknown"
                 }
             ))
             
@@ -678,6 +727,11 @@ class UploadManager:
             
             # Unexpected error
             self.logger.error(f"Job {job.job_id} failed with unexpected error: {e}")
+            self.logger.error(f"  Error details: {str(e)}")
+            self.logger.error(f"  Error type: {type(e).__name__}")
+            self.logger.error(f"  Job state: id={job.job_id}, platform={job.platform}, status={job.status.value}")
+            self.logger.error(f"  Video path: {job.video_path}")
+            self.logger.exception(f"Full traceback for job {job.job_id}:")
             job.mark_failed(str(e), ErrorCategory.UNKNOWN)
             
             self._emit_event(UploadEvent(
@@ -686,7 +740,10 @@ class UploadManager:
                 platform=job.platform,
                 data={
                     "error": str(e),
-                    "category": ErrorCategory.UNKNOWN.value
+                    "category": ErrorCategory.UNKNOWN.value,
+                    "full_error": repr(e),
+                    "error_type": type(e).__name__,
+                    "job_status_before_failure": job.status.value if job else "unknown"
                 }
             ))
         
