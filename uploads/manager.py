@@ -384,9 +384,6 @@ class UploadManager:
         Returns:
             Number of jobs that were reset
         """
-        self.logger.info("reset_cancelled_jobs() is deprecated; cancelled jobs are not auto-reset.")
-        return 0
-
         reset_count = 0
         skipped_count = 0
         
@@ -420,7 +417,13 @@ class UploadManager:
                 job.error_message = None
                 job.error_category = None
                 job.retry_count = 0
-                job.progress = UploadProgress()  # Reset progress
+                # Reset progress - use the job's progress object if it exists
+                if hasattr(job, 'progress') and job.progress:
+                    job.progress.percentage = 0.0
+                    job.progress.message = ""
+                else:
+                    # Create a basic progress object if it doesn't exist
+                    job.progress = type('Progress', (), {'percentage': 0.0, 'message': ''})()
                 
                 # Remove from cancelled set
                 if job_id in self.cancelled_jobs:
@@ -459,6 +462,11 @@ class UploadManager:
         self.logger.info(f"  Jobs dict size: {len(self.jobs)} jobs")
         self.logger.info(f"  Cancelled jobs set size: {len(self.cancelled_jobs)} jobs")
         self.logger.info(f"  Queue size: {self.job_queue.qsize()}")
+        
+        # Reset cancelled jobs to pending and re-queue them
+        reset_count = self.reset_cancelled_jobs()
+        if reset_count > 0:
+            self.logger.info(f"Reset {reset_count} cancelled jobs to pending and re-queued them")
         
         # Allow starting workers even if they were previously stopped
         # Clear any old worker references before starting new ones
