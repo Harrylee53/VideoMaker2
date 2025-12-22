@@ -10,6 +10,7 @@ from moviepy.editor import AudioFileClip, VideoFileClip
 from moviepy.video.io.ffmpeg_tools import ffmpeg_extract_subclip
 
 from utils import settings
+from utils.console import print_step, print_substep
 from utils.video_validator import validate_video_integrity, VideoValidator
 from utils.background_downloader import (
     download_background_asset,

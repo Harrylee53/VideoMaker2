@@ -276,9 +276,19 @@ secrets/
 secrets/*
 
 # Upload history and runtime data
+upload_history.json
 data/upload_history.json
 data/*.json
 .venv/
+
+# Backup files
+*.backup
+*.bak
+*.tmp
+config.toml.backup
+config/*.backup
+config/*.bak
+config/*.tmp
 
 # Piper TTS models
 piper/models/
