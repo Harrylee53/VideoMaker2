@@ -33,6 +33,13 @@ class UploadWorkflow:
         self.upload_config = upload_config
         self.manager = UploadManager(upload_config, storage_path)
         self.event_callbacks: List[Callable] = []
+        
+        # Lifecycle debugging
+        self.logger = logging.getLogger(__name__)
+        self.logger.info("=== UploadWorkflow Lifecycle Debug: Initialized ===")
+        self.logger.info(f"Upload config keys: {list(upload_config.keys())}")
+        self.logger.info(f"Storage path: {storage_path}")
+        self.logger.info(f"Manager initialized: {self.manager is not None}")
     
     def add_event_callback(self, callback: Callable[[UploadEvent], None]):
         """
@@ -65,8 +72,16 @@ class UploadWorkflow:
         Returns:
             List of created UploadJob instances
         """
+        self.logger.info("=== WORKFLOW QUEUE VIDEO DEBUG ===")
+        self.logger.info(f"Queueing video for upload: {video_path}")
+        self.logger.info(f"  Video path exists: {Path(video_path).exists()}")
+        self.logger.info(f"  Reddit obj keys: {list(reddit_obj.keys()) if reddit_obj else 'None'}")
+        self.logger.info(f"  Requested platforms: {platform_list}")
+        self.logger.info(f"  Schedule offset: {schedule_offset_minutes}")
+        self.logger.info(f"  Force platforms: {force_platforms}")
+        
         if not Path(video_path).exists():
-            logger.error(f"Video file not found: {video_path}")
+            self.logger.error(f"Video file not found: {video_path}")
             return []
         
         # Determine target platforms
@@ -81,26 +96,34 @@ class UploadWorkflow:
                 if cfg.get('enabled', False)
             ]
         
+        self.logger.info(f"Target platforms determined: {target_platforms}")
+        
         if not target_platforms:
-            logger.warning("No target platforms specified or enabled")
+            self.logger.warning("No target platforms specified or enabled")
             return []
         
         # Extract metadata
         title = self._extract_title(reddit_obj)
         description = self._extract_description(reddit_obj)
         
+        self.logger.info(f"Extracted metadata:")
+        self.logger.info(f"  Title: {title}")
+        self.logger.info(f"  Description length: {len(description)} chars")
+        
         # Create jobs for each platform
         jobs = []
+        self.logger.info(f"Creating {len(target_platforms)} job(s)...")
+        
         for platform in target_platforms:
             if platform not in self.upload_config:
-                logger.warning(f"Unknown platform: {platform}")
+                self.logger.warning(f"Unknown platform: {platform}")
                 continue
             
             platform_cfg = self.upload_config[platform]
             
             # Skip disabled platforms unless force_platforms was used
             if not force_platforms and not platform_cfg.get('enabled', False):
-                logger.debug(f"Skipping disabled platform: {platform}")
+                self.logger.debug(f"Skipping disabled platform: {platform}")
                 continue
             
             # Determine schedule time
@@ -112,6 +135,12 @@ class UploadWorkflow:
             # Get platform-specific settings
             visibility = platform_cfg.get('visibility', 'private')
             tags = platform_cfg.get('tags', [])
+            
+            self.logger.info(f"Creating job for {platform}:")
+            self.logger.info(f"  Schedule offset: {offset_minutes} minutes")
+            self.logger.info(f"  Schedule time: {schedule_time}")
+            self.logger.info(f"  Visibility: {visibility}")
+            self.logger.info(f"  Tags: {tags}")
             
             try:
                 # Create job
@@ -137,11 +166,16 @@ class UploadWorkflow:
                 self.manager.queue_job(job)
                 jobs.append(job)
                 
-                logger.info(f"Queued {platform} upload: {job.job_id}")
+                self.logger.info(f"Successfully queued {platform} upload:")
+                self.logger.info(f"  Job ID: {job.job_id}")
+                self.logger.info(f"  Job status: {job.status.value}")
                 
             except Exception as e:
-                logger.error(f"Failed to queue {platform} upload: {e}")
+                self.logger.error(f"Failed to queue {platform} upload: {e}")
                 continue
+        
+        self.logger.info(f"=== WORKFLOW QUEUE COMPLETE ===")
+        self.logger.info(f"Created {len(jobs)} job(s) for upload")
         
         return jobs
     
@@ -205,13 +239,33 @@ class UploadWorkflow:
         Args:
             num_workers: Number of worker threads
         """
+        self.logger.info("=== WORKFLOW START WORKERS DEBUG ===")
+        self.logger.info(f"Starting {num_workers} upload worker(s) via workflow")
+        self.logger.info(f"Manager before start - running: {self.manager.running}")
+        self.logger.info(f"Manager before start - jobs dict size: {len(self.manager.jobs)}")
+        self.logger.info(f"Manager before start - queue size: {self.manager.job_queue.qsize()}")
+        self.logger.info(f"Manager before start - cancelled set size: {len(self.manager.cancelled_jobs)}")
+        
         self.manager.start_workers(num_workers)
-        logger.info(f"Started {num_workers} upload worker(s)")
+        
+        self.logger.info(f"Manager after start - running: {self.manager.running}")
+        self.logger.info(f"Manager after start - workers count: {len(self.manager.workers)}")
+        self.logger.info("=== WORKFLOW START WORKERS COMPLETE ===")
     
     def stop_upload_workers(self):
         """Stop background workers."""
+        self.logger.info("=== WORKFLOW STOP WORKERS DEBUG ===")
+        self.logger.info(f"Stopping upload workers via workflow")
+        self.logger.info(f"Manager before stop - running: {self.manager.running}")
+        self.logger.info(f"Manager before stop - jobs dict size: {len(self.manager.jobs)}")
+        self.logger.info(f"Manager before stop - queue size: {self.manager.job_queue.qsize()}")
+        self.logger.info(f"Manager before stop - cancelled set size: {len(self.manager.cancelled_jobs)}")
+        
         self.manager.stop_workers()
-        logger.info("Stopped upload workers")
+        
+        self.logger.info(f"Manager after stop - running: {self.manager.running}")
+        self.logger.info(f"Manager after stop - workers count: {len(self.manager.workers)}")
+        self.logger.info("=== WORKFLOW STOP WORKERS COMPLETE ===")
     
     def wait_for_completion(self, timeout: Optional[int] = None) -> bool:
         """

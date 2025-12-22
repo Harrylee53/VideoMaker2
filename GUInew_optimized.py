@@ -2448,8 +2448,11 @@ class OptimizedRedditVideoMakerGUI:
         self.view_upload_logs_btn = ttk.Button(actions_frame, text="View logs", command=self._open_upload_log_window)
         self.view_upload_logs_btn.grid(row=0, column=6, padx=(0, 6))
 
+        self.upload_debug_btn = ttk.Button(actions_frame, text="Debug State", command=self._debug_upload_state)
+        self.upload_debug_btn.grid(row=0, column=7, padx=(0, 6))
+
         self.clear_history_btn = ttk.Button(actions_frame, text="Clear history", command=self._clear_upload_history)
-        self.clear_history_btn.grid(row=0, column=7, sticky="e")
+        self.clear_history_btn.grid(row=0, column=8, sticky="e")
 
     def _setup_metadata_scheduling_tab(self, notebook):
         """Setup the Metadata & Scheduling tab in the uploads notebook."""
@@ -2758,26 +2761,61 @@ class OptimizedRedditVideoMakerGUI:
             from_disk: If True, ask UploadManager to reload persisted history before
                 repopulating the table.
         """
+        self.add_log("=== UI REFRESH UPLOAD HISTORY DEBUG ===", level="info")
+        self.add_log(f"Refresh upload history called - from_disk: {from_disk}", level="info")
+        
         if not self.upload_history_tree:
+            self.add_log("Upload history tree not available for refresh", level="warning")
             return
 
         if not self.upload_manager:
+            self.add_log("Upload manager not available during refresh", level="warning")
             for item in self.upload_history_tree.get_children():
                 self.upload_history_tree.delete(item)
             self.upload_history_summary_var.set("Upload manager not initialized")
             return
 
+        # Reload from disk if requested
         if from_disk and hasattr(self.upload_manager, "reload_history"):
+            self.add_log("Reloading upload history from disk", level="info")
             try:
-                self.upload_manager.reload_history(replace=True)
-            except Exception as exc:  # pylint: disable=broad-except
+                loaded_count = self.upload_manager.reload_history(replace=True)
+                self.add_log(f"Reloaded {loaded_count} jobs from disk", level="info")
+            except Exception as exc:
                 self.add_log(f"Failed to reload upload history: {exc}", level="warning")
 
+        # Get all jobs
         jobs = list(self.upload_manager.get_all_jobs() or [])
+        self.add_log(f"Retrieved {len(jobs)} jobs from upload manager", level="info")
+        
+        # Log job states before displaying
+        job_summary = []
+        for job in jobs:
+            job_summary.append(f"{job.job_id[:8]}:{job.platform}:{job.status.value}")
+        
+        self.add_log(f"Job states before display: {', '.join(job_summary)}", level="info")
+        
+        # Filter for finalized jobs (completed, failed, cancelled)
         finalized_jobs = [
             job for job in jobs
             if job.status in {UploadStatus.COMPLETED, UploadStatus.FAILED, UploadStatus.CANCELLED}
         ]
+        
+        self.add_log(f"Finalized jobs (will be displayed): {len(finalized_jobs)} jobs", level="info")
+        
+        # Log cancelled jobs specifically
+        cancelled_jobs = [job for job in jobs if job.status == UploadStatus.CANCELLED]
+        if cancelled_jobs:
+            cancelled_summaries = []
+            for job in cancelled_jobs:
+                cancelled_summaries.append(f"{job.job_id[:8]}:{job.platform}")
+            self.add_log(f"CANCELLED jobs found: {len(cancelled_jobs)} jobs - {', '.join(cancelled_summaries)}", level="warning")
+        
+        # Clear existing items from tree
+        children = self.upload_history_tree.get_children()
+        self.add_log(f"Clearing {len(children)} existing items from history tree", level="info")
+        for item in children:
+            self.upload_history_tree.delete(item)
 
         def sort_key(job):
             return self._get_history_finalized_at(job) or datetime.datetime.min
@@ -4395,29 +4433,111 @@ Note: Page tokens have specific expiration policies."""
 
     def _start_upload_pipeline(self):
         """Start upload worker threads."""
+        self.add_log("=== UI START UPLOAD PIPELINE DEBUG ===", level="info")
+        self.add_log(f"Start uploads button clicked by user", level="info")
+        
         if not self.upload_manager:
+            self.add_log("ERROR: Upload manager is not available", level="error")
             messagebox.showerror("Upload Manager", "Upload manager is not available.")
             return
+        
+        self.add_log(f"UploadManager found: {self.upload_manager is not None}")
+        self.add_log(f"Current UI state - Start button: {self.upload_start_btn['state']}, Stop button: {self.upload_stop_btn['state']}")
+        
         try:
             workers = int(self.upload_worker_count_var.get() or 1)
         except (TypeError, ValueError):
             workers = 1
+            self.add_log(f"Worker count parse error, defaulting to: {workers}", level="warning")
+        
         workers = max(1, min(4, workers))
+        self.add_log(f"Starting {workers} worker(s)", level="info")
+        
+        # Log manager state before starting
+        try:
+            if hasattr(self.upload_manager, 'get_statistics'):
+                stats = self.upload_manager.get_statistics()
+                self.add_log(f"Manager stats before start: {stats}", level="info")
+            
+            self.add_log(f"Manager jobs dict size before start: {len(self.upload_manager.jobs)} jobs", level="info")
+            self.add_log(f"Manager queue size before start: {self.upload_manager.job_queue.qsize()}", level="info")
+            self.add_log(f"Manager cancelled jobs set size before start: {len(self.upload_manager.cancelled_jobs)} jobs", level="info")
+            self.add_log(f"Manager running flag before start: {self.upload_manager.running}", level="info")
+        except Exception as e:
+            self.add_log(f"Error logging manager state before start: {e}", level="warning")
+        
+        # Call manager start
         self.upload_manager.start_workers(num_workers=workers)
+        
+        # Update UI state
         self.upload_start_btn.config(state=tk.DISABLED)
         self.upload_stop_btn.config(state=tk.NORMAL)
         self.status_bar.config(text=f"Upload workers running ({workers})")
+        
+        self.add_log(f"UI updated - Start button: {self.upload_start_btn['state']}, Stop button: {self.upload_stop_btn['state']}", level="info")
+        self.add_log(f"Status bar updated: {self.status_bar['text']}", level="info")
+        self.add_log("=== UI START UPLOAD PIPELINE COMPLETE ===", level="info")
+        
+        # Refresh history view to show current state
+        self._refresh_upload_history_view()
 
     def _stop_upload_pipeline(self):
         """Stop upload worker threads."""
+        self.add_log("=== UI STOP UPLOAD PIPELINE DEBUG ===", level="info")
+        self.add_log(f"Stop uploads button clicked by user", level="info")
+        
+        if not self.upload_manager:
+            self.add_log("ERROR: Upload manager not available for stop", level="error")
+            return
+        
+        self.add_log(f"Current UI state - Start button: {self.upload_start_btn['state']}, Stop button: {self.upload_stop_btn['state']}")
+        
+        # Log manager state before stopping
+        try:
+            if hasattr(self.upload_manager, 'get_statistics'):
+                stats = self.upload_manager.get_statistics()
+                self.add_log(f"Manager stats before stop: {stats}", level="info")
+            
+            self.add_log(f"Manager jobs dict size before stop: {len(self.upload_manager.jobs)} jobs", level="info")
+            self.add_log(f"Manager queue size before stop: {self.upload_manager.job_queue.qsize()}", level="info")
+            self.add_log(f"Manager cancelled jobs set size before stop: {len(self.upload_manager.cancelled_jobs)} jobs", level="info")
+            self.add_log(f"Manager running flag before stop: {self.upload_manager.running}", level="info")
+        except Exception as e:
+            self.add_log(f"Error logging manager state before stop: {e}", level="warning")
+        
         if self.upload_manager:
             try:
                 self.upload_manager.stop_workers()
-            except Exception as exc:  # pylint: disable=broad-except
+                self.add_log("UploadManager.stop_workers() completed successfully", level="info")
+            except Exception as exc:
                 self.add_log(f"Failed to stop upload workers: {exc}", level="warning")
+                self.add_log(f"Exception type: {type(exc).__name__}", level="warning")
+        
+        # Update UI state
         self.upload_start_btn.config(state=tk.NORMAL)
         self.upload_stop_btn.config(state=tk.DISABLED)
         self.status_bar.config(text="Uploads paused")
+        
+        self.add_log(f"UI updated - Start button: {self.upload_start_btn['state']}, Stop button: {self.upload_stop_btn['state']}", level="info")
+        self.add_log(f"Status bar updated: {self.status_bar['text']}", level="info")
+        
+        # Log manager state after stopping
+        try:
+            if hasattr(self.upload_manager, 'get_statistics'):
+                stats = self.upload_manager.get_statistics()
+                self.add_log(f"Manager stats after stop: {stats}", level="info")
+            
+            self.add_log(f"Manager jobs dict size after stop: {len(self.upload_manager.jobs)} jobs", level="info")
+            self.add_log(f"Manager queue size after stop: {self.upload_manager.job_queue.qsize()}", level="info")
+            self.add_log(f"Manager cancelled jobs set size after stop: {len(self.upload_manager.cancelled_jobs)} jobs", level="info")
+            self.add_log(f"Manager running flag after stop: {self.upload_manager.running}", level="info")
+        except Exception as e:
+            self.add_log(f"Error logging manager state after stop: {e}", level="warning")
+        
+        self.add_log("=== UI STOP UPLOAD PIPELINE COMPLETE ===", level="info")
+        
+        # Refresh history view to show updated state after stop
+        self._refresh_upload_history_view()
 
     def _open_upload_log_window(self):
         """Show a simple log viewer for upload events."""
@@ -4720,9 +4840,18 @@ Note: Page tokens have specific expiration policies."""
 
     def _on_upload_event(self, event):
         """Handle UploadManager events emitted from worker threads."""
+        self.add_log(f"=== UI UPLOAD EVENT RECEIVED ===", level="info")
+        self.add_log(f"Event type: {event.event_type}", level="info")
+        self.add_log(f"Job ID: {event.job_id}", level="info")
+        self.add_log(f"Platform: {event.platform}", level="info")
+        self.add_log(f"Event timestamp: {event.timestamp}", level="info")
+        self.add_log(f"Event data: {event.data}", level="info")
+        
         self.upload_event_queue.put(event)
         if self._upload_event_after_id is None:
             self._upload_event_after_id = self.root.after(50, self._process_upload_event_queue)
+        
+        self.add_log("Event queued for processing", level="info")
 
     def _process_upload_event_queue(self):
         """Process queued upload events on the Tk main thread."""
@@ -6196,10 +6325,68 @@ Note: Page tokens have specific expiration policies."""
             # Fallback to print if widget doesn't exist yet
             print(log_entry.strip())
     
+    def _debug_upload_state(self):
+        """Debug function to dump comprehensive upload system state."""
+        self.add_log("=== UI UPLOAD STATE DEBUG DUMP ===", level="info")
+        
+        if not self.upload_manager:
+            self.add_log("No upload manager available for debug", level="warning")
+            return
+        
+        try:
+            # Get manager debug state
+            debug_state = self.upload_manager.debug_state()
+            
+            # Log UI state
+            self.add_log(f"UI State:", level="info")
+            self.add_log(f"  UploadManager exists: {self.upload_manager is not None}", level="info")
+            self.add_log(f"  Upload history tree exists: {self.upload_history_tree is not None}", level="info")
+            self.add_log(f"  Upload queue tree exists: {self.upload_queue_tree is not None}", level="info")
+            self.add_log(f"  Start button state: {self.upload_start_btn['state']}", level="info")
+            self.add_log(f"  Stop button state: {self.upload_stop_btn['state']}", level="info")
+            self.add_log(f"  Status bar text: {self.status_bar['text']}", level="info")
+            
+            # Log manager state
+            self.add_log(f"Manager State:", level="info")
+            for key, value in debug_state.items():
+                if key != "job_details" and key != "cancelled_job_details" and key != "pending_job_details":
+                    self.add_log(f"  {key}: {value}", level="info")
+            
+            # Log cancelled jobs in detail
+            if debug_state["cancelled_job_details"]:
+                self.add_log("CANCELLED Jobs Details:", level="warning")
+                for job in debug_state["cancelled_job_details"]:
+                    self.add_log(f"  Job ID: {job['job_id']}", level="warning")
+                    self.add_log(f"    Platform: {job['platform']}", level="warning")
+                    self.add_log(f"    Title: {job['title']}", level="warning")
+                    self.add_log(f"    Status: {job['status']}", level="warning")
+                    self.add_log(f"    Created: {job['created_at']}", level="warning")
+                    self.add_log(f"    Updated: {job['updated_at']}", level="warning")
+                    self.add_log(f"    Retry Count: {job['retry_count']}", level="warning")
+                    self.add_log(f"    Has Error: {job['has_error']}", level="warning")
+            
+            # Log pending jobs in detail
+            if debug_state["pending_job_details"]:
+                self.add_log("PENDING Jobs Details:", level="info")
+                for job in debug_state["pending_job_details"]:
+                    self.add_log(f"  Job ID: {job['job_id']}", level="info")
+                    self.add_log(f"    Platform: {job['platform']}", level="info")
+                    self.add_log(f"    Title: {job['title']}", level="info")
+                    self.add_log(f"    Status: {job['status']}", level="info")
+                    self.add_log(f"    Created: {job['created_at']}", level="info")
+                    self.add_log(f"    Updated: {job['updated_at']}", level="info")
+            
+            self.add_log("=== UI UPLOAD STATE DEBUG DUMP COMPLETE ===", level="info")
+            
+        except Exception as e:
+            self.add_log(f"Error during debug state dump: {e}", level="error")
+            import traceback
+            self.add_log(f"Traceback: {traceback.format_exc()}", level="error")
+
     def _log_upload_event(self, platform, component, message, level="info", details=None):
         """
         Add a structured log entry for upload-related events.
-        
+
         Args:
             platform: Platform name (youtube, tiktok, instagram, facebook)
             component: Component name (TEST, CREDENTIAL_FLOW, CAPTURE, etc.)

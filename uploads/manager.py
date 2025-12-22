@@ -5,6 +5,7 @@ Upload manager for coordinating multi-platform video uploads.
 import json
 import logging
 import uuid
+import threading
 from datetime import datetime
 from pathlib import Path
 from typing import Dict, List, Optional, Callable, Any
@@ -62,6 +63,12 @@ class UploadManager:
         # Workers
         self.workers: List[Thread] = []
         self.running = False
+        
+        # Logger for lifecycle debugging
+        self.logger = logging.getLogger(__name__)
+        self.logger.info("=== UploadManager Lifecycle Debug: Initialized ===")
+        self.logger.info(f"Initial jobs dict: {len(self.jobs)} jobs")
+        self.logger.info(f"Initial queue size: {self.job_queue.qsize()}")
         
         # Load history
         self._load_history()
@@ -125,6 +132,18 @@ class UploadManager:
         
         max_retries = platform_config.get("retry_limit", 3)
         
+        self.logger.info("=== JOB CREATION DEBUG ===")
+        self.logger.info(f"Creating new job: {job_id}")
+        self.logger.info(f"  Platform: {platform}")
+        self.logger.info(f"  Video path: {video_path}")
+        self.logger.info(f"  Title: {title}")
+        self.logger.info(f"  Visibility: {visibility}")
+        self.logger.info(f"  Tags: {tags}")
+        self.logger.info(f"  Max retries: {max_retries}")
+        self.logger.info(f"  Current jobs dict size: {len(self.jobs)} jobs")
+        self.logger.info(f"  Cancelled jobs set size: {len(self.cancelled_jobs)} jobs")
+        self.logger.info(f"  Queue size: {self.job_queue.qsize()}")
+        
         job = UploadJob(
             job_id=job_id,
             platform=platform,
@@ -139,6 +158,8 @@ class UploadManager:
         
         with self.lock:
             self.jobs[job_id] = job
+            self.logger.info(f"Added job {job_id} to jobs dict - new size: {len(self.jobs)} jobs")
+            self.logger.info(f"Job status after creation: {job.status.value}")
         
         return job
     
@@ -149,7 +170,18 @@ class UploadManager:
         Args:
             job: Upload job to queue
         """
+        self.logger.info("=== JOB QUEUE DEBUG ===")
+        self.logger.info(f"Queueing job: {job.job_id}")
+        self.logger.info(f"  Platform: {job.platform}")
+        self.logger.info(f"  Current job status: {job.status.value}")
+        self.logger.info(f"  Queue size before queuing: {self.job_queue.qsize()}")
+        
         self.job_queue.put(job.job_id)
+        
+        self.logger.info(f"Queue size after queuing: {self.job_queue.qsize()}")
+        self.logger.info(f"Jobs dict size: {len(self.jobs)} jobs")
+        self.logger.info(f"Cancelled jobs set size: {len(self.cancelled_jobs)} jobs")
+        
         self._emit_event(UploadEvent(
             event_type="job_queued",
             job_id=job.job_id,
@@ -159,36 +191,74 @@ class UploadManager:
     
     def cancel_job(self, job_id: str) -> bool:
         """Cancel a queued job and emit a cancellation event."""
+        self.logger.info("=== JOB CANCELLATION DEBUG ===")
+        self.logger.info(f"Cancelling job: {job_id}")
+        self.logger.info(f"  Jobs dict size before cancellation: {len(self.jobs)} jobs")
+        self.logger.info(f"  Cancelled jobs set size before: {len(self.cancelled_jobs)} jobs")
+        self.logger.info(f"  Queue size before cancellation: {self.job_queue.qsize()}")
+        
         with self.lock:
             job = self.jobs.get(job_id)
             if not job:
+                self.logger.warning(f"Job {job_id} not found in jobs dict for cancellation")
                 return False
+            
+            self.logger.info(f"Found job {job_id} for cancellation:")
+            self.logger.info(f"  Platform: {job.platform}")
+            self.logger.info(f"  Status before cancellation: {job.status.value}")
+            self.logger.info(f"  Title: {job.title}")
+            
             job.status = UploadStatus.CANCELLED
             self.cancelled_jobs.add(job_id)
+            
+            self.logger.info(f"Job {job_id} status changed to CANCELLED")
+            self.logger.info(f"Cancelled jobs set size after: {len(self.cancelled_jobs)} jobs")
+            self.logger.info(f"Jobs dict size after: {len(self.jobs)} jobs (job not removed from dict)")
+        
         self._emit_event(UploadEvent(
             event_type="job_cancelled",
             job_id=job_id,
             platform=job.platform,
         ))
+        
         self._save_history()
+        self.logger.info(f"Cancellation complete for job {job_id}")
         return True
     
     def clear_history(self):
         """Clear persisted job history and drain the queue."""
+        self.logger.info("=== CLEAR HISTORY DEBUG ===")
+        self.logger.info(f"Clearing upload history and draining queue")
+        self.logger.info(f"  Current jobs dict size: {len(self.jobs)} jobs")
+        self.logger.info(f"  Current cancelled jobs set size: {len(self.cancelled_jobs)} jobs")
+        self.logger.info(f"  Current queue size: {self.job_queue.qsize()}")
+        
         with self.lock:
             self.jobs.clear()
             self.cancelled_jobs.clear()
+        
         drained = True
+        drained_count = 0
         while drained:
             try:
                 job_id = self.job_queue.get_nowait()
                 self.job_queue.task_done()
+                drained_count += 1
+                self.logger.info(f"Drained job {job_id} from queue")
             except Empty:
                 drained = False
+        
+        self.logger.info(f"Drained {drained_count} jobs from queue")
+        self.logger.info(f"After clearing - jobs dict size: {len(self.jobs)} jobs")
+        self.logger.info(f"After clearing - cancelled jobs set size: {len(self.cancelled_jobs)} jobs")
+        self.logger.info(f"After clearing - queue size: {self.job_queue.qsize()}")
+        
         if self.storage_path.exists():
             try:
                 self.storage_path.unlink()
+                self.logger.info(f"Removed history file: {self.storage_path}")
             except Exception:
+                self.logger.warning(f"Failed to remove history file: {self.storage_path}")
                 pass
 
     def reload_history(self, replace: bool = True) -> int:
@@ -283,37 +353,68 @@ class UploadManager:
         Args:
             num_workers: Number of worker threads
         """
+        self.logger.info("=== START WORKERS DEBUG ===")
+        self.logger.info(f"Starting {num_workers} upload worker(s)")
+        self.logger.info(f"  Current workers count: {len(self.workers)}")
+        self.logger.info(f"  Running flag before start: {self.running}")
+        self.logger.info(f"  Jobs dict size: {len(self.jobs)} jobs")
+        self.logger.info(f"  Cancelled jobs set size: {len(self.cancelled_jobs)} jobs")
+        self.logger.info(f"  Queue size: {self.job_queue.qsize()}")
+        
         # Allow starting workers even if they were previously stopped
         # Clear any old worker references before starting new ones
+        self.logger.info("Clearing old worker references")
         self.workers.clear()
         self.running = True
+        
+        self.logger.info(f"Starting new workers - running flag set to: {self.running}")
         
         for i in range(num_workers):
             worker = Thread(target=self._worker, name=f"UploadWorker-{i}", daemon=True)
             worker.start()
             self.workers.append(worker)
+            self.logger.info(f"Started worker {i}: {worker.name}")
+        
+        self.logger.info(f"=== START WORKERS COMPLETE ===")
+        self.logger.info(f"All {num_workers} worker(s) started successfully")
+        self.logger.info(f"  Final workers count: {len(self.workers)}")
+        self.logger.info(f"  Final running flag: {self.running}")
+        self.logger.info(f"  Queue size after start: {self.job_queue.qsize()}")
     
     def stop_workers(self):
         """Stop all worker threads (non-blocking)."""
-        logger = logging.getLogger(__name__)
-        logger.info("Stop signal received - halting upload workers")
+        self.logger.info("=== STOP WORKERS DEBUG ===")
+        self.logger.info(f"Stop signal received - halting upload workers")
+        self.logger.info(f"  Current workers count: {len(self.workers)}")
+        self.logger.info(f"  Running flag before stop: {self.running}")
+        self.logger.info(f"  Jobs dict size: {len(self.jobs)} jobs")
+        self.logger.info(f"  Cancelled jobs set size: {len(self.cancelled_jobs)} jobs")
+        self.logger.info(f"  Queue size before clearing: {self.job_queue.qsize()}")
         
         # Set flag to stop workers - they'll check this and exit gracefully
         self.running = False
+        self.logger.info(f"Running flag set to: {self.running}")
         
         # Clear the job queue to prevent blocking on stale jobs
         # This ensures new jobs can be queued immediately after stopping
         cleared_count = 0
+        cancelled_jobs_during_stop = []
         while True:
             try:
                 job_id = self.job_queue.get_nowait()
                 self.job_queue.task_done()
                 cleared_count += 1
+                self.logger.info(f"Cleared job {job_id} from queue during stop")
+                
                 # Mark job as cancelled if it exists
                 with self.lock:
                     job = self.jobs.get(job_id)
                     if job and job.status not in [UploadStatus.COMPLETED, UploadStatus.FAILED]:
+                        old_status = job.status
                         job.status = UploadStatus.CANCELLED
+                        self.cancelled_jobs.add(job_id)
+                        cancelled_jobs_during_stop.append((job_id, old_status.value))
+                        self.logger.info(f"Marked job {job_id} as CANCELLED during stop (was: {old_status.value})")
                         self._emit_event(UploadEvent(
                             event_type="job_cancelled",
                             job_id=job_id,
@@ -323,28 +424,51 @@ class UploadManager:
             except Empty:
                 break
         
-        logger.info(f"Cleared {cleared_count} pending jobs from queue")
+        self.logger.info(f"Cleared {cleared_count} pending jobs from queue")
+        if cancelled_jobs_during_stop:
+            self.logger.info(f"Cancelled {len(cancelled_jobs_during_stop)} jobs during stop:")
+            for job_id, old_status in cancelled_jobs_during_stop:
+                self.logger.info(f"  {job_id}: {old_status} -> CANCELLED")
+        
+        # Log final state
+        self.logger.info(f"Jobs dict size after stop: {len(self.jobs)} jobs")
+        self.logger.info(f"Cancelled jobs set size after stop: {len(self.cancelled_jobs)} jobs")
+        self.logger.info(f"Queue size after stop: {self.job_queue.qsize()}")
         
         # Don't block waiting for workers - they'll check the running flag and exit
         # Workers are daemon threads, so they'll be cleaned up automatically
         # We keep the worker list for reference but workers will exit on their own
         # This prevents UI freezing from blocking join() calls
-        logger.info("Stop signal set - workers will exit on next check (non-blocking)")
+        self.logger.info("Stop signal set - workers will exit on next check (non-blocking)")
+        self.logger.info("=== STOP WORKERS COMPLETE ===")
     
     def _worker(self):
         """Worker thread that processes upload queue."""
+        worker_name = threading.current_thread().name
+        self.logger.info(f"Worker {worker_name} starting")
+        self.logger.info(f"  Worker running flag check: {self.running}")
+        self.logger.info(f"  Jobs dict size: {len(self.jobs)} jobs")
+        self.logger.info(f"  Cancelled jobs set size: {len(self.cancelled_jobs)} jobs")
+        self.logger.info(f"  Queue size: {self.job_queue.qsize()}")
+        
         while self.running:
             try:
                 job_id = self.job_queue.get(timeout=1)
+                self.logger.info(f"Worker {worker_name}: Got job {job_id} from queue")
+                self.logger.info(f"  Queue size after getting job: {self.job_queue.qsize()}")
+                self.logger.info(f"  Running flag check after getting job: {self.running}")
             except Empty:
                 continue
-            except Exception:
+            except Exception as e:
+                self.logger.error(f"Worker {worker_name}: Exception getting job from queue: {e}")
                 continue
 
             # Check if we should stop before processing
             if not self.running:
+                self.logger.info(f"Worker {worker_name}: Stopping - running flag is False")
                 # Mark task as done since we're not processing it
                 self.job_queue.task_done()
+                self.logger.info(f"Worker {worker_name}: Task done marked for cancelled job {job_id}")
                 break
 
             try:
@@ -353,11 +477,21 @@ class UploadManager:
                     cancelled = job_id in self.cancelled_jobs
                     if cancelled:
                         self.cancelled_jobs.discard(job_id)
+                        self.logger.info(f"Worker {worker_name}: Found job {job_id} in cancelled set, removed from cancelled set")
 
-                if not job or cancelled or job.status == UploadStatus.CANCELLED:
+                if not job:
+                    self.logger.warning(f"Worker {worker_name}: Job {job_id} not found in jobs dict")
                     self.job_queue.task_done()
                     continue
 
+                if cancelled or job.status == UploadStatus.CANCELLED:
+                    self.logger.info(f"Worker {worker_name}: Skipping job {job_id} - cancelled status")
+                    self.job_queue.task_done()
+                    continue
+
+                self.logger.info(f"Worker {worker_name}: Processing job {job_id}")
+                self.logger.info(f"  Job details: platform={job.platform}, title={job.title}, status={job.status.value}")
+                
                 # Process job (will check running flag internally)
                 self._process_job(job)
 
@@ -366,15 +500,21 @@ class UploadManager:
 
             except Exception as e:
                 # Worker should never crash; move on to next job
-                logger = logging.getLogger(__name__)
-                logger.error(f"Worker error processing job {job_id}: {e}")
+                self.logger.error(f"Worker {worker_name}: Error processing job {job_id}: {e}")
                 pass
             finally:
                 # Ensure task_done is always called
                 try:
                     self.job_queue.task_done()
+                    self.logger.info(f"Worker {worker_name}: Task done marked for job {job_id}")
                 except Exception:
+                    self.logger.error(f"Worker {worker_name}: Error marking task done for job {job_id}")
                     pass
+        
+        self.logger.info(f"Worker {worker_name} exiting gracefully")
+        self.logger.info(f"  Final running flag: {self.running}")
+        self.logger.info(f"  Final queue size: {self.job_queue.qsize()}")
+        self.logger.info(f"  Final cancelled jobs set size: {len(self.cancelled_jobs)} jobs")
     
     def _process_job(self, job: UploadJob):
         """
@@ -383,11 +523,17 @@ class UploadManager:
         Args:
             job: Job to process
         """
+        self.logger.info(f"=== PROCESS JOB DEBUG ===")
+        self.logger.info(f"Processing job: {job.job_id}")
+        self.logger.info(f"  Platform: {job.platform}")
+        self.logger.info(f"  Title: {job.title}")
+        self.logger.info(f"  Current status: {job.status.value}")
+        self.logger.info(f"  Running flag: {self.running}")
+        
         try:
             # Check if we should stop before starting
             if not self.running:
-                logger = logging.getLogger(__name__)
-                logger.info(f"Stopping job {job.job_id} ({job.platform}) - stop signal received")
+                self.logger.info(f"Stopping job {job.job_id} ({job.platform}) - stop signal received")
                 job.status = UploadStatus.CANCELLED
                 self._emit_event(UploadEvent(
                     event_type="job_cancelled",
@@ -410,10 +556,12 @@ class UploadManager:
             adapter._should_stop = lambda: not self.running or job.status == UploadStatus.CANCELLED
             
             # Upload with retry
+            self.logger.info(f"Starting upload for job {job.job_id}")
             result = adapter.upload_with_retry(job)
             
             # Check if we were stopped during upload
             if not self.running or job.status == UploadStatus.CANCELLED:
+                self.logger.info(f"Job {job.job_id} was stopped during upload processing")
                 job.status = UploadStatus.CANCELLED
                 self._emit_event(UploadEvent(
                     event_type="job_cancelled",
@@ -424,6 +572,7 @@ class UploadManager:
                 return
             
             # Mark as completed
+            self.logger.info(f"Job {job.job_id} completed successfully")
             job.mark_completed(
                 platform_id=result["platform_id"],
                 platform_url=result["platform_url"]
@@ -439,6 +588,7 @@ class UploadManager:
         except UploadException as e:
             # Check if we were stopped
             if not self.running or job.status == UploadStatus.CANCELLED:
+                self.logger.info(f"Job {job.job_id} was stopped during error handling")
                 job.status = UploadStatus.CANCELLED
                 self._emit_event(UploadEvent(
                     event_type="job_cancelled",
@@ -448,7 +598,7 @@ class UploadManager:
                 ))
                 return
             
-            # Mark as failed
+            self.logger.error(f"Job {job.job_id} failed with UploadException: {e}")
             job.mark_failed(str(e), e.category)
             
             self._emit_event(UploadEvent(
@@ -464,6 +614,7 @@ class UploadManager:
         except Exception as e:
             # Check if we were stopped
             if not self.running or job.status == UploadStatus.CANCELLED:
+                self.logger.info(f"Job {job.job_id} was stopped during exception handling")
                 job.status = UploadStatus.CANCELLED
                 self._emit_event(UploadEvent(
                     event_type="job_cancelled",
@@ -474,6 +625,7 @@ class UploadManager:
                 return
             
             # Unexpected error
+            self.logger.error(f"Job {job.job_id} failed with unexpected error: {e}")
             job.mark_failed(str(e), ErrorCategory.UNKNOWN)
             
             self._emit_event(UploadEvent(
@@ -485,6 +637,9 @@ class UploadManager:
                     "category": ErrorCategory.UNKNOWN.value
                 }
             ))
+        
+        self.logger.info(f"=== PROCESS JOB COMPLETE ===")
+        self.logger.info(f"Job {job.job_id} final status: {job.status.value}")
     
     def upload_sync(self, job: UploadJob) -> bool:
         """
@@ -613,3 +768,74 @@ class UploadManager:
                 "by_platform": by_platform,
                 "queue_size": self.job_queue.qsize()
             }
+    
+    def debug_state(self) -> Dict[str, Any]:
+        """
+        Get comprehensive debug state of the upload manager.
+        
+        Returns:
+            Dictionary with detailed state information for debugging
+        """
+        self.logger.info("=== UPLOAD MANAGER STATE DEBUG ===")
+        
+        with self.lock:
+            # Get all jobs with their status
+            job_details = []
+            for job_id, job in self.jobs.items():
+                job_details.append({
+                    "job_id": job_id,
+                    "platform": job.platform,
+                    "status": job.status.value,
+                    "title": job.title,
+                    "created_at": job.created_at.isoformat(),
+                    "updated_at": job.updated_at.isoformat(),
+                    "retry_count": job.retry_count,
+                    "has_error": job.error_message is not None
+                })
+            
+            # Sort jobs by creation time
+            job_details.sort(key=lambda x: x["created_at"])
+            
+            cancelled_jobs = [j for j in job_details if j["status"] == "cancelled"]
+            pending_jobs = [j for j in job_details if j["status"] == "pending"]
+            uploading_jobs = [j for j in job_details if j["status"] == "uploading"]
+            completed_jobs = [j for j in job_details if j["status"] == "completed"]
+            failed_jobs = [j for j in job_details if j["status"] == "failed"]
+            
+            debug_state = {
+                "manager_running": self.running,
+                "workers_count": len(self.workers),
+                "workers_alive": [w.name for w in self.workers if w.is_alive()],
+                "jobs_dict_size": len(self.jobs),
+                "cancelled_jobs_set_size": len(self.cancelled_jobs),
+                "cancelled_jobs_ids": list(self.cancelled_jobs),
+                "queue_size": self.job_queue.qsize(),
+                "job_breakdown": {
+                    "total": len(self.jobs),
+                    "cancelled": len(cancelled_jobs),
+                    "pending": len(pending_jobs),
+                    "uploading": len(uploading_jobs),
+                    "completed": len(completed_jobs),
+                    "failed": len(failed_jobs)
+                },
+                "job_details": job_details,
+                "cancelled_job_details": cancelled_jobs,
+                "pending_job_details": pending_jobs
+            }
+            
+            # Log the debug state
+            self.logger.info(f"Manager running: {self.running}")
+            self.logger.info(f"Workers: {len(self.workers)} total, {[w.name for w in self.workers if w.is_alive()]} alive")
+            self.logger.info(f"Jobs dict: {len(self.jobs)} jobs")
+            self.logger.info(f"Cancelled set: {len(self.cancelled_jobs)} jobs - {list(self.cancelled_jobs)}")
+            self.logger.info(f"Queue: {self.job_queue.qsize()} jobs")
+            self.logger.info(f"Job breakdown: {debug_state['job_breakdown']}")
+            
+            if cancelled_jobs:
+                self.logger.warning(f"CANCELLED jobs found:")
+                for job in cancelled_jobs:
+                    self.logger.warning(f"  {job['job_id'][:8]} - {job['platform']} - {job['title'][:50]}...")
+            
+            self.logger.info("=== UPLOAD MANAGER STATE DEBUG COMPLETE ===")
+            
+            return debug_state
