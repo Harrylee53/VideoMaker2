@@ -429,7 +429,7 @@ class OptimizedRedditVideoMakerGUI:
             ("Backgrounds", self._setup_backgrounds_tab),
             ("Accessibility", self._setup_accessibility_tab),
             ("Compilation Generator", self._setup_compilation_generator_tab),
-            ("Documentation", self._setup_documentation_tab),
+            ("Changelog", self._setup_changelog_tab),
             ("Uploads", self._setup_uploads_tab),
             ("Diagnostics", self._setup_diagnostics_tab),
         ]
@@ -2078,88 +2078,391 @@ class OptimizedRedditVideoMakerGUI:
 
     # ==================== DOCUMENTATION TAB ====================
 
-    def _setup_documentation_tab(self):
-        """Setup the documentation tab."""
-        doc = ttk.Frame(self.notebook)
-        self.notebook.add(doc, text="Documentation")
+    def _setup_changelog_tab(self):
+        """Setup the changelog tab with searchable, sortable interface."""
+        changelog_tab = ttk.Frame(self.notebook)
+        self.notebook.add(changelog_tab, text="Changelog")
 
-        text_frame = ttk.Frame(doc)
-        text_frame.pack(fill=tk.BOTH, expand=True)
+        # Configure grid layout
+        changelog_tab.columnconfigure(0, weight=1)
+        changelog_tab.columnconfigure(1, weight=3)
+        changelog_tab.rowconfigure(1, weight=1)
 
-        scroll_y = ttk.Scrollbar(text_frame, orient=tk.VERTICAL)
-        self.docs_text = tk.Text(text_frame, wrap=tk.WORD, yscrollcommand=scroll_y.set)
-        scroll_y.config(command=self.docs_text.yview)
+        # Left pane - File list
+        left_frame = ttk.Frame(changelog_tab)
+        left_frame.grid(row=0, column=0, rowspan=2, sticky="nsew", padx=5, pady=5)
+        changelog_tab.columnconfigure(0, weight=1)
 
-        self.docs_text.pack(side=tk.LEFT, fill=tk.BOTH, expand=True)
-        scroll_y.pack(side=tk.RIGHT, fill=tk.Y)
+        # Right pane - File preview and content
+        right_frame = ttk.Frame(changelog_tab)
+        right_frame.grid(row=0, column=1, rowspan=2, sticky="nsew", padx=5, pady=5)
+        changelog_tab.columnconfigure(1, weight=3)
 
-        self._populate_docs_text()
+        # Search box
+        search_frame = ttk.Frame(left_frame)
+        search_frame.pack(fill=tk.X, pady=5)
 
-    def _populate_docs_text(self):
-        """Populate documentation text."""
-        lines = [
-            "Reddit Video Maker – Documentation\n",
-            "\n",
-            "Overview\n",
-            "- Generate vertical videos from Reddit posts with TTS, background, and overlays.\n",
-            "- Compile multiple outputs into one video with optional intro and pauses.\n\n",
-            "Quick Tutorial\n",
-            "1) Configure settings in the Config tab (or edit config.toml).\n",
-            "2) Generate individual videos in the Video Generator tab.\n",
-            "3) Open Compilation Generator: select clips, set pause/FPS/intro, Generate.\n\n",
-            "Compilation Features\n",
-            "- Manual selection with drag-and-drop ordering.\n",
-            "- Chronological ordering toggle.\n",
-            "- Configurable pause between clips.\n",
-            "- Optional intro video from assets/intro or custom path.\n",
-            "- NVENC-accelerated fast pipeline for NVIDIA GPUs.\n\n",
-            "Config Reference (config.toml)\n",
-            "[settings.gpu]\n",
-            "- encoder: 'nvidia' | 'amd' | 'intel' | 'cpu' – selects hardware encoder.\n\n",
-            "[compilations]\n",
-            "- source_dir: Where generated videos are located (e.g., 'results').\n",
-            "- output_dir: Where compiled videos are saved ('compilations').\n",
-            "- temp_dir: Temp workspace.\n",
-            "- video_extensions: Allowed file types.\n",
-            "- selection_mode: 'manual' or 'all'.\n",
-            "- selected_files: List of selected files (relative or absolute).\n",
-            "- respect_chronological: If true, sort by file time.\n",
-            "- max_clips: 0 = unlimited; otherwise cap.\n",
-            "- intro_default_path: Fallback intro ('assets/intro/default_intro.mp4').\n",
-            "- intro_custom_path: Override intro path.\n",
-            "- pause_seconds: Black/silent gap length between clips.\n",
-            "- target_width/target_height: Output resolution (1080x1920).\n",
-            "- target_fps: Output frame rate.\n",
-            "- letterbox: Keep aspect via pad (true).\n",
-            "- use_crf/crf/bitrate/audio_bitrate/preset: Encoding quality options.\n",
-            "- encoder: Optional per-compilation override of GPU encoder.\n",
-            "- fast_ffmpeg: Use a single-pass ffmpeg pipeline for speed (true).\n",
-            "- decode_hw: 'cuda' | 'auto' | 'none' – use GPU decoding when available.\n",
-            "- nvenc_preset: NVENC preset p1..p7 (lower is faster).\n",
-            "- nvenc_cq: Constant quality value (lower is higher quality).\n",
-            "- nvenc_rc_lookahead: Lookahead frames (0..32).\n",
-            "- nvenc_b_frames: B-frames (0..4).\n",
-            "- gop: Keyframe interval (e.g., 60).\n\n",
-            "Editing Config\n",
-            "- Use the Config tab to edit values with validation.\n",
-            "- Or open 'config.toml' directly in an editor.\n",
-            "- After changes, click 'Reload Config' in the Config tab or restart the app.\n\n",
-            "Uploads Tab\n",
-            "- Run automated credential flows with the Connect / OAuth… buttons (see docs/CREDENTIAL_AUTOMATION.md).\n",
-            "- Select videos from Available list and add to queue with metadata.\n",
-            "- Set platform-specific overrides for caption, hashtags, and scheduling.\n",
-            "- Start parallel upload workers and monitor progress in real-time.\n",
-            "- View detailed logs and retry failed uploads automatically.\n\n",
-            "Tips\n",
-            "- For fastest compiles on NVIDIA: encoder='nvidia', fast_ffmpeg=true, decode_hw='cuda', nvenc_preset='p1', nvenc_cq≈20-23.\n",
-            "- Keep results on an SSD and minimize scanning large folders.\n",
-            "- Use the Compilation Progress panel to monitor ETA and logs.\n",
-            "- Secret files are saved in the secrets/ directory; keep it out of version control.\n",
-            "- Use platform-specific output profiles for optimal video formats.\n"
-        ]
+        search_label = ttk.Label(search_frame, text="Search changelogs:")
+        search_label.pack(side=tk.LEFT, padx=5)
 
-        self.docs_text.delete(1.0, tk.END)
-        self.docs_text.insert(tk.END, "".join(lines))
+        self.changelog_search_var = tk.StringVar()
+        self.changelog_search_var.trace_add("write", self._filter_changelog_by_search)
+        search_entry = ttk.Entry(search_frame, textvariable=self.changelog_search_var)
+        search_entry.pack(side=tk.LEFT, fill=tk.X, expand=True, padx=5)
+
+        # Clear search button
+        clear_search_btn = ttk.Button(search_frame, text="✕", width=2, 
+                                     command=lambda: self.changelog_search_var.set(""))
+        clear_search_btn.pack(side=tk.LEFT, padx=2)
+
+        # Results counter
+        self.changelog_results_label = ttk.Label(search_frame, text="0 of 0 files")
+        self.changelog_results_label.pack(side=tk.RIGHT, padx=5)
+
+        # Treeview for file list
+        tree_frame = ttk.Frame(left_frame)
+        tree_frame.pack(fill=tk.BOTH, expand=True)
+
+        # Treeview with scrollbars
+        self.changelog_tree = ttk.Treeview(tree_frame, columns=("modified", "size", "preview"), 
+                                         selectmode="browse")
+        
+        # Configure columns
+        self.changelog_tree.heading("#0", text="Filename", command=lambda: self._sort_changelog_column("filename"))
+        self.changelog_tree.heading("modified", text="Last Modified", command=lambda: self._sort_changelog_column("modified"))
+        self.changelog_tree.heading("size", text="File Size", command=lambda: self._sort_changelog_column("size"))
+        self.changelog_tree.heading("preview", text="Preview", command=lambda: self._sort_changelog_column("preview"))
+        
+        # Column widths
+        self.changelog_tree.column("#0", width=150, stretch=True)
+        self.changelog_tree.column("modified", width=120, stretch=False)
+        self.changelog_tree.column("size", width=80, stretch=False)
+        self.changelog_tree.column("preview", width=200, stretch=True)
+        
+        # Add scrollbars
+        tree_scroll_y = ttk.Scrollbar(tree_frame, orient=tk.VERTICAL, command=self.changelog_tree.yview)
+        tree_scroll_x = ttk.Scrollbar(tree_frame, orient=tk.HORIZONTAL, command=self.changelog_tree.xview)
+        self.changelog_tree.configure(yscrollcommand=tree_scroll_y.set, xscrollcommand=tree_scroll_x.set)
+        
+        # Pack treeview and scrollbars
+        self.changelog_tree.pack(side=tk.LEFT, fill=tk.BOTH, expand=True)
+        tree_scroll_y.pack(side=tk.RIGHT, fill=tk.Y)
+        tree_scroll_x.pack(side=tk.BOTTOM, fill=tk.X)
+        
+        # Bind selection event
+        self.changelog_tree.bind("<<TreeviewSelect>>", self._on_changelog_select)
+        self.changelog_tree.bind("<Double-1>", self._on_changelog_double_click)
+
+        # Refresh button
+        refresh_frame = ttk.Frame(left_frame)
+        refresh_frame.pack(fill=tk.X, pady=5)
+        refresh_btn = ttk.Button(refresh_frame, text="Refresh", command=self._scan_and_populate_changelogs)
+        refresh_btn.pack(side=tk.RIGHT)
+
+        # Right pane - File info, preview, and content
+        right_frame.columnconfigure(0, weight=1)
+        right_frame.rowconfigure(2, weight=1)
+
+        # File info card
+        info_frame = ttk.Frame(right_frame)
+        info_frame.grid(row=0, column=0, sticky="ew", pady=5)
+        info_frame.columnconfigure(1, weight=1)
+
+        self.changelog_filename_label = ttk.Label(info_frame, text="No file selected", font=('Arial', 10, 'bold'))
+        self.changelog_filename_label.grid(row=0, column=0, columnspan=3, sticky="w")
+
+        self.changelog_size_label = ttk.Label(info_frame, text="")
+        self.changelog_size_label.grid(row=1, column=0, sticky="w", padx=5)
+
+        self.changelog_modified_label = ttk.Label(info_frame, text="")
+        self.changelog_modified_label.grid(row=1, column=1, sticky="w", padx=5)
+
+        # Action buttons
+        btn_frame = ttk.Frame(info_frame)
+        btn_frame.grid(row=2, column=0, columnspan=3, pady=5)
+
+        self.open_editor_btn = ttk.Button(btn_frame, text="Open in Editor", 
+                                         command=self._open_md_in_editor, state=tk.DISABLED)
+        self.open_editor_btn.pack(side=tk.LEFT, padx=5)
+
+        self.copy_path_btn = ttk.Button(btn_frame, text="Copy Path", 
+                                       command=self._copy_filepath_to_clipboard, state=tk.DISABLED)
+        self.copy_path_btn.pack(side=tk.LEFT, padx=5)
+
+        # Preview section
+        preview_label = ttk.Label(right_frame, text="Preview (first ~30 lines):", font=('Arial', 9, 'bold'))
+        preview_label.grid(row=1, column=0, sticky="w", pady=(10, 2))
+
+        preview_frame = ttk.Frame(right_frame)
+        preview_frame.grid(row=2, column=0, sticky="nsew", pady=(0, 10))
+        preview_frame.columnconfigure(0, weight=1)
+        preview_frame.rowconfigure(0, weight=1)
+
+        self.changelog_preview_text = tk.Text(preview_frame, height=10, wrap=tk.WORD, 
+                                            font=('Courier', 9), state=tk.DISABLED)
+        preview_scroll = ttk.Scrollbar(preview_frame, orient=tk.VERTICAL, 
+                                      command=self.changelog_preview_text.yview)
+        self.changelog_preview_text.configure(yscrollcommand=preview_scroll.set)
+
+        self.changelog_preview_text.pack(side=tk.LEFT, fill=tk.BOTH, expand=True)
+        preview_scroll.pack(side=tk.RIGHT, fill=tk.Y)
+
+        # Full content section
+        content_label = ttk.Label(right_frame, text="Full Content:", font=('Arial', 9, 'bold'))
+        content_label.grid(row=3, column=0, sticky="w", pady=(10, 2))
+
+        content_frame = ttk.Frame(right_frame)
+        content_frame.grid(row=4, column=0, sticky="nsew")
+        content_frame.columnconfigure(0, weight=1)
+        content_frame.rowconfigure(0, weight=1)
+
+        self.changelog_content_text = tk.Text(content_frame, wrap=tk.WORD, 
+                                            font=('Courier', 9), state=tk.DISABLED)
+        content_scroll_y = ttk.Scrollbar(content_frame, orient=tk.VERTICAL, 
+                                       command=self.changelog_content_text.yview)
+        content_scroll_x = ttk.Scrollbar(content_frame, orient=tk.HORIZONTAL, 
+                                       command=self.changelog_content_text.xview)
+        self.changelog_content_text.configure(yscrollcommand=content_scroll_y.set, 
+                                           xscrollcommand=content_scroll_x.set)
+
+        self.changelog_content_text.pack(side=tk.LEFT, fill=tk.BOTH, expand=True)
+        content_scroll_y.pack(side=tk.RIGHT, fill=tk.Y)
+        content_scroll_x.pack(side=tk.BOTTOM, fill=tk.X)
+
+        # Store file data
+        self.changelog_files = []
+        self.changelog_filtered_files = []
+        self.current_sort_column = "modified"
+        self.current_sort_reverse = True  # Default: newest first
+
+        # Scan and populate changelogs
+        self._scan_and_populate_changelogs()
+
+    def _scan_and_populate_changelogs(self):
+        """Scan changelogs directory and populate the treeview."""
+        try:
+            self.changelog_files = self._scan_changelog_files()
+            self._populate_changelog_tree()
+            self._update_results_counter()
+        except Exception as e:
+            messagebox.showerror("Error", f"Failed to scan changelogs: {e}")
+
+    def _scan_changelog_files(self):
+        """Scan ./changelogs/ directory for .md files and return file info."""
+        changelog_dir = Path("./changelogs")
+        if not changelog_dir.exists():
+            return []
+
+        files = []
+        for md_file in changelog_dir.glob("*.md"):
+            try:
+                stat = md_file.stat()
+                
+                # Read preview (first 150 chars)
+                with open(md_file, 'r', encoding='utf-8') as f:
+                    content = f.read(150)
+                    # Truncate at last space to avoid cutting words
+                    if len(content) == 150:
+                        last_space = content.rfind(' ')
+                        if last_space > 0:
+                            content = content[:last_space] + "..."
+                    preview = content.replace('\n', ' ').replace('\r', '')
+                
+                files.append({
+                    'path': md_file,
+                    'filename': md_file.name,
+                    'modified': stat.st_mtime,
+                    'size': stat.st_size,
+                    'preview': preview
+                })
+            except Exception as e:
+                print(f"Error reading {md_file}: {e}")
+                continue
+
+        return files
+
+    def _populate_changelog_tree(self):
+        """Populate the treeview with changelog files."""
+        # Clear existing items
+        for item in self.changelog_tree.get_children():
+            self.changelog_tree.delete(item)
+
+        # Sort files
+        self._sort_changelog_column(self.current_sort_column, self.current_sort_reverse)
+
+        # Add files to treeview
+        for file_info in self.changelog_filtered_files:
+            modified_str = datetime.datetime.fromtimestamp(file_info['modified']).strftime('%Y-%m-%d %H:%M')
+            size_str = self._format_file_size(file_info['size'])
+            
+            self.changelog_tree.insert("", tk.END, iid=str(file_info['path']), 
+                                     text=file_info['filename'],
+                                     values=(modified_str, size_str, file_info['preview']))
+
+    def _format_file_size(self, size_bytes):
+        """Format file size in human-readable format."""
+        for unit in ['B', 'KB', 'MB', 'GB']:
+            if size_bytes < 1024.0:
+                return f"{size_bytes:.1f} {unit}"
+            size_bytes /= 1024.0
+        return f"{size_bytes:.1f} GB"
+
+    def _sort_changelog_column(self, column_name, reverse=None):
+        """Sort changelog files by specified column."""
+        if reverse is None:
+            # Toggle sort direction if same column
+            if column_name == self.current_sort_column:
+                reverse = not self.current_sort_reverse
+            else:
+                reverse = False
+        
+        self.current_sort_column = column_name
+        self.current_sort_reverse = reverse
+        
+        # Update sort indicators
+        for col in ["#0", "modified", "size", "preview"]:
+            heading = self.changelog_tree.heading(col, 'text')
+            # Remove existing indicators
+            heading = heading.replace(' ▲', '').replace(' ▼', '')
+            self.changelog_tree.heading(col, text=heading)
+        
+        # Add indicator to current column
+        indicator = ' ▼' if reverse else ' ▲'
+        if column_name == "filename":
+            self.changelog_tree.heading("#0", text="Filename" + indicator)
+        elif column_name == "modified":
+            self.changelog_tree.heading("modified", text="Last Modified" + indicator)
+        elif column_name == "size":
+            self.changelog_tree.heading("size", text="File Size" + indicator)
+        elif column_name == "preview":
+            self.changelog_tree.heading("preview", text="Preview" + indicator)
+        
+        # Sort files
+        if column_name == "filename":
+            self.changelog_filtered_files.sort(key=lambda x: x['filename'], reverse=reverse)
+        elif column_name == "modified":
+            self.changelog_filtered_files.sort(key=lambda x: x['modified'], reverse=reverse)
+        elif column_name == "size":
+            self.changelog_filtered_files.sort(key=lambda x: x['size'], reverse=reverse)
+        elif column_name == "preview":
+            self.changelog_filtered_files.sort(key=lambda x: x['preview'], reverse=reverse)
+        
+        # Repopulate treeview
+        self._populate_changelog_tree()
+
+    def _filter_changelog_by_search(self, *args):
+        """Filter changelog files based on search text."""
+        search_term = self.changelog_search_var.get().lower()
+        
+        if search_term:
+            self.changelog_filtered_files = [
+                f for f in self.changelog_files 
+                if search_term in f['filename'].lower() or search_term in f['preview'].lower()
+            ]
+        else:
+            self.changelog_filtered_files = self.changelog_files.copy()
+        
+        # Apply current sorting
+        self._sort_changelog_column(self.current_sort_column, self.current_sort_reverse)
+        self._update_results_counter()
+
+    def _update_results_counter(self):
+        """Update the results counter label."""
+        total_files = len(self.changelog_files)
+        filtered_files = len(self.changelog_filtered_files)
+        self.changelog_results_label.config(text=f"{filtered_files} of {total_files} files")
+
+    def _on_changelog_select(self, event):
+        """Handle file selection in the treeview."""
+        selected_item = self.changelog_tree.selection()
+        if not selected_item:
+            return
+        
+        file_path = Path(selected_item[0])
+        self._load_changelog_file(file_path)
+
+    def _on_changelog_double_click(self, event):
+        """Handle double-click on file to open in editor."""
+        selected_item = self.changelog_tree.selection()
+        if selected_item:
+            file_path = Path(selected_item[0])
+            self._open_md_in_editor(file_path)
+
+    def _load_changelog_file(self, file_path):
+        """Load and display the selected changelog file."""
+        try:
+            # Update file info
+            stat = file_path.stat()
+            self.changelog_filename_label.config(text=file_path.name)
+            self.changelog_size_label.config(text=f"Size: {self._format_file_size(stat.st_size)}")
+            self.changelog_modified_label.config(text=f"Modified: {datetime.datetime.fromtimestamp(stat.st_mtime).strftime('%Y-%m-%d %H:%M:%S')}")
+            
+            # Enable buttons
+            self.open_editor_btn.config(state=tk.NORMAL, command=lambda: self._open_md_in_editor(file_path))
+            self.copy_path_btn.config(state=tk.NORMAL, command=lambda: self._copy_filepath_to_clipboard(file_path))
+            
+            # Read file content
+            with open(file_path, 'r', encoding='utf-8') as f:
+                content = f.read()
+            
+            # Preview (first ~30 lines)
+            lines = content.split('\n')
+            preview_lines = lines[:30]
+            if len(lines) > 30:
+                preview_lines.append("...")
+            preview_text = '\n'.join(preview_lines)
+            
+            # Update preview
+            self.changelog_preview_text.config(state=tk.NORMAL)
+            self.changelog_preview_text.delete(1.0, tk.END)
+            self.changelog_preview_text.insert(tk.END, preview_text)
+            self.changelog_preview_text.config(state=tk.DISABLED)
+            
+            # Update full content
+            self.changelog_content_text.config(state=tk.NORMAL)
+            self.changelog_content_text.delete(1.0, tk.END)
+            self.changelog_content_text.insert(tk.END, content)
+            self.changelog_content_text.config(state=tk.DISABLED)
+            
+            # Scroll to top
+            self.changelog_content_text.yview_moveto(0)
+            
+        except Exception as e:
+            messagebox.showerror("Error", f"Failed to load file: {e}")
+
+    def _open_md_in_editor(self, file_path=None):
+        """Open the selected markdown file in system editor."""
+        if file_path is None:
+            selected_item = self.changelog_tree.selection()
+            if selected_item:
+                file_path = Path(selected_item[0])
+        
+        if file_path and file_path.exists():
+            try:
+                if platform.system() == "Windows":
+                    os.startfile(file_path)
+                elif platform.system() == "Darwin":
+                    subprocess.run(["open", file_path])
+                else:  # Linux
+                    subprocess.run(["xdg-open", file_path])
+            except Exception as e:
+                messagebox.showerror("Error", f"Failed to open file: {e}")
+
+    def _copy_filepath_to_clipboard(self, file_path=None):
+        """Copy the file path to clipboard."""
+        if file_path is None:
+            selected_item = self.changelog_tree.selection()
+            if selected_item:
+                file_path = Path(selected_item[0])
+        
+        if file_path:
+            try:
+                self.root.clipboard_clear()
+                self.root.clipboard_append(str(file_path))
+                self.root.update()
+                messagebox.showinfo("Copied", f"File path copied to clipboard: {file_path}")
+            except Exception as e:
+                messagebox.showerror("Error", f"Failed to copy path: {e}")
 
     # ==================== UPLOADS TAB ====================
 
