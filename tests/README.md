@@ -1,253 +1,248 @@
-# Config Tests
+# Reddit Video Maker Bot - Test Suite
 
-Automated test suite for the modular configuration system.
+Unified testing infrastructure for the Reddit Video Maker Bot.
 
-## Overview
-
-This test suite provides comprehensive coverage for:
-- ConfigManager loading (modular and legacy)
-- Config migration from legacy to modular
-- Config persistence and updates
-- Validation rules
-- Mode detection and backward compatibility
-
-## Running Tests
-
-### Install Dependencies
-
-```bash
-pip install pytest pytest-cov
-```
-
-### Run All Tests
-
-```bash
-pytest
-```
-
-### Run Specific Test Modules
-
-```bash
-# Run config loader tests only
-pytest tests/config/test_config_loader.py
-
-# Run migration tests only
-pytest tests/config/test_config_migration.py
-
-# Run persistence tests only
-pytest tests/config/test_config_persistence.py
-
-# Run update tests only
-pytest tests/config/test_config_updates.py
-
-# Run validation tests only
-pytest tests/config/test_config_validation.py
-```
-
-### Run with Coverage
-
-```bash
-pytest --cov=config --cov-report=html
-```
-
-This will generate an HTML coverage report in `htmlcov/index.html`.
-
-### Run with Verbose Output
-
-```bash
-pytest -v
-```
-
-### Run Specific Tests
-
-```bash
-# Run a specific test class
-pytest tests/config/test_config_loader.py::TestConfigLoaderModular
-
-# Run a specific test method
-pytest tests/config/test_config_loader.py::TestConfigLoaderModular::test_load_full_modular_config
-```
-
-## Test Structure
+## Directory Structure
 
 ```
 tests/
-├── __init__.py
-├── conftest.py                           # Shared fixtures
-├── config/
-│   ├── __init__.py
-│   ├── test_config_loader.py           # Loading tests (modular & legacy)
-│   ├── test_config_migration.py        # Migration tests
-│   ├── test_config_persistence.py      # Save/restore tests
-│   ├── test_config_updates.py          # Update/modify tests
-│   └── test_config_validation.py       # Validation rule tests
-└── README.md                            # This file
+├── README.md                    # This file
+├── __init__.py                  # Package marker
+├── conftest.py                  # Shared pytest fixtures
+├── unit/                        # Unit tests (individual modules)
+│   ├── test_gtts_parallel.py
+│   ├── test_piper_*.py
+│   └── ...
+├── integration/                 # Integration tests (multi-component)
+│   ├── test_background_downloader_integration.py
+│   ├── test_platform_integration_basic.py
+│   └── test_playwright_reuse.py
+├── config/                      # Configuration tests
+│   ├── test_config_loader.py
+│   ├── test_config_migration.py
+│   ├── test_config_validation.py
+│   └── ...
+├── gui/                         # GUI component tests
+│   ├── test_gui_helpers.py
+│   ├── test_platform_toggle.py
+│   ├── test_layout_fix.py
+│   └── ...
+├── uploads/                     # Upload adapter tests
+│   ├── test_manager.py
+│   ├── test_youtube_adapter.py
+│   ├── test_tiktok_adapter.py
+│   ├── test_facebook_adapter.py
+│   ├── test_instagram_adapter.py
+│   ├── test_credential_flows.py
+│   └── ...
+└── utils/                       # Utility module tests
+    └── test_background_downloader.py
 ```
 
-## Test Coverage
+## Running Tests
 
-### test_config_loader.py
+### Run All Tests
+```bash
+pytest tests/
+```
 
-- **TestConfigLoaderModular**: Tests for modular config loading
-  - Full modular config loading (happy path)
-  - Loading with missing module files
-  - Getting individual module data
-  - Section retrieval by dot-separated path
+### Run Specific Test Directory
+```bash
+pytest tests/unit/          # Unit tests only
+pytest tests/integration/   # Integration tests only
+pytest tests/config/        # Config tests only
+pytest tests/uploads/       # Upload tests only
+pytest tests/gui/           # GUI tests only
+```
 
-- **TestConfigLoaderLegacy**: Tests for legacy config loading
-  - Legacy config.toml loading (backward compatibility)
-  - Minimal legacy config loading
-  - Module extraction from legacy config
-  - Missing config file handling
+### Run Specific Test File
+```bash
+pytest tests/config/test_config_migration.py
+```
 
-- **TestConfigModeDetection**: Auto-detection tests
-  - Legacy mode detection
-  - Modular mode detection by directory
-  - Modular mode detection by files
+### Run with Verbose Output
+```bash
+pytest tests/ -v
+```
 
-- **TestConfigDefaults**: Default value handling
-  - Empty modular directory loading
-  - Partial module loading
+### Run with Coverage
+```bash
+pytest tests/ --cov=. --cov-report=html
+```
 
-- **TestConfigIntegrity**: Data integrity tests
-  - Modular-to-unified structure verification
-  - All modules accessibility
+## Test Categories
 
-### test_config_migration.py
+### Unit Tests (`tests/unit/`)
+Tests for individual modules and functions in isolation.
 
-- **TestMigrationDetection**: Migration need detection
-  - Detection with legacy only
-  - Detection when complete
-  - Detection with partial migration
-  - Detection with no legacy
+**Examples:**
+- TTS engine tests
+- Piper voice manager tests
+- Individual utility function tests
 
-- **TestMigrationExecution**: Migration process
-  - Complete legacy-to-modular migration
-  - Migrated data integrity verification
-  - Backup creation
-  - Migration idempotency
+**Characteristics:**
+- Fast execution
+- No external dependencies
+- Mock external services
+- Test single units of code
 
-- **TestConfigSplitting**: Config splitting logic
-  - App module splitting
-  - TTS module splitting
-  - Reddit module splitting
-  - Video generator module splitting
-  - Background module splitting
+### Integration Tests (`tests/integration/`)
+Tests that verify multiple components working together.
 
-- **TestTemplateDefaults**: Template default filling
-  - Missing settings filled from templates
-  - Existing settings preservation
+**Examples:**
+- Background downloader with real file operations
+- Platform integration workflows
+- Playwright browser automation
 
-- **TestMigrationVerification**: Migration verification
-  - Successful migration verification
-  - Incomplete migration detection
+**Characteristics:**
+- May be slower
+- Test component interactions
+- May require external resources
+- Verify end-to-end workflows
 
-- **TestMigrationUtilityFunction**: Utility functions
-  - migrate_config() function
-  - check_needs_migration() function
+### Config Tests (`tests/config/`)
+Tests for configuration management, validation, and migration.
 
-### test_config_persistence.py
+**Examples:**
+- Config loading/saving
+- Modular config migration
+- Config validation
+- Schema compliance
 
-- **TestConfigPersistence**: Save operations
-  - Saving unified config to modular files
-  - Module updates only affecting target files
-  - Saving multiple modules
-  - Restoring modules from backup
-  - Legacy mode error handling
+### GUI Tests (`tests/gui/`)
+Tests for GUI components and interactions.
 
-### test_config_updates.py
+**Examples:**
+- Widget creation and layout
+- Event handlers
+- Platform toggle functionality
+- Upload tab interactions
 
-- **TestModuleUpdates**: In-memory module updates
-  - App module updates
-  - TTS module updates
-  - Reddit module updates
-  - Background module updates
-  - Video generator module updates
-  - Isolation of module updates
+**Note:** Some GUI tests may require display environment or use mocking.
 
-- **TestLegacyModeUpdates**: Legacy config updates
-  - Legacy config updating
-  - Backup creation on save
+### Upload Tests (`tests/uploads/`)
+Tests for upload adapters, credential flows, and upload management.
 
-- **TestPartialUpdates**: Partial configuration updates
-  - Partial app settings updates
-  - Partial Reddit credentials updates
+**Examples:**
+- Upload adapter functionality
+- Credential automation flows
+- Upload manager orchestration
+- Platform-specific features
 
-- **TestMultiModuleUpdates**: Multi-module updates
-  - Sequential module updates
-  - Batch module saves
+### Utils Tests (`tests/utils/`)
+Tests for utility modules.
 
-### test_config_validation.py
+**Examples:**
+- Background downloader
+- Video validator
+- Helper functions
 
-- **TestValidationRules**: Validation rule integrity
-  - Required fields in app checks
-  - Background checks default types
-  - TTS numeric ranges
-  - Video generator options
-  - Reddit required fields
-  - Module checks map coverage
+## Test Fixtures
 
-## Fixtures
+Shared fixtures are defined in:
+- `tests/conftest.py` - Global fixtures
+- `tests/uploads/conftest.py` - Upload-specific fixtures
+- Other `conftest.py` files in subdirectories
 
-Located in `tests/conftest.py`:
+## Running Tests from GUI
 
-- `temp_dir`: Temporary directory for test files
-- `legacy_config_sample`: Sample legacy config dictionary
-- `modular_config_sample`: Sample modular config dictionary
-- `create_legacy_config_file`: Creates legacy config.toml file
-- `create_modular_config_files`: Creates modular config files
-- `copy_templates_to_temp`: Copies template files to temp dir
-- `minimal_config_sample`: Minimal config with only required fields
+The GUI includes a comprehensive Diagnostics tab with:
+- **Run Tests** button - Execute full test suite
+- **Run All (Diagnostics + Tests)** - Run diagnostics and tests
+- Results display with pass/fail/skip counts
+- Export results to timestamped TXT file
+- Copy results to clipboard
 
-## Writing New Tests
+## Test Development Guidelines
 
-When adding new tests:
+### Writing New Tests
 
-1. Use the provided fixtures for consistency
-2. Test both modular and legacy modes where applicable
-3. Use temporary directories to avoid polluting the actual config
-4. Clean up after tests (fixtures handle most cleanup automatically)
-5. Add docstrings explaining what each test verifies
-6. Group related tests in classes
+1. **Choose the right directory:**
+   - Unit tests → `tests/unit/`
+   - Integration tests → `tests/integration/`
+   - Config tests → `tests/config/`
+   - GUI tests → `tests/gui/`
+   - Upload tests → `tests/uploads/`
+   - Utility tests → `tests/utils/`
 
-Example:
+2. **Follow naming convention:**
+   - Filename: `test_<module_name>.py`
+   - Test functions: `test_<functionality>()`
+   - Test classes: `Test<Component>`
+
+3. **Use fixtures:**
+   - Leverage shared fixtures from `conftest.py`
+   - Create custom fixtures as needed
+   - Use `@pytest.fixture` decorator
+
+4. **Mock external dependencies:**
+   - Mock API calls
+   - Mock file I/O when appropriate
+   - Use `unittest.mock` or `pytest-mock`
+
+5. **Document tests:**
+   - Add docstrings to test functions
+   - Explain what is being tested
+   - Document any setup requirements
+
+### Example Test Structure
 
 ```python
-class TestNewFeature:
-    """Tests for new feature."""
+import pytest
+from unittest.mock import Mock, patch
+
+def test_feature_basic_functionality():
+    """Test basic functionality of feature X."""
+    # Arrange
+    input_data = {"key": "value"}
     
-    def test_feature_works(self, temp_dir, create_modular_config_files):
-        """Test that new feature works correctly."""
-        config_dir = create_modular_config_files()
-        manager = ConfigManager(str(config_dir))
-        # Test code here
-        assert expected_result
+    # Act
+    result = process_data(input_data)
+    
+    # Assert
+    assert result == expected_output
+    assert result.status == "success"
+
+@pytest.fixture
+def mock_config():
+    """Fixture providing mock configuration."""
+    return {
+        "setting1": "value1",
+        "setting2": "value2"
+    }
+
+def test_with_fixture(mock_config):
+    """Test using shared fixture."""
+    processor = DataProcessor(mock_config)
+    assert processor.config == mock_config
 ```
 
 ## Continuous Integration
 
-Tests are automatically run as part of the CI/CD pipeline. Ensure all tests pass before submitting pull requests.
+Tests are automatically run in CI/CD pipelines on:
+- Push to main branch
+- Pull requests
+- Scheduled nightly runs
 
 ## Troubleshooting
 
-### Tests Fail with "Module not found"
+### Tests Not Found
+- Ensure `__init__.py` exists in test directories
+- Check pytest configuration in `pytest.ini`
+- Verify test file names start with `test_`
 
-Make sure you're running pytest from the project root directory:
+### Import Errors
+- Check that project root is in Python path
+- Verify all dependencies are installed
+- Check for circular imports
 
-```bash
-cd /path/to/project
-pytest
-```
+### Fixture Not Found
+- Ensure fixture is defined in accessible `conftest.py`
+- Check fixture scope (function, class, module, session)
+- Verify fixture name spelling
 
-### Tests Fail with Permission Errors
+## Additional Resources
 
-Ensure the temp directory has proper permissions. The pytest tmp_path fixture should handle this automatically.
-
-### Tests Take Too Long
-
-Run tests in parallel with pytest-xdist:
-
-```bash
-pip install pytest-xdist
-pytest -n auto
-```
+- [Pytest Documentation](https://docs.pytest.org/)
+- [Python unittest.mock](https://docs.python.org/3/library/unittest.mock.html)
+- [Test-Driven Development Guide](https://www.obeythetestinggoat.com/)
