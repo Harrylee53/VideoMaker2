@@ -2248,7 +2248,10 @@ class InstagramCredentialFlow(CredentialFlow):
         })
         
         # Wait for manual credential input via event callback
-        credentials = self._wait_for_manual_credential_input(timeout_seconds=300)
+        credentials = self._wait_for_manual_credential_input(
+            timeout_seconds=300, 
+            page_id=page_id
+        )
         
         if credentials:
             logger.info(f"Received manual Instagram credentials for account ID: {credentials.get('business_account_id')}")
@@ -2259,7 +2262,8 @@ class InstagramCredentialFlow(CredentialFlow):
     
     def _wait_for_manual_credential_input(
         self,
-        timeout_seconds: int = 300
+        timeout_seconds: int = 300,
+        page_id: Optional[str] = None
     ) -> Optional[Dict[str, Any]]:
         """
         Wait for manual credential input from the GUI/event system.
@@ -2281,7 +2285,7 @@ class InstagramCredentialFlow(CredentialFlow):
         logger.info(f"Waiting for manual Instagram credentials (timeout: {timeout_seconds}s)")
         
         # We'll poll by checking if credentials have been set on the result object
-        # The GUI should set flow.result.credentials when user provides input
+        # The GUI should set flow.result.credentials when user submits input
         while time.time() - start_time < timeout_seconds:
             if self._cancelled:
                 raise RuntimeError("Instagram credential flow was cancelled")
@@ -2295,14 +2299,54 @@ class InstagramCredentialFlow(CredentialFlow):
                     self.result.credentials = {}
                     return creds
             
-            # Log progress every 30 seconds
+            # Log progress every 30 seconds with specific guidance
             current_time = time.time()
             if current_time - last_logged_time > 30:
                 remaining = int(timeout_seconds - (current_time - start_time))
-                logger.info(f"Still waiting for Instagram credentials... ({remaining}s remaining)")
+                elapsed = int(current_time - start_time)
+                
+                # Emit specific guidance based on what's missing
+                has_account_id = (
+                    hasattr(self.result, 'credentials') and 
+                    self.result.credentials and 
+                    self.result.credentials.get('business_account_id')
+                )
+                has_token = (
+                    hasattr(self.result, 'credentials') and 
+                    self.result.credentials and 
+                    self.result.credentials.get('auth_token')
+                )
+                
+                if not has_account_id and not has_token:
+                    progress_message = (
+                        f"Waiting for Instagram Business Account ID and Access Token... "
+                        f"({remaining}s remaining). "
+                        f"Open the Facebook Graph API Explorer to find your Instagram Business Account ID."
+                    )
+                elif not has_account_id:
+                    progress_message = (
+                        f"Waiting for Instagram Business Account ID... ({remaining}s remaining). "
+                        f"Find it at: https://developers.facebook.com/tools/explorer/ "
+                        f"using /me/accounts then /{page_id}?fields=instagram_business_account"
+                    )
+                elif not has_token:
+                    progress_message = (
+                        f"Waiting for Instagram Access Token... ({remaining}s remaining). "
+                        f"Use your Facebook page access token or exchange it for an Instagram token."
+                    )
+                else:
+                    progress_message = (
+                        f"Processing your Instagram credentials... ({remaining}s remaining)"
+                    )
+                
+                logger.info(f"Still waiting... ({remaining}s remaining)")
                 self._emit_event("flow_run", {
                     "step": "waiting_for_manual_credentials",
-                    "remaining_seconds": remaining
+                    "elapsed_seconds": elapsed,
+                    "remaining_seconds": remaining,
+                    "message": progress_message,
+                    "has_account_id": bool(has_account_id),
+                    "has_token": bool(has_token)
                 })
                 last_logged_time = current_time
             

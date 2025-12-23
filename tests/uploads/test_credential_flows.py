@@ -1287,7 +1287,7 @@ class TestInstagramCredentialFlow:
         flow.set_manual_credentials(expected_credentials)
         
         # Call the method and verify it returns the credentials
-        result = flow._wait_for_manual_credential_input(timeout_seconds=5)
+        result = flow._wait_for_manual_credential_input(timeout_seconds=5, page_id="12345")
         
         assert result == expected_credentials
         # Verify credentials were cleared after reading
@@ -1303,7 +1303,7 @@ class TestInstagramCredentialFlow:
         mock_context = Mock()
         
         # Don't set any credentials - should timeout
-        result = flow._wait_for_manual_credential_input(timeout_seconds=2)
+        result = flow._wait_for_manual_credential_input(timeout_seconds=2, page_id="12345")
         
         assert result is None
     
@@ -1319,7 +1319,7 @@ class TestInstagramCredentialFlow:
         # Cancel the flow
         flow.cancel()
         
-        result = flow._wait_for_manual_credential_input(timeout_seconds=10)
+        result = flow._wait_for_manual_credential_input(timeout_seconds=10, page_id="12345")
         
         assert result is None
 
