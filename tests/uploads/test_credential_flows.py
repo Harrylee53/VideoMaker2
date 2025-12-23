@@ -1138,8 +1138,8 @@ class TestInstagramCredentialFlow:
                 flow.run(mock_page, mock_context)
     
     @patch('requests.get')
-    def test_run_no_instagram_account_connected(self, mock_get):
-        """Test run fails when no Instagram account is connected to Facebook page."""
+    def test_run_no_instagram_account_connected_timeout(self, mock_get):
+        """Test run fails when no Instagram account connected and manual credentials timeout."""
         config = {}
         flow = InstagramCredentialFlow(config)
         flow.prepare()
@@ -1167,8 +1167,201 @@ class TestInstagramCredentialFlow:
             mock_response.raise_for_status = Mock()
             mock_get.return_value = mock_response
             
-            with pytest.raises(RuntimeError, match="No Instagram business account connected"):
-                flow.run(mock_page, mock_context)
+            # Set a very short timeout for the test
+            with patch.object(flow, '_wait_for_manual_credential_input', return_value=None):
+                with pytest.raises(RuntimeError, match="No Instagram business account connected"):
+                    flow.run(mock_page, mock_context)
+    
+    @patch('requests.get')
+    def test_run_no_instagram_account_connected_with_manual_credentials(self, mock_get):
+        """Test run succeeds with manual credentials when no Instagram account is connected."""
+        config = {}
+        flow = InstagramCredentialFlow(config)
+        flow.prepare()
+        
+        mock_page = Mock()
+        mock_context = Mock()
+        
+        # Mock config with Facebook credentials
+        with patch('uploads.credential_flows.global_config_manager') as mock_global_config:
+            mock_global_config.get_module.return_value = {
+                "facebook": {
+                    "app_id": "123456789",
+                    "app_secret_path": "secrets/facebook_app_secret.txt",
+                    "access_token_path": "secrets/facebook_access_token.txt",
+                    "page_id": "987654321"
+                }
+            }
+            
+            # Mock reading secret files
+            flow._read_secret_file = lambda path: "test_secret"
+            
+            # Mock Graph API response with no Instagram account
+            mock_response = Mock()
+            mock_response.json.return_value = {"id": "987654321"}  # No Instagram account
+            mock_response.raise_for_status = Mock()
+            mock_get.return_value = mock_response
+            
+            # Provide manual credentials
+            manual_credentials = {
+                "business_account_id": "17841400012345678",
+                "auth_token": "manual_instagram_token",
+                "username": "manual_test_user"
+            }
+            
+            with patch.object(flow, '_wait_for_manual_credential_input', return_value=manual_credentials):
+                # Mock token validation to succeed
+                def mock_validate(account_id, token):
+                    return True
+                
+                flow._validate_instagram_token = mock_validate
+                
+                result = flow.run(mock_page, mock_context)
+                
+                assert result["business_account_id"] == "17841400012345678"
+                assert result["username"] == "manual_test_user"
+                assert result["auth_token"] == "manual_instagram_token"
+    
+    @patch('requests.get')
+    def test_run_no_instagram_account_connected_invalid_manual_credentials(self, mock_get):
+        """Test run fails when manual credentials are invalid."""
+        config = {}
+        flow = InstagramCredentialFlow(config)
+        flow.prepare()
+        
+        mock_page = Mock()
+        mock_context = Mock()
+        
+        # Mock config with Facebook credentials
+        with patch('uploads.credential_flows.global_config_manager') as mock_global_config:
+            mock_global_config.get_module.return_value = {
+                "facebook": {
+                    "app_id": "123456789",
+                    "app_secret_path": "secrets/facebook_app_secret.txt",
+                    "access_token_path": "secrets/facebook_access_token.txt",
+                    "page_id": "987654321"
+                }
+            }
+            
+            # Mock reading secret files
+            flow._read_secret_file = lambda path: "test_secret"
+            
+            # Mock Graph API response with no Instagram account
+            mock_response = Mock()
+            mock_response.json.return_value = {"id": "987654321"}  # No Instagram account
+            mock_response.raise_for_status = Mock()
+            mock_get.return_value = mock_response
+            
+            # Provide manual credentials
+            manual_credentials = {
+                "business_account_id": "17841400012345678",
+                "auth_token": "invalid_token",
+                "username": "test_user"
+            }
+            
+            with patch.object(flow, '_wait_for_manual_credential_input', return_value=manual_credentials):
+                # Mock token validation to fail
+                def mock_validate(account_id, token):
+                    return False
+                
+                flow._validate_instagram_token = mock_validate
+                
+                with pytest.raises(RuntimeError, match="Manual Instagram credentials validation failed"):
+                    flow.run(mock_page, mock_context)
+    
+    def test_prompt_for_manual_instagram_creds_returns_credentials(self):
+        """Test manual credential prompt returns credentials when provided."""
+        config = {}
+        flow = InstagramCredentialFlow(config)
+        flow.prepare()
+        
+        mock_page = Mock()
+        mock_context = Mock()
+        
+        # Set credentials via the set_manual_credentials method
+        expected_credentials = {
+            "business_account_id": "17841400012345678",
+            "auth_token": "test_token",
+            "username": "test_user"
+        }
+        flow.set_manual_credentials(expected_credentials)
+        
+        # Call the method and verify it returns the credentials
+        result = flow._wait_for_manual_credential_input(timeout_seconds=5)
+        
+        assert result == expected_credentials
+        # Verify credentials were cleared after reading
+        assert flow.result.credentials == {}
+    
+    def test_prompt_for_manual_instagram_creds_timeout(self):
+        """Test manual credential prompt returns None on timeout."""
+        config = {}
+        flow = InstagramCredentialFlow(config)
+        flow.prepare()
+        
+        mock_page = Mock()
+        mock_context = Mock()
+        
+        # Don't set any credentials - should timeout
+        result = flow._wait_for_manual_credential_input(timeout_seconds=2)
+        
+        assert result is None
+    
+    def test_prompt_for_manual_instagram_creds_cancelled(self):
+        """Test manual credential prompt returns None when flow is cancelled."""
+        config = {}
+        flow = InstagramCredentialFlow(config)
+        flow.prepare()
+        
+        mock_page = Mock()
+        mock_context = Mock()
+        
+        # Cancel the flow
+        flow.cancel()
+        
+        result = flow._wait_for_manual_credential_input(timeout_seconds=10)
+        
+        assert result is None
+
+
+class TestCredentialAutomationSetManualCredentials:
+    """Test set_manual_credentials method in base CredentialFlow class."""
+    
+    def test_set_manual_credentials_stores_credentials(self):
+        """Test that set_manual_credentials stores credentials in result."""
+        from uploads.credential_flows import InstagramCredentialFlow
+        
+        config = {}
+        flow = InstagramCredentialFlow(config)
+        
+        credentials = {
+            "business_account_id": "17841400012345678",
+            "auth_token": "test_token"
+        }
+        
+        flow.set_manual_credentials(credentials)
+        
+        assert flow.result.credentials == credentials
+    
+    def test_set_manual_credentials_copies_dict(self):
+        """Test that set_manual_credentials copies the input dict."""
+        from uploads.credential_flows import InstagramCredentialFlow
+        
+        config = {}
+        flow = InstagramCredentialFlow(config)
+        
+        original = {
+            "business_account_id": "17841400012345678",
+            "auth_token": "test_token"
+        }
+        
+        flow.set_manual_credentials(original)
+        
+        # Modify original dict
+        original["auth_token"] = "modified"
+        
+        # Verify flow still has original values
+        assert flow.result.credentials["auth_token"] == "test_token"
 
 
 class TestCredentialFlowsIntegration:
