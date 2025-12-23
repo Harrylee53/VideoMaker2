@@ -52,6 +52,14 @@ class PlatformUploadInfo:
     last_attempt: Optional[str] = None
     platform_url: Optional[str] = None
     scheduled_time: Optional[str] = None
+    
+    # Per-platform override settings
+    use_custom_settings: bool = False
+    custom_title: str = ""
+    custom_description: str = ""
+    custom_hashtags: List[str] = field(default_factory=list)
+    custom_visibility: str = ""
+    custom_scheduled_time: Optional[str] = None
 
 
 @dataclass

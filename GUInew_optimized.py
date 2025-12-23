@@ -2345,23 +2345,97 @@ class OptimizedRedditVideoMakerGUI:
         videos_frame.columnconfigure(0, weight=1)
         videos_frame.rowconfigure(0, weight=1)
         
-        # Create treeview with sortable columns
-        columns = ("filename", "size", "age", "upload_status", "source_folder")
+        # Platform selection checkboxes
+        platform_check_frame = ttk.Frame(videos_frame)
+        platform_check_frame.grid(row=0, column=0, sticky="ew", padx=5, pady=(0, 5))
+        platform_check_frame.columnconfigure(0, weight=1)
+        
+        # Create platform checkboxes
+        self.upload_platform_vars = {}  # Reinitialize for uploads tab
+        platform_check_vars = {}
+        
+        platform_row = ttk.Frame(platform_check_frame)
+        platform_row.grid(row=0, column=0, sticky="ew")
+        
+        ttk.Label(platform_row, text="Select Platforms:").pack(side=tk.LEFT, padx=(0, 10))
+        
+        for platform in UPLOAD_PLATFORM_ORDER:
+            var = tk.BooleanVar(value=False)
+            platform_check_vars[platform] = var
+            cb = ttk.Checkbutton(
+                platform_row,
+                text=UPLOAD_PLATFORM_DISPLAY[platform],
+                variable=var,
+                command=lambda p=platform: self._update_platform_checkboxes(p)
+            )
+            cb.pack(side=tk.LEFT, padx=5)
+        
+        # Create treeview with enhanced columns
+        columns = ("filename", "size", "age", "platforms", "caption_mode", "scheduled_time", "upload_status", "source_folder")
         self.upload_videos_tree = ttk.Treeview(videos_frame, columns=columns, show="headings", selectmode=tk.EXTENDED)
         
-        # Define columns
+        # Define columns with enhanced information
         self.upload_videos_tree.heading("filename", text="Filename", command=lambda col="filename": self._sort_videos_column(col))
         self.upload_videos_tree.heading("size", text="Size", command=lambda col="size": self._sort_videos_column(col))
         self.upload_videos_tree.heading("age", text="Age", command=lambda col="age": self._sort_videos_column(col))
+        self.upload_videos_tree.heading("platforms", text="Platforms", command=lambda col="platforms": self._sort_videos_column(col))
+        self.upload_videos_tree.heading("caption_mode", text="Caption Mode", command=lambda col="caption_mode": self._sort_videos_column(col))
+        self.upload_videos_tree.heading("scheduled_time", text="Scheduled Time", command=lambda col="scheduled_time": self._sort_videos_column(col))
         self.upload_videos_tree.heading("upload_status", text="Upload Status", command=lambda col="upload_status": self._sort_videos_column(col))
         self.upload_videos_tree.heading("source_folder", text="Source Folder", command=lambda col="source_folder": self._sort_videos_column(col))
         
         # Configure column widths
-        self.upload_videos_tree.column("filename", width=300, stretch=True)
-        self.upload_videos_tree.column("size", width=100, stretch=False)
-        self.upload_videos_tree.column("age", width=120, stretch=False)
-        self.upload_videos_tree.column("upload_status", width=200, stretch=True)
-        self.upload_videos_tree.column("source_folder", width=200, stretch=True)
+        self.upload_videos_tree.column("filename", width=220, stretch=True)
+        self.upload_videos_tree.column("size", width=80, stretch=False)
+        self.upload_videos_tree.column("age", width=100, stretch=False)
+        self.upload_videos_tree.column("platforms", width=120, stretch=False)
+        self.upload_videos_tree.column("caption_mode", width=120, stretch=False)
+        self.upload_videos_tree.column("scheduled_time", width=140, stretch=False)
+        self.upload_videos_tree.column("upload_status", width=180, stretch=True)
+        self.upload_videos_tree.column("source_folder", width=150, stretch=True)
+        
+        # Platform selection checkboxes (move to top for better UX)
+        platform_check_frame = ttk.Frame(videos_frame)
+        platform_check_frame.grid(row=0, column=0, sticky="ew", padx=5, pady=(0, 5))
+        platform_check_frame.columnconfigure(0, weight=1)
+        
+        self.upload_platform_vars = {}  # Reinitialize for uploads tab
+        platform_check_vars = {}
+        
+        platform_row = ttk.Frame(platform_check_frame)
+        platform_row.grid(row=0, column=0, sticky="ew")
+        platform_row.columnconfigure(0, weight=1)
+        
+        ttk.Label(platform_row, text="Select Platforms:").pack(side=tk.LEFT, padx=(0, 10))
+        
+        for platform in UPLOAD_PLATFORM_ORDER:
+            var = tk.BooleanVar(value=False)
+            platform_check_vars[platform] = var
+            cb = ttk.Checkbutton(
+                platform_row,
+                text=UPLOAD_PLATFORM_DISPLAY[platform],
+                variable=var,
+                command=lambda p=platform: self._update_platform_checkboxes(p)
+            )
+            cb.pack(side=tk.LEFT, padx=5)
+        
+        # Action buttons (add pop-out control)
+        buttons_frame = ttk.Frame(videos_frame)
+        buttons_frame.grid(row=1, column=0, sticky="ew", padx=5, pady=(0, 5))
+        buttons_frame.columnconfigure(0, weight=1)
+        
+        ttk.Button(buttons_frame, text="Select All", 
+                  command=lambda: self._select_all_videos()).pack(side=tk.LEFT, padx=(0, 6))
+        ttk.Button(buttons_frame, text="Clear Selection", 
+                  command=lambda: self.upload_videos_tree.selection_remove(self.upload_videos_tree.selection())).pack(side=tk.LEFT, padx=6)
+        ttk.Button(buttons_frame, text="Pop Out Available Videos", 
+                  command=self._open_videos_popout).pack(side=tk.LEFT, padx=6)
+        
+        # Bind context menu for tooltips
+        self.upload_videos_tree.bind("<Motion>", self._on_video_hover)
+        
+        # Keep reference to platform vars
+        self._upload_platform_vars = platform_check_vars
         
         # Scrollbars
         scrollbar_v = ttk.Scrollbar(videos_frame, orient=tk.VERTICAL, command=self.upload_videos_tree.yview)
@@ -2384,9 +2458,10 @@ class OptimizedRedditVideoMakerGUI:
         # Context menu for right-click on videos
         self._setup_upload_context_menu()
         
-        # Bind right-click event
+        # Bind events - Add double-click handler
         self.upload_videos_tree.bind("<Button-3>", self._on_video_right_click)
         self.upload_videos_tree.bind("<Button-2>", self._on_video_right_click)  # For macOS
+        self.upload_videos_tree.bind("<Double-1>", self._on_video_double_click)  # Double-click handler
 
     def _setup_upload_context_menu(self):
         """Setup context menu for Available Videos table."""
@@ -2409,6 +2484,30 @@ class OptimizedRedditVideoMakerGUI:
             self.upload_context_menu.tk_popup(event.x_root, event.y_root)
         finally:
             self.upload_context_menu.grab_release()
+
+    def _on_video_double_click(self, event):
+        """
+        Open per-video upload settings when a video row is double-clicked.
+        """
+        tree = self.upload_videos_tree
+
+        selected = tree.selection()
+        if not selected:
+            return
+
+        item_id = selected[0]
+        values = tree.item(item_id, "values")
+        if not values:
+            return
+
+        # Assumes filename is the first column
+        filename = values[0]
+
+        # Reuse existing upload settings dialog logic
+        if hasattr(self, "open_upload_settings_dialog"):
+            self.open_upload_settings_dialog(filename)
+        elif hasattr(self, "_open_upload_settings_dialog"):
+            self._open_upload_settings_dialog(filename)
 
     def _open_edit_upload_settings_dialog(self):
         """Open dialog to edit upload settings for selected video."""
