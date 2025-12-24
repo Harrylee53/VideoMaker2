@@ -182,6 +182,46 @@ class FacebookCallbackHandler(BaseHTTPRequestHandler):
         pass
 
 
+class TikTokCallbackHandler(BaseHTTPRequestHandler):
+    """HTTP request handler for capturing TikTok login redirect."""
+    
+    session_id = None
+    auth_token = None
+    cookies = {}
+    
+    def do_GET(self):
+        """Handle redirect from TikTok after login."""
+        parsed_path = urlparse(self.path)
+        
+        # Capture cookies from redirect
+        cookies_header = self.headers.get('Cookie', '')
+        if cookies_header:
+            TikTokCallbackHandler.cookies = self._parse_cookies(cookies_header)
+        
+        # Send success response
+        self.send_response(200)
+        self.send_header("Content-Type", "text/html")
+        self.end_headers()
+        self.wfile.write(
+            b"<html><body><h1>Authentication Successful!</h1>"
+            b"<p>You can close this window and return to the app.</p></body></html>"
+        )
+        self.close_connection = True
+    
+    def _parse_cookies(self, cookie_header: str) -> dict:
+        """Parse Cookie header into dict."""
+        cookies = {}
+        for item in cookie_header.split(';'):
+            if '=' in item:
+                key, val = item.strip().split('=', 1)
+                cookies[key.strip()] = val.strip()
+        return cookies
+    
+    def log_message(self, format, *args):
+        """Suppress default logging."""
+        pass
+
+
 class YouTubeOAuthFlow(CredentialFlow):
     """
     YouTube OAuth2 credential flow with system browser support.
@@ -2268,29 +2308,29 @@ class InstagramCredentialFlow(CredentialFlow):
 class TikTokSessionCredentialFlow(CredentialFlow):
     """
     TikTok session-based credential flow for API access.
-    
-    Handles browser-based manual login to extract session cookies for authentication,
-    bypassing TikTok's bot detection on automated browser automation.
+
+    Uses callback server approach to capture session cookies from system browser,
+    avoiding TikTok's bot detection on automated browser automation.
     """
-    
+
     def __init__(self, config: Dict[str, Any]):
         super().__init__("tiktok", config)
         self.tiktok_url = "https://www.tiktok.com"
         self.login_url = "https://www.tiktok.com/login"
         self.feed_url = "https://www.tiktok.com/foryou"
-        
-        default_system_browser = True
-        config_browser_flag = config.get("use_system_browser")
-        if config_browser_flag is None:
-            self.use_system_browser = default_system_browser
-        else:
-            self.use_system_browser = bool(config_browser_flag)
+
+        # Callback server configuration
+        self.callback_port = self.config.get("callback_port", 8888)
+        self.redirect_uri = f"http://localhost:{self.callback_port}/tiktok/callback"
+
+        # Track server for cleanup
+        self._server = None
+        self._server_thread = None
 
         self.session_id_path = self.config.get("session_id_path", "secrets/tiktok_session.txt")
         self.session_id_file: Optional[Path] = None
         self.login_timeout = 300  # 5 minutes
-        self.monitoring_session = None
-        
+
     def _resolve_project_path(self, path_value: Union[str, Path]) -> Path:
         """Resolve path relative to project root."""
         path = Path(path_value).expanduser()
@@ -2299,199 +2339,168 @@ class TikTokSessionCredentialFlow(CredentialFlow):
         project_root = Path(__file__).resolve().parent.parent
         return (project_root / path).resolve()
 
+    def _is_port_available(self, port: int) -> bool:
+        """Check if port is available."""
+        try:
+            sock = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
+            sock.bind(("localhost", port))
+            sock.close()
+            return True
+        except OSError:
+            return False
+
     def prepare(self) -> bool:
         """Prepare TikTok credential flow."""
         self._emit_event("flow_prepare", {"step": "validating_config"})
-        
+
         try:
             self.session_id_path = self.config.get("session_id_path", self.session_id_path)
             self.session_id_file = self._resolve_project_path(self.session_id_path)
             self.session_id_file.parent.mkdir(parents=True, exist_ok=True)
-            
+
+            # Check if callback port is available
+            if not self._is_port_available(self.callback_port):
+                self.result.error_message = f"Port {self.callback_port} is not available"
+                self.result.error_category = "network"
+                return False
+
             self._emit_event(
                 "flow_prepare",
                 {
                     "step": "config_validated",
                     "session_id_path": self.session_id_path,
-                    "use_system_browser": self.use_system_browser,
+                    "callback_port": self.callback_port,
+                    "redirect_uri": self.redirect_uri,
                     "login_timeout": self.login_timeout,
                 }
             )
             return True
-            
+
         except Exception as e:
             self.result.error_message = f"Failed to prepare TikTok flow: {e}"
             self.result.error_category = "configuration"
             return False
-    
+
+    def cleanup(self) -> None:
+        """Clean up callback server and other resources."""
+        if self._server:
+            try:
+                self._server.shutdown()
+                if self._server_thread:
+                    self._server_thread.join(timeout=2)
+                self._server.server_close()
+            except Exception as e:
+                logger.debug(f"Error cleaning up callback server: {e}")
+            finally:
+                self._server = None
+                self._server_thread = None
+
     def run(self, page: Page, context: BrowserContext) -> Dict[str, Any]:
-        """Run TikTok credential flow using Playwright browser with login detection."""
+        """Execute TikTok credential flow using callback server."""
         try:
+            # Reset callback handler state
+            TikTokCallbackHandler.session_id = None
+            TikTokCallbackHandler.cookies = {}
+
+            # Start callback server
+            self._emit_event("flow_run", {"step": "starting_callback_server"})
+            self._start_callback_server()
+
+            # Open TikTok login in system browser
             self._emit_event("flow_run", {"step": "opening_browser"})
-            
-            # Navigate to TikTok login page in Playwright browser
-            self._emit_event("flow_run", {"step": "navigating_to_login"})
-            page.goto(self.login_url)
-            page.wait_for_load_state()
-            
+            webbrowser.open(self.login_url, new=1, autoraise=True)
+
             self._emit_event("flow_run", {
-                "step": "awaiting_login",
-                "message": "Please complete login manually in the browser window. The app will detect successful authentication.",
-                "timeout_seconds": self.login_timeout
+                "step": "waiting_for_login",
+                "message": "Complete login in your browser. The app will detect success automatically."
             })
-            
-            # Monitor for successful login using URL-based detection
-            login_success = self._wait_for_login_detection(page, context)
-            
-            if not login_success:
-                raise RuntimeError(
-                    f"Login timeout: Unable to detect successful TikTok authentication within {self.login_timeout} seconds.\n\n"
-                    "Please ensure you:\n"
-                    "• Completed the login process in the browser window\n"
-                    "• Successfully logged into your TikTok account\n"
-                    "• Saw the TikTok home feed or profile page after logging in"
-                )
-            
-            self._emit_event("flow_run", {"step": "login_detected"})
-            
-            # Extract session ID from cookies
-            session_id = self._extract_session_id(context)
-            
+
+            # Wait for callback (timeout: 5 minutes)
+            session_id = self._wait_for_callback(timeout=self.login_timeout)
+
             if not session_id:
                 raise RuntimeError(
-                    "Login was detected but no session ID cookie was found.\n"
-                    "This may indicate TikTok is using a different authentication method."
+                    f"Login timeout: No session captured within {self.login_timeout} seconds.\n\n"
+                    "Possible reasons:\n"
+                    "• You didn't complete the login in your browser\n"
+                    "• The redirect to localhost failed due to firewall or network configuration\n"
+                    f"• Port {self.callback_port} was blocked or unavailable\n\n"
+                    "Troubleshooting:\n"
+                    "• Try the login again within 5 minutes\n"
+                    f"• Ensure port {self.callback_port} is not blocked by a firewall\n"
+                    "• Check that no other application is using this port"
                 )
-            
-            self._emit_event("flow_run", {"step": "session_id_extracted", "session_id_found": True})
-            
+
+            self._emit_event("flow_run", {"step": "login_detected"})
+
             return {
                 "session_id": session_id,
-                "login_detected_at": datetime.datetime.utcnow().replace(microsecond=0).isoformat() + "Z"
+                "callback_port": self.callback_port
             }
-            
+
         except Exception as e:
             raise RuntimeError(f"TikTok credential flow failed: {e}")
-    
-    def _wait_for_login_detection(self, page: Page, context: BrowserContext, timeout: int = None) -> bool:
-        """
-        Wait for successful login by monitoring URL redirect and cookies.
-        
-        Args:
-            page: Playwright page object
-            context: Playwright browser context
-            timeout: Timeout in seconds (defaults to self.login_timeout)
-            
-        Returns:
-            True if login detected, False if timeout
-        """
-        if timeout is None:
-            timeout = self.login_timeout
-            
+        finally:
+            self.cleanup()
+
+    def _start_callback_server(self) -> None:
+        """Start local HTTP server for TikTok redirect."""
+        try:
+            server = HTTPServer(("localhost", self.callback_port), TikTokCallbackHandler)
+            server.socket.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
+            server_thread = threading.Thread(target=server.serve_forever, daemon=True)
+            server_thread.start()
+            self._server = server
+            self._server_thread = server_thread
+            logger.info(f"TikTok callback server started on port {self.callback_port}")
+        except Exception as e:
+            raise RuntimeError(f"Failed to start callback server: {e}")
+
+    def _wait_for_callback(self, timeout: int = 300) -> Optional[str]:
+        """Wait for TikTok redirect callback with session ID."""
         start_time = time.time()
-        last_logged_time = start_time
-        
-        logger.info(f"Waiting for TikTok login (timeout: {timeout}s)")
-        
+        last_progress = start_time
+
         while time.time() - start_time < timeout:
-            try:
-                if self._cancelled:
-                    raise RuntimeError("TikTok credential flow was cancelled")
-                
-                current_url = page.url
-                
-                # After login, TikTok redirects from /login to home/feed/profile
-                # Check if we're no longer on the login page
-                if 'login' not in current_url and 'tiktok.com' in current_url:
-                    logger.info(f"Login detected: URL changed to {current_url}")
-                    return True
-                
-                # Also check for session cookies as an additional signal
-                cookies = context.cookies()
-                for cookie in cookies:
-                    cookie_name = cookie.get('name', '').lower()
-                    # TikTok uses various session cookie names
-                    if cookie_name in ['sessionid', 'sessionid_ss', 'sid_tt', 'sid_guard']:
-                        cookie_value = cookie.get('value', '')
-                        if cookie_value and len(cookie_value) > 10:
-                            logger.info(f"Login detected: Found session cookie '{cookie.get('name')}'")
-                            return True
-                
-            except Exception as e:
-                logger.debug(f"Error checking login status: {e}")
-            
-            # Log progress every 30 seconds
-            current_time = time.time()
-            if current_time - last_logged_time > 30:
-                remaining = int(timeout - (current_time - start_time))
-                logger.info(f"Still waiting for login... ({remaining}s remaining)")
+            # Check if session ID was captured
+            if TikTokCallbackHandler.session_id:
+                return TikTokCallbackHandler.session_id
+
+            # Check cookies for sessionid
+            cookies = TikTokCallbackHandler.cookies
+            if 'sessionid' in cookies:
+                return cookies['sessionid']
+
+            time.sleep(0.5)
+
+            # Progress update every 30 seconds
+            if time.time() - last_progress > 30:
+                elapsed = int(time.time() - start_time)
+                remaining = timeout - elapsed
                 self._emit_event("flow_run", {
                     "step": "waiting_for_login",
+                    "elapsed_seconds": elapsed,
                     "remaining_seconds": remaining
                 })
-                last_logged_time = current_time
-            
-            time.sleep(1)
-        
-        logger.warning(f"Login detection timed out after {timeout}s")
-        return False
-    
-    def _extract_session_id(self, context: BrowserContext) -> Optional[str]:
-        """
-        Extract TikTok session ID from browser cookies.
-        
-        Args:
-            context: Playwright browser context
-            
-        Returns:
-            Session ID string or None if not found
-        """
-        try:
-            cookies = context.cookies()
-            
-            # TikTok uses multiple potential cookie names for session IDs
-            # Priority order: sessionid, sessionid_ss, sid_tt, sid_guard
-            session_cookie_names = ['sessionid', 'sessionid_ss', 'sid_tt', 'sid_guard']
-            
-            for cookie_name in session_cookie_names:
-                for cookie in cookies:
-                    if cookie.get('name', '').lower() == cookie_name:
-                        session_value = cookie.get('value', '')
-                        if session_value and len(session_value) > 10:
-                            logger.info(f"Extracted session ID from cookie: {cookie_name}")
-                            return session_value
-            
-            # If no exact match, look for any cookie containing 'session'
-            for cookie in cookies:
-                cookie_name = cookie.get('name', '').lower()
-                if 'session' in cookie_name or 'sid' in cookie_name:
-                    session_value = cookie.get('value', '')
-                    if session_value and len(session_value) > 10:
-                        logger.info(f"Extracted session ID from cookie: {cookie.get('name')}")
-                        return session_value
-            
-            logger.warning("No session cookie found in browser context")
-            return None
-            
-        except Exception as e:
-            logger.error(f"Error extracting session ID: {e}")
-            return None
-    
+                last_progress = time.time()
+
+        return None
+
     def persist(self, credentials: Dict[str, Any]) -> Dict[str, Any]:
         """Persist TikTok session credentials."""
         self._emit_event("flow_persist", {"step": "saving_session"})
-        
+
         session_id = credentials.get("session_id")
         if not session_id:
             raise RuntimeError("Missing session_id in credentials")
-        
+
         # Save session ID to file
         if atomic_write_file(self.session_id_path, session_id):
             self.result.secret_files[self.session_id_path] = session_id
             self._emit_event("flow_persist", {"step": "session_saved", "path": self.session_id_path})
         else:
             raise RuntimeError(f"Failed to write session ID to {self.session_id_path}")
-        
+
         # Prepare config updates
         config_updates = {
             "upload": {
@@ -2503,6 +2512,6 @@ class TikTokSessionCredentialFlow(CredentialFlow):
                 }
             }
         }
-        
+
         self._emit_event("flow_persist", {"step": "config_prepared"})
         return config_updates
