@@ -2731,7 +2731,7 @@ class OptimizedRedditVideoMakerGUI:
         # Create treeview with enhanced columns
         columns = ("filename", "size", "age", "platforms", "caption_mode", "scheduled_time", "upload_status", "source_folder")
         self.upload_videos_tree = ttk.Treeview(videos_frame, columns=columns, show="headings", selectmode=tk.EXTENDED)
-        
+
         # Define columns with enhanced information
         self.upload_videos_tree.heading("filename", text="Filename", command=lambda col="filename": self._sort_videos_column(col))
         self.upload_videos_tree.heading("size", text="Size", command=lambda col="size": self._sort_videos_column(col))
@@ -2741,7 +2741,7 @@ class OptimizedRedditVideoMakerGUI:
         self.upload_videos_tree.heading("scheduled_time", text="Scheduled Time", command=lambda col="scheduled_time": self._sort_videos_column(col))
         self.upload_videos_tree.heading("upload_status", text="Upload Status", command=lambda col="upload_status": self._sort_videos_column(col))
         self.upload_videos_tree.heading("source_folder", text="Source Folder", command=lambda col="source_folder": self._sort_videos_column(col))
-        
+
         # Configure column widths
         self.upload_videos_tree.column("filename", width=220, stretch=True)
         self.upload_videos_tree.column("size", width=80, stretch=False)
@@ -2751,32 +2751,7 @@ class OptimizedRedditVideoMakerGUI:
         self.upload_videos_tree.column("scheduled_time", width=140, stretch=False)
         self.upload_videos_tree.column("upload_status", width=180, stretch=True)
         self.upload_videos_tree.column("source_folder", width=150, stretch=True)
-        
-        # Platform selection checkboxes (move to top for better UX)
-        platform_check_frame = ttk.Frame(videos_frame)
-        platform_check_frame.grid(row=0, column=0, sticky="ew", padx=5, pady=(0, 5))
-        platform_check_frame.columnconfigure(0, weight=1)
-        
-        self.upload_platform_vars = {}  # Reinitialize for uploads tab
-        platform_check_vars = {}
-        
-        platform_row = ttk.Frame(platform_check_frame)
-        platform_row.grid(row=0, column=0, sticky="ew")
-        platform_row.columnconfigure(0, weight=1)
-        
-        ttk.Label(platform_row, text="Select Platforms:").pack(side=tk.LEFT, padx=(0, 10))
-        
-        for platform in UPLOAD_PLATFORM_ORDER:
-            var = tk.BooleanVar(value=False)
-            platform_check_vars[platform] = var
-            cb = ttk.Checkbutton(
-                platform_row,
-                text=UPLOAD_PLATFORM_DISPLAY[platform],
-                variable=var,
-                command=lambda p=platform: self._update_platform_checkboxes(p)
-            )
-            cb.pack(side=tk.LEFT, padx=5)
-        
+
         # Action buttons (add pop-out control)
         buttons_frame = ttk.Frame(videos_frame)
         buttons_frame.grid(row=1, column=0, sticky="ew", padx=5, pady=(0, 5))
@@ -2866,6 +2841,25 @@ class OptimizedRedditVideoMakerGUI:
             self.open_upload_settings_dialog(filename)
         elif hasattr(self, "_open_upload_settings_dialog"):
             self._open_upload_settings_dialog(filename)
+
+    def _on_video_hover(self, event):
+        """Handle mouse hover over videos in Available Videos table."""
+        # Identify the item under the cursor
+        item = self.upload_videos_tree.identify_row(event.y)
+        if item:
+            try:
+                values = self.upload_videos_tree.item(item, "values")
+                if values:
+                    # Get filename from first column
+                    filename = values[0]
+                    # Show tooltip with filename
+                    self.root.config(cursor="hand2")
+                else:
+                    self.root.config(cursor="")
+            except Exception:
+                self.root.config(cursor="")
+        else:
+            self.root.config(cursor="")
 
     def _open_edit_upload_settings_dialog(self):
         """Open dialog to edit upload settings for selected video."""
@@ -9323,7 +9317,7 @@ Note: Page tokens have specific expiration policies."""
         # For now, return "Never uploaded"
         return "Never uploaded"
 
-    def _sort_videos_column(self, col, reverse):
+    def _sort_videos_column(self, col, reverse=None):
         """Sort videos table by column."""
         # Track current sort column and direction
         if not hasattr(self, '_current_sort_column'):
@@ -9383,7 +9377,8 @@ Note: Page tokens have specific expiration policies."""
             items.sort(key=lambda x: age_to_seconds(x[1][2]), reverse=reverse)
         else:
             # Regular string sorting
-            col_index = {"filename": 0, "upload_status": 3, "source_folder": 4}[col]
+            # Column indices: filename(0), size(1), age(2), platforms(3), caption_mode(4), scheduled_time(5), upload_status(6), source_folder(7)
+            col_index = {"filename": 0, "platforms": 3, "caption_mode": 4, "scheduled_time": 5, "upload_status": 6, "source_folder": 7}[col]
             items.sort(key=lambda x: x[1][col_index], reverse=reverse)
         
         # Clear and re-insert in sorted order
@@ -9396,6 +9391,13 @@ Note: Page tokens have specific expiration policies."""
     def _select_all_videos(self):
         """Select all videos in the tree."""
         self.upload_videos_tree.selection_set(self.upload_videos_tree.get_children())
+
+    def _update_platform_checkboxes(self, platform):
+        """Handle platform checkbox changes."""
+        # This method is called when a platform checkbox is toggled
+        # It can be used to update the video tree to show/hide videos based on platform
+        # For now, it's a placeholder for future functionality
+        pass
 
     # Keep old methods for backward compatibility but update them
     def _scan_upload_source(self):
