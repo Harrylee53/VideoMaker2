@@ -2083,7 +2083,7 @@ class InstagramCredentialFlow(CredentialFlow):
             })
             
             # Try manual credential entry as fallback
-            manual_creds = self._prompt_for_manual_instagram_creds(page, context, app_id, app_secret)
+            manual_creds = self._prompt_for_manual_instagram_creds(page, context, app_id, app_secret, page_id)
             
             if manual_creds:
                 # Validate the provided credentials
@@ -2162,7 +2162,8 @@ class InstagramCredentialFlow(CredentialFlow):
         page: Page,
         context: BrowserContext,
         app_id: str,
-        app_secret: str
+        app_secret: str,
+        page_id: str
     ) -> Optional[Dict[str, Any]]:
         """
         Prompt user for manual Instagram credentials when no connected account is found.
@@ -2175,6 +2176,7 @@ class InstagramCredentialFlow(CredentialFlow):
             context: Playwright BrowserContext object
             app_id: Facebook app ID
             app_secret: Facebook app secret
+            page_id: Facebook page ID (used for guidance)
             
         Returns:
             Dictionary with business_account_id and auth_token, or None if cancelled
