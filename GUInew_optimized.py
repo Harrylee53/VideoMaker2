@@ -334,6 +334,10 @@ class OptimizedRedditVideoMakerGUI:
         self.upload_queue_popout_window = None
         self.upload_queue_popout_tree = None
 
+        # Optional detachable videos window
+        self.upload_videos_popout_window = None
+        self.upload_videos_popout_tree = None
+
         self.upload_queue_groups = {}  # legacy (no longer used)
         self.upload_platform_vars = {}
         self.upload_status_vars = {}
@@ -2287,14 +2291,9 @@ class OptimizedRedditVideoMakerGUI:
         """Populate the treeview with changelog files."""
         self.changelog_populating = True
 
-<<<<<<< HEAD
-        # Apply current sorting to filtered files
-        self._apply_current_sorting()
-=======
         try:
             self.changelog_files = self._scan_changelog_files()
             self.changelog_filtered_files = self.changelog_files.copy()
->>>>>>> fix-changelog-infinite-recursion-add-guard
 
             existing_items = set(self.changelog_tree.get_children())
             for iid in getattr(self, "_changelog_file_info_by_iid", {}).keys():
@@ -2337,25 +2336,7 @@ class OptimizedRedditVideoMakerGUI:
             size_bytes /= 1024.0
         return f"{size_bytes:.1f} GB"
 
-<<<<<<< HEAD
-    def _apply_current_sorting(self):
-        """Apply the current sorting to filtered files without UI updates."""
-        if not self.changelog_filtered_files:
-            return
-            
-        if self.current_sort_column == "filename":
-            self.changelog_filtered_files.sort(key=lambda x: x['filename'], reverse=self.current_sort_reverse)
-        elif self.current_sort_column == "modified":
-            self.changelog_filtered_files.sort(key=lambda x: x['modified'], reverse=self.current_sort_reverse)
-        elif self.current_sort_column == "size":
-            self.changelog_filtered_files.sort(key=lambda x: x['size'], reverse=self.current_sort_reverse)
-        elif self.current_sort_column == "preview":
-            self.changelog_filtered_files.sort(key=lambda x: x['preview'], reverse=self.current_sort_reverse)
-
-    def _sort_changelog_column(self, column_name, reverse=None):
-=======
     def _sort_changelog_column(self, column_name, reverse=None, skip_populate=False):
->>>>>>> fix-changelog-infinite-recursion-add-guard
         """Sort changelog files by specified column."""
         # Guard against recursion
         if self.changelog_populating and not skip_populate:
@@ -2399,31 +2380,11 @@ class OptimizedRedditVideoMakerGUI:
         elif column_name == "preview":
             self.changelog_filtered_files.sort(key=lambda x: x['preview'], reverse=reverse)
         
-<<<<<<< HEAD
-        # Update treeview with sorted files
-        self._update_treeview_with_sorted_files()
-
-    def _update_treeview_with_sorted_files(self):
-        """Update the treeview with the current sorted/filtered files."""
-        # Clear existing items
-        for item in self.changelog_tree.get_children():
-            self.changelog_tree.delete(item)
-
-        # Add sorted files to treeview
-        for file_info in self.changelog_filtered_files:
-            modified_str = datetime.datetime.fromtimestamp(file_info['modified']).strftime('%Y-%m-%d %H:%M')
-            size_str = self._format_file_size(file_info['size'])
-            
-            self.changelog_tree.insert("", tk.END, iid=str(file_info['path']), 
-                                     text=file_info['filename'],
-                                     values=(modified_str, size_str, file_info['preview']))
-=======
         # Reorganize tree items in sorted order (without repopulating)
         for idx, file_info in enumerate(self.changelog_filtered_files):
             iid = str(file_info['path'])
             if self.changelog_tree.exists(iid):
                 self.changelog_tree.move(iid, "", idx)
->>>>>>> fix-changelog-infinite-recursion-add-guard
 
     def _filter_changelog_by_search(self, *args):
         """Filter changelog files based on search text."""
@@ -2440,12 +2401,6 @@ class OptimizedRedditVideoMakerGUI:
             ]
         else:
             self.changelog_filtered_files = self.changelog_files.copy()
-<<<<<<< HEAD
-        
-        # Apply current sorting and update treeview
-        self._apply_current_sorting()
-        self._update_treeview_with_sorted_files()
-=======
 
         matching_iids = {str(f["path"]) for f in self.changelog_filtered_files}
 
@@ -2464,7 +2419,6 @@ class OptimizedRedditVideoMakerGUI:
             self.current_sort_reverse,
             skip_populate=True,
         )
->>>>>>> fix-changelog-infinite-recursion-add-guard
         self._update_results_counter()
 
     def _update_results_counter(self):
@@ -5047,6 +5001,157 @@ Note: Page tokens have specific expiration policies."""
                 pass
             self.upload_queue_popout_tree = None
             self.upload_queue_popout_window = None
+            window.destroy()
+
+        window.protocol("WM_DELETE_WINDOW", _on_close)
+
+    def _open_videos_popout(self):
+        """Open a detachable window showing the available videos table."""
+        if self.upload_videos_popout_window is not None and self.upload_videos_popout_window.winfo_exists():
+            self.upload_videos_popout_window.lift()
+            return
+
+        if self.upload_videos_tree is None:
+            messagebox.showwarning("Uploads", "Available videos table is not ready yet.")
+            return
+
+        window = tk.Toplevel(self.root)
+        window.title("Available Videos")
+        window.geometry("1300x600")
+        window.minsize(800, 350)
+
+        window.columnconfigure(0, weight=1)
+        window.rowconfigure(1, weight=1)
+
+        header = ttk.Frame(window, padding=(10, 10, 10, 6))
+        header.grid(row=0, column=0, sticky="ew")
+        header.columnconfigure(0, weight=1)
+
+        tk.Label(header, text="Available Videos", font=("TkDefaultFont", 11, "bold")).grid(
+            row=0, column=0, sticky="w"
+        )
+
+        button_row = ttk.Frame(header)
+        button_row.grid(row=0, column=1, sticky="e")
+
+        body = ttk.Frame(window, padding=(10, 0, 10, 10))
+        body.grid(row=1, column=0, sticky="nsew")
+        body.columnconfigure(0, weight=1)
+        body.rowconfigure(0, weight=1)
+
+        columns = tuple(self.upload_videos_tree["columns"])
+        tree = ttk.Treeview(body, columns=columns, show="headings", selectmode=tk.EXTENDED)
+
+        for col in columns:
+            heading_text = self.upload_videos_tree.heading(col, option="text")
+            tree.heading(col, text=heading_text)
+            try:
+                col_opts = self.upload_videos_tree.column(col)
+                tree.column(
+                    col,
+                    width=col_opts.get("width", 120),
+                    minwidth=col_opts.get("minwidth", 20),
+                    anchor=col_opts.get("anchor", "w"),
+                    stretch=col_opts.get("stretch", True),
+                )
+            except Exception:
+                tree.column(col, width=120, stretch=True)
+
+        tree.grid(row=0, column=0, sticky="nsew")
+
+        scroll_y = ttk.Scrollbar(body, orient=tk.VERTICAL, command=tree.yview)
+        scroll_y.grid(row=0, column=1, sticky="ns")
+        scroll_x = ttk.Scrollbar(body, orient=tk.HORIZONTAL, command=tree.xview)
+        scroll_x.grid(row=1, column=0, sticky="ew")
+        tree.configure(yscrollcommand=scroll_y.set, xscrollcommand=scroll_x.set)
+
+        def _get_video_path(item_id: str, values):
+            if hasattr(self, "_video_file_paths") and item_id in self._video_file_paths:
+                return self._video_file_paths[item_id]
+
+            try:
+                col_to_idx = {name: idx for idx, name in enumerate(columns)}
+                filename = values[col_to_idx.get("filename", 0)] if values else None
+                folder = values[col_to_idx.get("source_folder")] if "source_folder" in col_to_idx else None
+                if filename and folder:
+                    return str(Path(folder) / filename)
+            except Exception:
+                return None
+            return None
+
+        def _open_selected():
+            selection = tree.selection()
+            if not selection:
+                return
+
+            item_id = selection[0]
+            values = tree.item(item_id, "values")
+            video_path = _get_video_path(item_id, values)
+            if not video_path:
+                return
+
+            try:
+                import webbrowser
+                webbrowser.open(video_path)
+            except Exception as exc:  # pylint: disable=broad-except
+                self.add_log(f"Error opening video file: {exc}", level="error")
+
+        def _show_in_folder():
+            selection = tree.selection()
+            if not selection:
+                return
+
+            item_id = selection[0]
+            values = tree.item(item_id, "values")
+            video_path = _get_video_path(item_id, values)
+            if not video_path:
+                return
+
+            try:
+                import subprocess
+                if sys.platform == "win32":
+                    subprocess.run(["explorer", "/select,", video_path])
+                elif sys.platform == "darwin":
+                    subprocess.run(["open", "-R", video_path])
+                else:
+                    subprocess.run(["xdg-open", str(Path(video_path).parent)])
+            except Exception as exc:  # pylint: disable=broad-except
+                self.add_log(f"Error showing video in folder: {exc}", level="error")
+
+        def _refresh():
+            try:
+                tree.delete(*tree.get_children())
+            except Exception:
+                pass
+
+            for item_id in self.upload_videos_tree.get_children():
+                values = self.upload_videos_tree.item(item_id, "values")
+                tags = self.upload_videos_tree.item(item_id, "tags")
+                try:
+                    tree.insert("", tk.END, iid=item_id, values=values, tags=tags)
+                except Exception:
+                    continue
+
+        ttk.Button(button_row, text="Refresh", command=_refresh).pack(side=tk.LEFT, padx=(0, 6))
+        ttk.Button(button_row, text="Open", command=_open_selected).pack(side=tk.LEFT, padx=6)
+        ttk.Button(button_row, text="Show in Folder", command=_show_in_folder).pack(side=tk.LEFT, padx=6)
+        ttk.Button(button_row, text="Close", command=window.destroy).pack(side=tk.LEFT, padx=(6, 0))
+
+        tree.bind("<Double-1>", lambda _event: _open_selected())
+
+        self.upload_videos_popout_window = window
+        self.upload_videos_popout_tree = tree
+
+        _refresh()
+
+        def _on_close():
+            try:
+                if self.upload_videos_popout_tree is not None:
+                    self.upload_videos_popout_tree.destroy()
+            except Exception:
+                pass
+            self.upload_videos_popout_tree = None
+            self.upload_videos_popout_window = None
             window.destroy()
 
         window.protocol("WM_DELETE_WINDOW", _on_close)
