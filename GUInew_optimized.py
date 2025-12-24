@@ -2287,8 +2287,8 @@ class OptimizedRedditVideoMakerGUI:
         for item in self.changelog_tree.get_children():
             self.changelog_tree.delete(item)
 
-        # Sort files
-        self._sort_changelog_column(self.current_sort_column, self.current_sort_reverse)
+        # Apply current sorting to filtered files
+        self._apply_current_sorting()
 
         # Add files to treeview
         for file_info in self.changelog_filtered_files:
@@ -2306,6 +2306,20 @@ class OptimizedRedditVideoMakerGUI:
                 return f"{size_bytes:.1f} {unit}"
             size_bytes /= 1024.0
         return f"{size_bytes:.1f} GB"
+
+    def _apply_current_sorting(self):
+        """Apply the current sorting to filtered files without UI updates."""
+        if not self.changelog_filtered_files:
+            return
+            
+        if self.current_sort_column == "filename":
+            self.changelog_filtered_files.sort(key=lambda x: x['filename'], reverse=self.current_sort_reverse)
+        elif self.current_sort_column == "modified":
+            self.changelog_filtered_files.sort(key=lambda x: x['modified'], reverse=self.current_sort_reverse)
+        elif self.current_sort_column == "size":
+            self.changelog_filtered_files.sort(key=lambda x: x['size'], reverse=self.current_sort_reverse)
+        elif self.current_sort_column == "preview":
+            self.changelog_filtered_files.sort(key=lambda x: x['preview'], reverse=self.current_sort_reverse)
 
     def _sort_changelog_column(self, column_name, reverse=None):
         """Sort changelog files by specified column."""
@@ -2347,8 +2361,23 @@ class OptimizedRedditVideoMakerGUI:
         elif column_name == "preview":
             self.changelog_filtered_files.sort(key=lambda x: x['preview'], reverse=reverse)
         
-        # Repopulate treeview
-        self._populate_changelog_tree()
+        # Update treeview with sorted files
+        self._update_treeview_with_sorted_files()
+
+    def _update_treeview_with_sorted_files(self):
+        """Update the treeview with the current sorted/filtered files."""
+        # Clear existing items
+        for item in self.changelog_tree.get_children():
+            self.changelog_tree.delete(item)
+
+        # Add sorted files to treeview
+        for file_info in self.changelog_filtered_files:
+            modified_str = datetime.datetime.fromtimestamp(file_info['modified']).strftime('%Y-%m-%d %H:%M')
+            size_str = self._format_file_size(file_info['size'])
+            
+            self.changelog_tree.insert("", tk.END, iid=str(file_info['path']), 
+                                     text=file_info['filename'],
+                                     values=(modified_str, size_str, file_info['preview']))
 
     def _filter_changelog_by_search(self, *args):
         """Filter changelog files based on search text."""
@@ -2362,8 +2391,9 @@ class OptimizedRedditVideoMakerGUI:
         else:
             self.changelog_filtered_files = self.changelog_files.copy()
         
-        # Apply current sorting
-        self._sort_changelog_column(self.current_sort_column, self.current_sort_reverse)
+        # Apply current sorting and update treeview
+        self._apply_current_sorting()
+        self._update_treeview_with_sorted_files()
         self._update_results_counter()
 
     def _update_results_counter(self):
