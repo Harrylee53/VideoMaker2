@@ -2073,13 +2073,49 @@ class InstagramCredentialFlow(CredentialFlow):
         ig_account = self._fetch_instagram_account(page_id, page_access_token)
         
         if not ig_account:
-            raise RuntimeError(
-                "No Instagram business account connected to this Facebook page. "
-                "Connect an Instagram business account to your Facebook page and try again."
-            )
-        
-        ig_business_account_id = ig_account.get("id")
-        ig_username = ig_account.get("username", "")
+            # Log and emit event about missing account
+            logger.warning("No Instagram business account found connected to Facebook page")
+            self._emit_event("flow_run", {
+                "step": "instagram_account_not_found",
+                "message": "No Instagram business account connected to your Facebook page. "
+                          "Please connect an Instagram business account to your Facebook page, "
+                          "or provide your Instagram Business Account ID and access token manually."
+            })
+            
+            # Try manual credential entry as fallback
+            manual_creds = self._prompt_for_manual_instagram_creds(page, context, app_id, app_secret)
+            
+            if manual_creds:
+                # Validate the provided credentials
+                self._emit_event("flow_run", {"step": "validating_manual_credentials"})
+                if not self._validate_instagram_token(
+                    manual_creds.get("business_account_id"),
+                    manual_creds.get("auth_token")
+                ):
+                    raise RuntimeError(
+                        "Manual Instagram credentials validation failed. "
+                        "Please check the business account ID and access token and try again."
+                    )
+                
+                logger.info("Manual Instagram credentials validated successfully")
+                self._emit_event("flow_run", {
+                    "step": "manual_credentials_validated",
+                    "business_account_id": manual_creds.get("business_account_id")
+                })
+                
+                # Use manual credentials
+                ig_business_account_id = manual_creds.get("business_account_id")
+                ig_username = manual_creds.get("username", "")
+                instagram_token = manual_creds.get("auth_token")
+            else:
+                raise RuntimeError(
+                    "No Instagram business account connected to this Facebook page. "
+                    "Connect an Instagram business account to your Facebook page and try again, "
+                    "or provide your Instagram Business Account ID and access token manually."
+                )
+        else:
+            ig_business_account_id = ig_account.get("id")
+            ig_username = ig_account.get("username", "")
         
         if not ig_business_account_id:
             raise RuntimeError("Failed to retrieve Instagram business account ID")
@@ -2120,6 +2156,212 @@ class InstagramCredentialFlow(CredentialFlow):
         except Exception as e:
             logger.debug(f"Failed to read secret file {file_path}: {e}")
         return ""
+    
+    def _prompt_for_manual_instagram_creds(
+        self,
+        page: Page,
+        context: BrowserContext,
+        app_id: str,
+        app_secret: str
+    ) -> Optional[Dict[str, Any]]:
+        """
+        Prompt user for manual Instagram credentials when no connected account is found.
+        
+        This method provides instructions to the user and allows them to input
+        their Instagram Business Account ID and access token directly.
+        
+        Args:
+            page: Playwright Page object (for browser interaction)
+            context: Playwright BrowserContext object
+            app_id: Facebook app ID
+            app_secret: Facebook app secret
+            
+        Returns:
+            Dictionary with business_account_id and auth_token, or None if cancelled
+        """
+        import time
+        
+        logger.info("Initiating manual Instagram credential entry fallback")
+        self._emit_event("flow_run", {
+            "step": "manual_credential_fallback",
+            "message": "Please follow these steps to provide Instagram credentials manually:"
+        })
+        
+        # Emit detailed guidance
+        self._emit_event("flow_run", {
+            "step": "manual_instructions",
+            "instructions": [
+                "1. Go to https://developers.facebook.com and log in",
+                "2. Select your app and go to 'Graph API Explorer'",
+                "3. Select your Facebook User Token with pages_show_list permission",
+                "4. Make a GET request to /me/accounts to find your page ID",
+                "5. Make a GET request to /{page_id}?fields=instagram_business_account to find your Instagram Business Account ID",
+                "6. Use the page access token or exchange it for an Instagram access token",
+                "Alternatively, visit https://business.instagram.com to link your Instagram account to your Facebook page"
+            ]
+        })
+        
+        # Try to navigate to helpful resources in the browser
+        try:
+            self._emit_event("flow_run", {"step": "opening_instagram_resources"})
+            
+            # Navigate to Facebook Developers Graph API Explorer as a resource
+            page.goto("https://developers.facebook.com/tools/explorer/")
+            page.wait_for_load_state()
+            
+            self._emit_event("flow_run", {
+                "step": "browser_opened",
+                "url": page.url,
+                "message": "A browser window has been opened with Facebook Developer tools. "
+                          "Use this to find your Instagram Business Account ID."
+            })
+        except Exception as e:
+            logger.debug(f"Could not open browser resources: {e}")
+            self._emit_event("flow_run", {
+                "step": "browser_resources_unavailable",
+                "message": "Could not open browser automatically. Please visit "
+                          "https://developers.facebook.com/tools/explorer/ manually."
+            })
+        
+        # Emit event requesting manual input
+        self._emit_event("flow_run", {
+            "step": "requesting_manual_credentials",
+            "input_type": "instagram_manual_credentials",
+            "fields": [
+                {
+                    "name": "business_account_id",
+                    "description": "Your Instagram Business Account ID (e.g., 1784140XXXXX)",
+                    "required": True
+                },
+                {
+                    "name": "auth_token",
+                    "description": "Your Instagram access token (can use Facebook page access token)",
+                    "required": True
+                },
+                {
+                    "name": "username",
+                    "description": "Your Instagram username (optional, for display purposes)",
+                    "required": False
+                }
+            ],
+            "timeout_seconds": 300  # 5 minutes to provide credentials
+        })
+        
+        # Wait for manual credential input via event callback
+        credentials = self._wait_for_manual_credential_input(
+            timeout_seconds=300, 
+            page_id=page_id
+        )
+        
+        if credentials:
+            logger.info(f"Received manual Instagram credentials for account ID: {credentials.get('business_account_id')}")
+            return credentials
+        else:
+            logger.warning("No manual Instagram credentials received within timeout")
+            return None
+    
+    def _wait_for_manual_credential_input(
+        self,
+        timeout_seconds: int = 300,
+        page_id: Optional[str] = None
+    ) -> Optional[Dict[str, Any]]:
+        """
+        Wait for manual credential input from the GUI/event system.
+        
+        This method polls for credential input events that the GUI should emit
+        when the user provides credentials through the interface.
+        
+        Args:
+            timeout_seconds: Maximum time to wait for credentials
+            
+        Returns:
+            Dictionary with credentials or None if timeout/cancelled
+        """
+        import time
+        
+        start_time = time.time()
+        last_logged_time = start_time
+        
+        logger.info(f"Waiting for manual Instagram credentials (timeout: {timeout_seconds}s)")
+        
+        # We'll poll by checking if credentials have been set on the result object
+        # The GUI should set flow.result.credentials when user submits input
+        while time.time() - start_time < timeout_seconds:
+            if self._cancelled:
+                raise RuntimeError("Instagram credential flow was cancelled")
+            
+            # Check if credentials have been provided via the event system
+            # The GUI sets this when user submits manual credentials
+            if hasattr(self.result, 'credentials') and self.result.credentials:
+                creds = self.result.credentials
+                if isinstance(creds, dict) and creds.get('business_account_id'):
+                    # Clear the credentials from result to avoid reuse
+                    self.result.credentials = {}
+                    return creds
+            
+            # Log progress every 30 seconds with specific guidance
+            current_time = time.time()
+            if current_time - last_logged_time > 30:
+                remaining = int(timeout_seconds - (current_time - start_time))
+                elapsed = int(current_time - start_time)
+                
+                # Emit specific guidance based on what's missing
+                has_account_id = (
+                    hasattr(self.result, 'credentials') and 
+                    self.result.credentials and 
+                    self.result.credentials.get('business_account_id')
+                )
+                has_token = (
+                    hasattr(self.result, 'credentials') and 
+                    self.result.credentials and 
+                    self.result.credentials.get('auth_token')
+                )
+                
+                if not has_account_id and not has_token:
+                    progress_message = (
+                        f"Waiting for Instagram Business Account ID and Access Token... "
+                        f"({remaining}s remaining). "
+                        f"Open the Facebook Graph API Explorer to find your Instagram Business Account ID."
+                    )
+                elif not has_account_id:
+                    if page_id:
+                        progress_message = (
+                            f"Waiting for Instagram Business Account ID... ({remaining}s remaining). "
+                            f"Find it at: https://developers.facebook.com/tools/explorer/ "
+                            f"using /me/accounts then /{page_id}?fields=instagram_business_account"
+                        )
+                    else:
+                        progress_message = (
+                            f"Waiting for Instagram Business Account ID... ({remaining}s remaining). "
+                            f"Find it at: https://developers.facebook.com/tools/explorer/ "
+                            f"using /me/accounts to get your Page ID, then request "
+                            f"/{{page_id}}?fields=instagram_business_account"
+                        )
+                elif not has_token:
+                    progress_message = (
+                        f"Waiting for Instagram Access Token... ({remaining}s remaining). "
+                        f"Use your Facebook page access token or exchange it for an Instagram token."
+                    )
+                else:
+                    progress_message = (
+                        f"Processing your Instagram credentials... ({remaining}s remaining)"
+                    )
+                
+                logger.info(f"Still waiting... ({remaining}s remaining)")
+                self._emit_event("flow_run", {
+                    "step": "waiting_for_manual_credentials",
+                    "elapsed_seconds": elapsed,
+                    "remaining_seconds": remaining,
+                    "message": progress_message,
+                    "has_account_id": bool(has_account_id),
+                    "has_token": bool(has_token)
+                })
+                last_logged_time = current_time
+            
+            time.sleep(1)
+        
+        logger.warning(f"Manual credential input timed out after {timeout_seconds}s")
+        return None
     
     def _fetch_instagram_account(self, page_id: str, page_access_token: str) -> Optional[Dict[str, Any]]:
         """

@@ -114,6 +114,19 @@ class CredentialFlow(ABC):
         """Set callback for receiving flow events."""
         self._event_callback = callback
     
+    def set_manual_credentials(self, credentials: Dict[str, Any]) -> None:
+        """
+        Set manual credentials for flows that support manual input fallback.
+        
+        This method is called by external callers (like the GUI) to provide
+        manual credentials when the flow requests them.
+        
+        Args:
+            credentials: Dictionary containing manual credentials
+        """
+        self.result.credentials = credentials.copy()
+        logger.debug(f"Manual credentials set for {self.platform} flow")
+    
     def _emit_event(self, event_type: str, data: Optional[Dict[str, Any]] = None) -> None:
         """Emit a flow event."""
         if self._event_callback:
