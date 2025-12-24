@@ -63,12 +63,13 @@ def test_tiktok_session_credential_flow():
         print(f"❌ prepare() method failed: {e}")
         return False
     
-    # Test that session monitoring methods exist
+    # Test that callback server methods exist
     try:
-        assert hasattr(flow, '_wait_for_login_detection')
-        assert hasattr(flow, '_extract_session_id')
+        assert hasattr(flow, '_start_callback_server')
+        assert hasattr(flow, '_wait_for_callback')
         assert hasattr(flow, 'persist')
         assert hasattr(flow, 'run')
+        assert hasattr(flow, 'cleanup')
         print("✅ All required methods are present")
     except Exception as e:
         print(f"❌ Missing required methods: {e}")
