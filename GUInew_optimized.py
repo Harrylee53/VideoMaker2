@@ -5621,27 +5621,53 @@ Note: Page tokens have specific expiration policies."""
         diagnostics_frame = ttk.Frame(self.notebook)
         self.notebook.add(diagnostics_frame, text="Diagnostics")
 
-        # Diagnostic controls
-        controls_frame = ttk.Frame(diagnostics_frame)
-        controls_frame.pack(fill=tk.X, padx=5, pady=5)
+        # Diagnostic controls - Row 1
+        controls_frame1 = ttk.Frame(diagnostics_frame)
+        controls_frame1.pack(fill=tk.X, padx=5, pady=5)
 
         # Run diagnostics button
-        ttk.Button(controls_frame, text="Run Diagnostics", command=self.run_diagnostics_gui).pack(side=tk.LEFT, padx=5)
+        ttk.Button(controls_frame1, text="Run Full Diagnostics", command=self.run_full_diagnostics).pack(side=tk.LEFT, padx=5)
+
+        # Run tests button
+        ttk.Button(controls_frame1, text="Run Tests", command=self.run_tests_only).pack(side=tk.LEFT, padx=5)
+
+        # Run all button
+        ttk.Button(controls_frame1, text="Run All (Diagnostics + Tests)", command=self.run_all_diagnostics).pack(side=tk.LEFT, padx=5)
 
         # Validate videos button
-        ttk.Button(controls_frame, text="Validate Background Videos", command=self.validate_background_videos).pack(side=tk.LEFT, padx=5)
+        ttk.Button(controls_frame1, text="Validate Background Videos", command=self.validate_background_videos).pack(side=tk.LEFT, padx=5)
+
+        # Controls - Row 2
+        controls_frame2 = ttk.Frame(diagnostics_frame)
+        controls_frame2.pack(fill=tk.X, padx=5, pady=(0, 5))
+
+        # Export to TXT button
+        ttk.Button(controls_frame2, text="Export to TXT", command=self.export_diagnostics_report).pack(side=tk.LEFT, padx=5)
+
+        # Copy to clipboard button
+        ttk.Button(controls_frame2, text="Copy to Clipboard", command=self.copy_diagnostics_to_clipboard).pack(side=tk.LEFT, padx=5)
 
         # Clear results button
-        ttk.Button(controls_frame, text="Clear Results", command=self.clear_diagnostics_results).pack(side=tk.LEFT, padx=5)
+        ttk.Button(controls_frame2, text="Clear Results", command=self.clear_diagnostics_results).pack(side=tk.LEFT, padx=5)
+
+        # Last run timestamp label
+        self.diagnostics_last_run = ttk.Label(controls_frame2, text="Last run: Never")
+        self.diagnostics_last_run.pack(side=tk.RIGHT, padx=5)
 
         # Results area
         results_frame = ttk.LabelFrame(diagnostics_frame, text="Diagnostic Results")
         results_frame.pack(fill=tk.BOTH, expand=True, padx=5, pady=5)
 
-        # Create text widget for results
-        self.diagnostics_text = tk.Text(results_frame, wrap=tk.WORD, height=20)
+        # Create text widget for results with improved formatting
+        self.diagnostics_text = tk.Text(results_frame, wrap=tk.WORD, height=20, font=('Courier', 9))
         diagnostics_scrollbar = ttk.Scrollbar(results_frame, orient=tk.VERTICAL, command=self.diagnostics_text.yview)
         self.diagnostics_text.configure(yscrollcommand=diagnostics_scrollbar.set)
+
+        # Configure text tags for colored output
+        self.diagnostics_text.tag_configure("pass", foreground="#2e7d32")
+        self.diagnostics_text.tag_configure("warning", foreground="#f57c00")
+        self.diagnostics_text.tag_configure("fail", foreground="#c62828")
+        self.diagnostics_text.tag_configure("info", foreground="#1976d2")
 
         self.diagnostics_text.pack(side=tk.LEFT, fill=tk.BOTH, expand=True)
         diagnostics_scrollbar.pack(side=tk.RIGHT, fill=tk.Y)
@@ -5653,6 +5679,9 @@ Note: Page tokens have specific expiration policies."""
         # Status label
         self.diagnostics_status = ttk.Label(diagnostics_frame, text="Ready to run diagnostics")
         self.diagnostics_status.pack(anchor='w', padx=5, pady=(0, 5))
+
+        # Store last report for export/clipboard
+        self.last_diagnostics_report = None
 
     # ==================== STATUS BAR ====================
 
@@ -9024,74 +9053,92 @@ Note: Page tokens have specific expiration policies."""
 
     # ==================== DIAGNOSTICS METHODS ====================
 
-    def run_diagnostics_gui(self):
-        """Run diagnostics and display results in GUI."""
-        # Schedule initial GUI updates
+    def run_full_diagnostics(self):
+        """Run full diagnostics workflow (diagnostics only, no tests)."""
+        self._run_diagnostics_workflow(run_tests=False, workflow_name="Full Diagnostics")
+
+    def run_tests_only(self):
+        """Run test suite only."""
+        self._run_diagnostics_workflow(run_tests_only=True, workflow_name="Test Suite")
+
+    def run_all_diagnostics(self):
+        """Run both diagnostics and tests."""
+        self._run_diagnostics_workflow(run_tests=True, workflow_name="Full Diagnostics + Tests")
+
+    def _run_diagnostics_workflow(self, run_tests=False, run_tests_only=False, workflow_name="Diagnostics"):
+        """
+        Run diagnostics workflow in background thread.
+        
+        Args:
+            run_tests: Include test suite
+            run_tests_only: Run only tests (skip diagnostics)
+            workflow_name: Display name for the workflow
+        """
+        # Clear and setup UI
         self.root.after(0, lambda: self.diagnostics_text.delete(1.0, tk.END))
-        self.root.after(0, lambda: self.diagnostics_text.insert(tk.END, "Starting diagnostics...\n", "info"))
-        self.root.after(0, lambda: self.diagnostics_status.config(text="Running diagnostics..."))
+        self.root.after(0, lambda: self._append_to_diagnostics(f"Starting {workflow_name}...\n", "info"))
+        self.root.after(0, lambda: self.diagnostics_status.config(text=f"Running {workflow_name}..."))
         self.root.after(0, lambda: self.diagnostics_progress.start())
 
         def run_in_thread():
             try:
-                self.root.after(0, lambda: self._append_to_diagnostics("Initializing diagnostic tools...", "info"))
+                from diagnostics.orchestrator import DiagnosticsOrchestrator
+                from datetime import datetime
 
-                # Import diagnostic utilities
-                diagnostic_file = os.path.join(BASE_DIR, "utils", "diagnostic.py")
-                if not os.path.exists(diagnostic_file):
-                    raise ImportError(f"Diagnostic module not found at: {diagnostic_file}")
-
-                # Execute diagnostic script as subprocess
-                cmd = [sys.executable, diagnostic_file]
-
-                # Run the diagnostic process
-                self.root.after(0, lambda: self._append_to_diagnostics("Running system diagnostics...", "info"))
-                process = subprocess.Popen(
-                    cmd,
-                    stdout=subprocess.PIPE,
-                    stderr=subprocess.STDOUT,
-                    text=True,
-                    cwd=str(BASE_DIR)
-                )
-
-                # Read output line by line
-                for line in iter(process.stdout.readline, ''):
-                    if line.strip():
-                        # Determine message type based on content
-                        line_lower = line.lower()
-                        if "error" in line_lower or "✗" in line:
-                            self.root.after(0, lambda text=f"❌ {line.strip()}": self._append_to_diagnostics(text, "error"))
-                        elif "warning" in line_lower or "⚠️" in line:
-                            self.root.after(0, lambda text=f"⚠️ {line.strip()}": self._append_to_diagnostics(text, "warning"))
-                        elif "success" in line_lower or "✓" in line or "ok" in line_lower:
-                            self.root.after(0, lambda text=f"✅ {line.strip()}": self._append_to_diagnostics(text, "success"))
-                        else:
-                            self.root.after(0, lambda text=f"ℹ️ {line.strip()}": self._append_to_diagnostics(text, "info"))
-
-                process.wait()
-                return_code = process.returncode
-
-                if return_code == 0:
-                    self.root.after(0, lambda: self._append_to_diagnostics("✅ Diagnostics completed successfully!", "success"))
-                    self.root.after(0, lambda: self.diagnostics_status.config(text="Diagnostics completed"))
+                orchestrator = DiagnosticsOrchestrator()
+                
+                # Run appropriate workflow
+                if run_tests_only:
+                    self.root.after(0, lambda: self._append_to_diagnostics("Running test suite...\n", "info"))
+                    results = orchestrator.run_tests_only()
+                elif run_tests:
+                    self.root.after(0, lambda: self._append_to_diagnostics("Running diagnostics checks...\n", "info"))
+                    results = orchestrator.run_all()
                 else:
-                    self.root.after(0, lambda: self._append_to_diagnostics(f"⚠️ Diagnostics finished with code: {return_code}", "warning"))
-                    self.root.after(0, lambda: self.diagnostics_status.config(text="Diagnostics completed with warnings"))
+                    self.root.after(0, lambda: self._append_to_diagnostics("Running diagnostics checks...\n", "info"))
+                    results = orchestrator.run_diagnostics_only()
+                
+                # Store report for export/clipboard
+                self.last_diagnostics_report = results['report']
+                
+                # Display report in GUI
+                report_lines = results['report'].split('\n')
+                for line in report_lines:
+                    # Apply color tags based on content
+                    tag = "info"
+                    if '✓' in line or 'PASS' in line or 'passed' in line.lower():
+                        tag = "pass"
+                    elif '✗' in line or 'FAIL' in line or 'failed' in line.lower():
+                        tag = "fail"
+                    elif '⚠' in line or 'WARNING' in line or 'warning' in line.lower():
+                        tag = "warning"
+                    
+                    self.root.after(0, lambda l=line, t=tag: self._append_to_diagnostics(l, t))
+                
+                # Update timestamp
+                timestamp = datetime.now().strftime("%Y-%m-%d %H:%M:%S")
+                self.root.after(0, lambda: self.diagnostics_last_run.config(text=f"Last run: {timestamp}"))
+                
+                # Update status
+                self.root.after(0, lambda: self.diagnostics_status.config(text=f"{workflow_name} completed"))
+                self.add_log(f"{workflow_name} completed successfully", level="success")
 
-            except FileNotFoundError as e:
-                error_msg = f"❌ FFmpeg not found. Please install FFmpeg to run diagnostics."
-                self.root.after(0, lambda msg=error_msg: self._append_to_diagnostics(msg, "error"))
-                self.root.after(0, lambda: self.diagnostics_status.config(text="FFmpeg not found"))
-            except Exception as e:
-                error_msg = f"❌ Diagnostic error: {str(e)}"
-                self.root.after(0, lambda msg=error_msg: self._append_to_diagnostics(msg, "error"))
-                self.root.after(0, lambda: self.diagnostics_status.config(text="Diagnostics failed"))
+            except ImportError as e:
+                error_msg = f"Failed to import diagnostics modules: {e}\nMake sure diagnostics/ folder exists."
+                self.root.after(0, lambda msg=error_msg: self._append_to_diagnostics(msg, "fail"))
+                self.root.after(0, lambda: self.diagnostics_status.config(text="Import error"))
                 self.add_log(error_msg, level="error")
+            except Exception as e:
+                error_msg = f"Diagnostic error: {str(e)}"
+                self.root.after(0, lambda msg=error_msg: self._append_to_diagnostics(msg, "fail"))
+                self.root.after(0, lambda: self.diagnostics_status.config(text="Failed"))
+                self.add_log(error_msg, level="error")
+                import traceback
+                traceback.print_exc()
 
             finally:
                 self.root.after(0, lambda: self.diagnostics_progress.stop())
 
-        import threading
         thread = threading.Thread(target=run_in_thread, daemon=True)
         thread.start()
 
@@ -9153,17 +9200,65 @@ Note: Page tokens have specific expiration policies."""
         """Clear the diagnostics results text area."""
         self.diagnostics_text.delete(1.0, tk.END)
         self.diagnostics_status.config(text="Results cleared")
+        self.last_diagnostics_report = None
+
+    def export_diagnostics_report(self):
+        """Export diagnostics report to timestamped TXT file."""
+        if not self.last_diagnostics_report:
+            messagebox.showwarning("No Report", "No diagnostics report available. Run diagnostics first.")
+            return
+        
+        try:
+            from diagnostics.reporter import DiagnosticsReporter
+            from datetime import datetime
+            
+            reporter = DiagnosticsReporter()
+            timestamp = datetime.now().strftime("%Y-%m-%d_%H-%M-%S")
+            filename = f"diagnostics_report_{timestamp}.txt"
+            
+            output_path = reporter.export_to_file(self.last_diagnostics_report, filename)
+            
+            messagebox.showinfo("Export Successful", 
+                              f"Report exported to:\n{output_path}")
+            self.add_log(f"Diagnostics report exported to {output_path}", level="success")
+            
+        except Exception as e:
+            error_msg = f"Failed to export report: {e}"
+            messagebox.showerror("Export Failed", error_msg)
+            self.add_log(error_msg, level="error")
+
+    def copy_diagnostics_to_clipboard(self):
+        """Copy diagnostics report to system clipboard."""
+        if not self.last_diagnostics_report:
+            messagebox.showwarning("No Report", "No diagnostics report available. Run diagnostics first.")
+            return
+        
+        try:
+            from diagnostics.reporter import DiagnosticsReporter
+            
+            reporter = DiagnosticsReporter()
+            success = reporter.copy_to_clipboard(self.last_diagnostics_report)
+            
+            if success:
+                messagebox.showinfo("Copied", "Report copied to clipboard!")
+                self.add_log("Diagnostics report copied to clipboard", level="success")
+            else:
+                messagebox.showwarning("Copy Failed", 
+                                     "Could not copy to clipboard. Try exporting to file instead.")
+                self.add_log("Failed to copy report to clipboard", level="warning")
+                
+        except Exception as e:
+            error_msg = f"Failed to copy to clipboard: {e}"
+            messagebox.showerror("Copy Failed", error_msg)
+            self.add_log(error_msg, level="error")
 
     def _append_to_diagnostics(self, text, tag=""):
         """Thread-safe method to append text to diagnostics widget."""
         self.diagnostics_text.insert(tk.END, text + "\n", tag)
         self.diagnostics_text.see(tk.END)
 
-        # Configure tags for styling
-        self.diagnostics_text.tag_configure("error", foreground="red")
-        self.diagnostics_text.tag_configure("success", foreground="green")
-        self.diagnostics_text.tag_configure("warning", foreground="orange")
-        self.diagnostics_text.tag_configure("info", foreground="blue")
+        # Configure tags for styling (using already configured tags from _setup_diagnostics_tab)
+        # Tags: pass, warning, fail, info
 
     # ==================== COMPILATION HELPER METHODS ====================
 
