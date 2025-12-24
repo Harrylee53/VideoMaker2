@@ -317,6 +317,9 @@ class OptimizedRedditVideoMakerGUI:
         self.video_data = []
         self.column_sort_states = {}
 
+        # Changelog tab state
+        self.changelog_populating = False
+
         # Upload manager integration
         self.upload_manager = None
         self.upload_event_queue = queue.Queue()
@@ -2241,9 +2244,8 @@ class OptimizedRedditVideoMakerGUI:
     def _scan_and_populate_changelogs(self):
         """Scan changelogs directory and populate the treeview."""
         try:
-            self.changelog_files = self._scan_changelog_files()
             self._populate_changelog_tree()
-            self._update_results_counter()
+            self._filter_changelog_by_search()
         except Exception as e:
             messagebox.showerror("Error", f"Failed to scan changelogs: {e}")
 
@@ -2283,21 +2285,49 @@ class OptimizedRedditVideoMakerGUI:
 
     def _populate_changelog_tree(self):
         """Populate the treeview with changelog files."""
-        # Clear existing items
-        for item in self.changelog_tree.get_children():
-            self.changelog_tree.delete(item)
+        self.changelog_populating = True
 
+<<<<<<< HEAD
         # Apply current sorting to filtered files
         self._apply_current_sorting()
+=======
+        try:
+            self.changelog_files = self._scan_changelog_files()
+            self.changelog_filtered_files = self.changelog_files.copy()
+>>>>>>> fix-changelog-infinite-recursion-add-guard
 
-        # Add files to treeview
-        for file_info in self.changelog_filtered_files:
-            modified_str = datetime.datetime.fromtimestamp(file_info['modified']).strftime('%Y-%m-%d %H:%M')
-            size_str = self._format_file_size(file_info['size'])
-            
-            self.changelog_tree.insert("", tk.END, iid=str(file_info['path']), 
-                                     text=file_info['filename'],
-                                     values=(modified_str, size_str, file_info['preview']))
+            existing_items = set(self.changelog_tree.get_children())
+            for iid in getattr(self, "_changelog_file_info_by_iid", {}).keys():
+                existing_items.add(iid)
+
+            for iid in existing_items:
+                if self.changelog_tree.exists(iid):
+                    self.changelog_tree.delete(iid)
+
+            self._changelog_file_info_by_iid = {}
+
+            for file_info in self.changelog_files:
+                iid = str(file_info["path"])
+                self._changelog_file_info_by_iid[iid] = file_info
+
+                modified_str = datetime.datetime.fromtimestamp(file_info["modified"]).strftime('%Y-%m-%d %H:%M')
+                size_str = self._format_file_size(file_info["size"])
+
+                self.changelog_tree.insert(
+                    "",
+                    tk.END,
+                    iid=iid,
+                    text=file_info["filename"],
+                    values=(modified_str, size_str, file_info["preview"]),
+                )
+
+            self._sort_changelog_column(
+                self.current_sort_column,
+                self.current_sort_reverse,
+                skip_populate=True,
+            )
+        finally:
+            self.changelog_populating = False
 
     def _format_file_size(self, size_bytes):
         """Format file size in human-readable format."""
@@ -2307,6 +2337,7 @@ class OptimizedRedditVideoMakerGUI:
             size_bytes /= 1024.0
         return f"{size_bytes:.1f} GB"
 
+<<<<<<< HEAD
     def _apply_current_sorting(self):
         """Apply the current sorting to filtered files without UI updates."""
         if not self.changelog_filtered_files:
@@ -2322,7 +2353,14 @@ class OptimizedRedditVideoMakerGUI:
             self.changelog_filtered_files.sort(key=lambda x: x['preview'], reverse=self.current_sort_reverse)
 
     def _sort_changelog_column(self, column_name, reverse=None):
+=======
+    def _sort_changelog_column(self, column_name, reverse=None, skip_populate=False):
+>>>>>>> fix-changelog-infinite-recursion-add-guard
         """Sort changelog files by specified column."""
+        # Guard against recursion
+        if self.changelog_populating and not skip_populate:
+            return
+
         if reverse is None:
             # Toggle sort direction if same column
             if column_name == self.current_sort_column:
@@ -2351,7 +2389,7 @@ class OptimizedRedditVideoMakerGUI:
         elif column_name == "preview":
             self.changelog_tree.heading("preview", text="Preview" + indicator)
         
-        # Sort files
+        # Sort files in memory
         if column_name == "filename":
             self.changelog_filtered_files.sort(key=lambda x: x['filename'], reverse=reverse)
         elif column_name == "modified":
@@ -2361,6 +2399,7 @@ class OptimizedRedditVideoMakerGUI:
         elif column_name == "preview":
             self.changelog_filtered_files.sort(key=lambda x: x['preview'], reverse=reverse)
         
+<<<<<<< HEAD
         # Update treeview with sorted files
         self._update_treeview_with_sorted_files()
 
@@ -2378,22 +2417,54 @@ class OptimizedRedditVideoMakerGUI:
             self.changelog_tree.insert("", tk.END, iid=str(file_info['path']), 
                                      text=file_info['filename'],
                                      values=(modified_str, size_str, file_info['preview']))
+=======
+        # Reorganize tree items in sorted order (without repopulating)
+        for idx, file_info in enumerate(self.changelog_filtered_files):
+            iid = str(file_info['path'])
+            if self.changelog_tree.exists(iid):
+                self.changelog_tree.move(iid, "", idx)
+>>>>>>> fix-changelog-infinite-recursion-add-guard
 
     def _filter_changelog_by_search(self, *args):
         """Filter changelog files based on search text."""
-        search_term = self.changelog_search_var.get().lower()
-        
+        if not getattr(self, "changelog_tree", None):
+            return
+
+        search_term = (self.changelog_search_var.get() or "").lower().strip()
+
         if search_term:
             self.changelog_filtered_files = [
-                f for f in self.changelog_files 
-                if search_term in f['filename'].lower() or search_term in f['preview'].lower()
+                f
+                for f in self.changelog_files
+                if search_term in f["filename"].lower() or search_term in f["preview"].lower()
             ]
         else:
             self.changelog_filtered_files = self.changelog_files.copy()
+<<<<<<< HEAD
         
         # Apply current sorting and update treeview
         self._apply_current_sorting()
         self._update_treeview_with_sorted_files()
+=======
+
+        matching_iids = {str(f["path"]) for f in self.changelog_filtered_files}
+
+        for file_info in self.changelog_files:
+            iid = str(file_info["path"])
+            if not self.changelog_tree.exists(iid):
+                continue
+
+            if iid in matching_iids:
+                self.changelog_tree.move(iid, "", tk.END)
+            else:
+                self.changelog_tree.detach(iid)
+
+        self._sort_changelog_column(
+            self.current_sort_column,
+            self.current_sort_reverse,
+            skip_populate=True,
+        )
+>>>>>>> fix-changelog-infinite-recursion-add-guard
         self._update_results_counter()
 
     def _update_results_counter(self):
