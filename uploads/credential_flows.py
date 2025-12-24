@@ -2324,11 +2324,19 @@ class InstagramCredentialFlow(CredentialFlow):
                         f"Open the Facebook Graph API Explorer to find your Instagram Business Account ID."
                     )
                 elif not has_account_id:
-                    progress_message = (
-                        f"Waiting for Instagram Business Account ID... ({remaining}s remaining). "
-                        f"Find it at: https://developers.facebook.com/tools/explorer/ "
-                        f"using /me/accounts then /{page_id}?fields=instagram_business_account"
-                    )
+                    if page_id:
+                        progress_message = (
+                            f"Waiting for Instagram Business Account ID... ({remaining}s remaining). "
+                            f"Find it at: https://developers.facebook.com/tools/explorer/ "
+                            f"using /me/accounts then /{page_id}?fields=instagram_business_account"
+                        )
+                    else:
+                        progress_message = (
+                            f"Waiting for Instagram Business Account ID... ({remaining}s remaining). "
+                            f"Find it at: https://developers.facebook.com/tools/explorer/ "
+                            f"using /me/accounts to get your Page ID, then request "
+                            f"/{{page_id}}?fields=instagram_business_account"
+                        )
                 elif not has_token:
                     progress_message = (
                         f"Waiting for Instagram Access Token... ({remaining}s remaining). "
