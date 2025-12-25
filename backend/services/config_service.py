@@ -1,0 +1,94 @@
+"""Configuration service - wrapper around config.toml."""
+
+import logging
+import sys
+from pathlib import Path
+from typing import Any, Dict
+
+project_root = Path(__file__).parent.parent.parent
+sys.path.insert(0, str(project_root))
+
+logger = logging.getLogger("backend.config_service")
+
+
+class ConfigService:
+    """Service for configuration management."""
+
+    def __init__(self):
+        self.config_path = project_root / "config.toml"
+
+    async def get_config(self) -> Dict[str, Any]:
+        """Get current configuration."""
+        try:
+            from utils import settings
+
+            # Gather all settings sections
+            config_data = {
+                "app": settings.get_app_settings(),
+                "reddit": settings.get_reddit_settings(),
+                "tts": settings.get_tts_settings(),
+                "upload": settings.get_upload_settings(),
+            }
+
+            # Check which credentials are configured
+            credentials_status = {}
+            upload_settings = config_data.get("upload", {})
+            for platform, platform_config in upload_settings.items():
+                if isinstance(platform_config, dict):
+                    enabled = platform_config.get("enabled", False)
+                    has_creds = bool(platform_config.get("credentials"))
+                    credentials_status[platform] = enabled and has_creds
+
+            return {
+                "version": "3.3.0",
+                "settings": config_data,
+                "credentials_configured": credentials_status,
+            }
+
+        except Exception as e:
+            logger.error(f"Error getting config: {e}")
+            return {
+                "version": "unknown",
+                "settings": {},
+                "credentials_configured": {},
+            }
+
+    async def update_config(self, section: str, data: Dict[str, Any]) -> Dict[str, Any]:
+        """Update configuration section."""
+        try:
+            from utils import settings
+            import toml
+
+            # Read current config
+            if not self.config_path.exists():
+                return {"success": False, "message": "Config file not found"}
+
+            with open(self.config_path, "r") as f:
+                config = toml.load(f)
+
+            # Update section
+            if section in config:
+                config[section].update(data)
+            else:
+                config[section] = data
+
+            # Write back
+            with open(self.config_path, "w") as f:
+                toml.dump(config, f)
+
+            return {"success": True, "message": f"Section '{section}' updated"}
+
+        except Exception as e:
+            logger.error(f"Error updating config: {e}")
+            return {"success": False, "message": str(e)}
+
+    async def set_credentials(self, platform: str, credentials: Dict[str, str]) -> Dict[str, Any]:
+        """Set platform credentials."""
+        try:
+            # Delegate to update_config
+            section = f"upload.{platform}"
+            return await self.update_config(section, {"credentials": credentials})
+
+        except Exception as e:
+            logger.error(f"Error setting credentials: {e}")
+            return {"success": False, "message": str(e)}
