@@ -2202,7 +2202,8 @@ class InstagramCredentialFlow(CredentialFlow):
         page: Page,
         context: BrowserContext,
         app_id: str,
-        app_secret: str
+        app_secret: str,
+        page_id: Optional[str] = None
     ) -> Optional[Dict[str, Any]]:
         """
         Prompt user for manual Instagram credentials when no connected account is found.
@@ -2545,6 +2546,156 @@ class InstagramCredentialFlow(CredentialFlow):
         
         self._emit_event("flow_persist", {"step": "config_prepared"})
         return config_updates
+
+
+class TikTokManualCredentialFlow(CredentialFlow):
+    """
+    Manual TikTok session ID credential flow.
+    
+    Guides users through manual login in their browser, extracts sessionid from DevTools,
+    and saves it for automated uploads. This approach avoids bot detection issues with
+    automated browser automation.
+    """
+    
+    def __init__(self, config: Dict[str, Any]):
+        super().__init__("tiktok", config)
+        self.session_id_path = self.config.get("session_id_path", "secrets/tiktok_session.txt")
+        self.session_id_file: Optional[Path] = None
+        self.manual_session_id: Optional[str] = None
+        
+    def _resolve_project_path(self, path_value: Union[str, Path]) -> Path:
+        """Resolve path relative to project root."""
+        path = Path(path_value).expanduser()
+        if path.is_absolute():
+            return path
+        project_root = Path(__file__).resolve().parent.parent
+        return (project_root / path).resolve()
+    
+    def prepare(self) -> bool:
+        """Prepare TikTok manual credential flow."""
+        self._emit_event("flow_prepare", {"step": "validating_config"})
+        
+        try:
+            self.session_id_path = self.config.get("session_id_path", self.session_id_path)
+            self.session_id_file = self._resolve_project_path(self.session_id_path)
+            self.session_id_file.parent.mkdir(parents=True, exist_ok=True)
+            
+            self._emit_event(
+                "flow_prepare",
+                {
+                    "step": "config_validated",
+                    "session_id_path": self.session_id_path,
+                    "instructions": "Manual login required - user will paste sessionid from browser DevTools"
+                }
+            )
+            return True
+            
+        except Exception as e:
+            self.result.error_message = f"Failed to prepare TikTok manual flow: {e}"
+            self.result.error_category = "configuration"
+            return False
+    
+    def run(self, page: Page, context: BrowserContext) -> Dict[str, Any]:
+        """Execute TikTok manual credential flow."""
+        self._emit_event("flow_run", {"step": "opening_tiktok"})
+        
+        # Open TikTok in system browser for manual login
+        try:
+            webbrowser.open("https://www.tiktok.com", new=1, autoraise=True)
+            self._emit_event("flow_run", {
+                "step": "manual_login_instructions",
+                "message": "Please log in to TikTok in your browser, then return here to paste your sessionid."
+            })
+        except Exception as e:
+            self._emit_event("flow_run", {
+                "step": "browser_open_failed",
+                "message": f"Could not open browser: {e}"
+            })
+        
+        # Wait for manual session ID to be set (either via set_session_id or manual input)
+        self._emit_event("flow_run", {
+            "step": "waiting_for_manual_input",
+            "message": "Waiting for manual session ID input..."
+        })
+        
+        start_time = time.time()
+        timeout = 600  # 10 minutes timeout for manual input
+        
+        while time.time() - start_time < timeout:
+            if self._cancelled:
+                raise RuntimeError("Manual credential flow was cancelled")
+            
+            if self.manual_session_id:
+                session_id = self.manual_session_id
+                self.manual_session_id = None  # Clear after use
+                break
+            
+            time.sleep(0.5)
+        else:
+            raise RuntimeError(
+                "Manual session ID input timeout: No session ID provided within 10 minutes.\n\n"
+                "Instructions:\n"
+                "1. Log in to TikTok in your browser\n"
+                "2. Open Developer Tools (F12)\n"
+                "3. Go to Application tab > Storage > Cookies > https://www.tiktok.com\n"
+                "4. Find the 'sessionid' cookie and copy its value\n"
+                "5. Paste it into the application dialog"
+            )
+        
+        # Validate session ID
+        if not session_id or len(session_id) < 10:
+            raise RuntimeError("Invalid session ID: Must be at least 10 characters long")
+        
+        self._emit_event("flow_run", {"step": "session_id_received", "length": len(session_id)})
+        
+        return {
+            "session_id": session_id,
+            "manual_entry": True
+        }
+    
+    def persist(self, credentials: Dict[str, Any]) -> Dict[str, Any]:
+        """Persist TikTok manual session credentials."""
+        self._emit_event("flow_persist", {"step": "saving_session"})
+        
+        session_id = credentials.get("session_id")
+        if not session_id:
+            raise RuntimeError("Missing session_id in credentials")
+        
+        # Save session ID to file
+        if atomic_write_file(self.session_id_path, session_id):
+            self.result.secret_files[self.session_id_path] = session_id
+            self._emit_event("flow_persist", {"step": "session_saved", "path": self.session_id_path})
+        else:
+            raise RuntimeError(f"Failed to write session ID to {self.session_id_path}")
+        
+        # Prepare config updates
+        config_updates = {
+            "upload": {
+                "tiktok": {
+                    "session_id_path": self.session_id_path,
+                    "enabled": True,
+                    # Clear password from config if present
+                    "password": ""
+                }
+            }
+        }
+        
+        self._emit_event("flow_persist", {"step": "config_prepared"})
+        return config_updates
+    
+    def set_session_id(self, session_id: str) -> None:
+        """
+        Set the session ID manually (called by GUI).
+        
+        Args:
+            session_id: The sessionid value extracted from browser DevTools
+        """
+        self.manual_session_id = session_id.strip()
+        self._emit_event("flow_run", {
+            "step": "session_id_set",
+            "length": len(session_id),
+            "message": "Session ID received from manual input"
+        })
 
 
 class TikTokSessionCredentialFlow(CredentialFlow):

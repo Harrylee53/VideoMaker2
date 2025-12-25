@@ -40,6 +40,7 @@ from uploads.credential_automation import (
 from uploads.credential_flows import (
     YouTubeOAuthFlow,
     TikTokCredentialFlow,
+    TikTokManualCredentialFlow,
     FacebookCredentialFlow,
     InstagramCredentialFlow
 )
@@ -83,6 +84,7 @@ __all__ = [
     "persist_config_updates",
     "YouTubeOAuthFlow",
     "TikTokCredentialFlow",
+    "TikTokManualCredentialFlow",
     "FacebookCredentialFlow",
     "InstagramCredentialFlow",
 ]

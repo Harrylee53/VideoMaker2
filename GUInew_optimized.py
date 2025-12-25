@@ -136,7 +136,8 @@ try:
         YouTubeOAuthFlow,
         FacebookCredentialFlow,
         InstagramCredentialFlow,
-        TikTokSessionCredentialFlow
+        TikTokSessionCredentialFlow,
+        TikTokManualCredentialFlow
     )
     CREDENTIAL_AUTOMATION_AVAILABLE = True
 except ImportError as e:
@@ -6175,13 +6176,21 @@ Note: Page tokens have specific expiration policies."""
         self.diagnostics_text.pack(side=tk.LEFT, fill=tk.BOTH, expand=True)
         diagnostics_scrollbar.pack(side=tk.RIGHT, fill=tk.Y)
 
-        # Progress bar for long-running diagnostics
-        self.diagnostics_progress = ttk.Progressbar(diagnostics_frame, mode='indeterminate')
-        self.diagnostics_progress.pack(fill=tk.X, padx=5, pady=(0, 5))
+        # Progress indicators
+        progress_frame = ttk.Frame(diagnostics_frame)
+        progress_frame.pack(fill=tk.X, padx=5, pady=(0, 5))
 
-        # Status label
-        self.diagnostics_status = ttk.Label(diagnostics_frame, text="Ready to run diagnostics")
-        self.diagnostics_status.pack(anchor='w', padx=5, pady=(0, 5))
+        # Progress bar
+        self.diagnostics_progress = ttk.Progressbar(progress_frame, mode='determinate', maximum=100)
+        self.diagnostics_progress.pack(fill=tk.X, pady=(0, 5))
+
+        # Status label showing current test
+        self.diagnostics_status = ttk.Label(progress_frame, text="Ready to run diagnostics")
+        self.diagnostics_status.pack(anchor='w')
+
+        # Test counter label
+        self.diagnostics_counter = ttk.Label(progress_frame, text="")
+        self.diagnostics_counter.pack(anchor='w')
 
         # Store last report for export/clipboard
         self.last_diagnostics_report = None
@@ -9578,77 +9587,149 @@ Note: Page tokens have specific expiration policies."""
 
     def _run_diagnostics_workflow(self, run_tests=False, run_tests_only=False, workflow_name="Diagnostics"):
         """
-        Run diagnostics workflow in background thread.
-        
+        Run diagnostics workflow in background thread with live progress display.
+
         Args:
             run_tests: Include test suite
             run_tests_only: Run only tests (skip diagnostics)
             workflow_name: Display name for the workflow
         """
-        # Clear and setup UI
+        # Clear results at start and disable buttons
         self.root.after(0, lambda: self.diagnostics_text.delete(1.0, tk.END))
-        self.root.after(0, lambda: self._append_to_diagnostics(f"Starting {workflow_name}...\n", "info"))
-        self.root.after(0, lambda: self.diagnostics_status.config(text=f"Running {workflow_name}..."))
-        self.root.after(0, lambda: self.diagnostics_progress.start())
+        self.root.after(0, lambda: self.diagnostics_progress.config(value=0, maximum=100))
+        self.root.after(0, lambda: self.diagnostics_status.config(text=f"Starting {workflow_name}..."))
+        self.root.after(0, lambda: self.diagnostics_counter.config(text=""))
+
+        # Disable run buttons while diagnostics are running
+        self.root.after(0, lambda: self._set_diagnostics_buttons_state("disabled"))
 
         def run_in_thread():
             try:
                 from diagnostics.orchestrator import DiagnosticsOrchestrator
+                from diagnostics.test_runner import TestSuiteRunner
+                from diagnostics.scanner import ComprehensiveDiagnosticsScanner
                 from datetime import datetime
 
                 orchestrator = DiagnosticsOrchestrator()
-                
+
+                # Initialize progress tracking
+                total_tests = 0
+                completed_tests = 0
+
+                if run_tests_only:
+                    # Count total tests
+                    runner = TestSuiteRunner()
+                    # We'll estimate based on common test categories
+                    total_tests = 8  # Rough estimate of test categories
+                elif run_tests:
+                    # Diagnostics + tests
+                    total_tests = 8 + 8  # Diagnostics checks + tests
+                else:
+                    # Diagnostics only
+                    total_tests = 8  # Rough estimate of diagnostic checks
+
+                self.root.after(0, lambda: self.diagnostics_progress.config(maximum=total_tests))
+
                 # Run appropriate workflow
                 if run_tests_only:
-                    self.root.after(0, lambda: self._append_to_diagnostics("Running test suite...\n", "info"))
-                    results = orchestrator.run_tests_only()
+                    self._append_diagnostic_output("Running test suite...\n")
+                    self.root.after(0, lambda: self.diagnostics_status.config(text="Running test suite..."))
+
+                    # Run tests with live progress
+                    runner = TestSuiteRunner()
+                    test_results = self._run_tests_with_progress(runner, total_tests)
+
+                    # Generate results structure
+                    from diagnostics.reporter import DiagnosticsReporter
+                    reporter = DiagnosticsReporter()
+                    results = {
+                        'diagnostics_results': None,
+                        'test_results': test_results,
+                        'report': reporter.generate_report(None, test_results),
+                        'brief_summary': reporter.generate_brief_summary(None, test_results)
+                    }
+
                 elif run_tests:
-                    self.root.after(0, lambda: self._append_to_diagnostics("Running diagnostics checks...\n", "info"))
-                    results = orchestrator.run_all()
+                    self._append_diagnostic_output("Running diagnostics checks...\n")
+                    self.root.after(0, lambda: self.diagnostics_status.config(text="Running diagnostics checks..."))
+
+                    # Run diagnostics first
+                    scanner = ComprehensiveDiagnosticsScanner()
+                    diagnostics_results = scanner.run_all_checks()
+
+                    # Update progress
+                    completed_tests += 4  # Assume 4 main diagnostic categories
+                    self.root.after(0, lambda: self.diagnostics_progress.config(value=completed_tests))
+                    self.root.after(0, lambda: self.diagnostics_counter.config(text=f"Completed: {completed_tests}/{total_tests}"))
+
+                    # Display diagnostics results
+                    self._display_diagnostics_results(diagnostics_results)
+
+                    # Then run tests
+                    self._append_diagnostic_output("\nRunning test suite...\n")
+                    self.root.after(0, lambda: self.diagnostics_status.config(text="Running test suite..."))
+
+                    runner = TestSuiteRunner()
+                    test_results = self._run_tests_with_progress(runner, total_tests - 4)
+
+                    # Generate combined results
+                    from diagnostics.reporter import DiagnosticsReporter
+                    reporter = DiagnosticsReporter()
+                    results = {
+                        'diagnostics_results': diagnostics_results,
+                        'test_results': test_results,
+                        'report': reporter.generate_report(diagnostics_results, test_results),
+                        'brief_summary': reporter.generate_brief_summary(diagnostics_results, test_results)
+                    }
+
                 else:
-                    self.root.after(0, lambda: self._append_to_diagnostics("Running diagnostics checks...\n", "info"))
-                    results = orchestrator.run_diagnostics_only()
-                
+                    self._append_diagnostic_output("Running diagnostics checks...\n")
+                    self.root.after(0, lambda: self.diagnostics_status.config(text="Running diagnostics checks..."))
+
+                    # Run diagnostics with live progress
+                    scanner = ComprehensiveDiagnosticsScanner()
+                    diagnostics_results = scanner.run_all_checks()
+
+                    # Display diagnostics results
+                    self._display_diagnostics_results(diagnostics_results)
+
+                    # Generate results
+                    from diagnostics.reporter import DiagnosticsReporter
+                    reporter = DiagnosticsReporter()
+                    results = {
+                        'diagnostics_results': diagnostics_results,
+                        'test_results': None,
+                        'report': reporter.generate_report(diagnostics_results, None),
+                        'brief_summary': reporter.generate_brief_summary(diagnostics_results, None)
+                    }
+
                 # Store report for export/clipboard
                 self.last_diagnostics_report = results['report']
-                
-                # Display report in GUI
-                report_lines = results['report'].split('\n')
-                for line in report_lines:
-                    # Apply color tags based on content
-                    tag = "info"
-                    if '✓' in line or 'PASS' in line or 'passed' in line.lower():
-                        tag = "pass"
-                    elif '✗' in line or 'FAIL' in line or 'failed' in line.lower():
-                        tag = "fail"
-                    elif '⚠' in line or 'WARNING' in line or 'warning' in line.lower():
-                        tag = "warning"
-                    
-                    self.root.after(0, lambda l=line, t=tag: self._append_to_diagnostics(l, t))
-                
-                # Update timestamp
+
+                # Update timestamp and final status
                 timestamp = datetime.now().strftime("%Y-%m-%d %H:%M:%S")
                 self.root.after(0, lambda: self.diagnostics_last_run.config(text=f"Last run: {timestamp}"))
-                
-                # Update status
                 self.root.after(0, lambda: self.diagnostics_status.config(text=f"{workflow_name} completed"))
+                self.root.after(0, lambda: self.diagnostics_counter.config(text=f"Completed: {total_tests}/{total_tests}"))
                 self.add_log(f"{workflow_name} completed successfully", level="success")
 
             except ImportError as e:
                 error_msg = f"Failed to import diagnostics modules: {e}\nMake sure diagnostics/ folder exists."
-                self.root.after(0, lambda msg=error_msg: self._append_to_diagnostics(msg, "fail"))
+                self._append_diagnostic_output(error_msg)
                 self.root.after(0, lambda: self.diagnostics_status.config(text="Import error"))
                 self.add_log(error_msg, level="error")
             except Exception as e:
                 error_msg = f"Diagnostic error: {str(e)}"
-                self.root.after(0, lambda msg=error_msg: self._append_to_diagnostics(msg, "fail"))
+                self._append_diagnostic_output(error_msg)
                 self.root.after(0, lambda: self.diagnostics_status.config(text="Failed"))
                 self.add_log(error_msg, level="error")
                 import traceback
                 traceback.print_exc()
 
             finally:
-                self.root.after(0, lambda: self.diagnostics_progress.stop())
+                # Re-enable buttons and stop progress
+                self.root.after(0, lambda: self._set_diagnostics_buttons_state("normal"))
+                self.root.after(0, lambda: self.diagnostics_progress.config(value=100))
 
         thread = threading.Thread(target=run_in_thread, daemon=True)
         thread.start()
@@ -9762,6 +9843,176 @@ Note: Page tokens have specific expiration policies."""
             error_msg = f"Failed to copy to clipboard: {e}"
             messagebox.showerror("Copy Failed", error_msg)
             self.add_log(error_msg, level="error")
+
+    def _append_diagnostic_output(self, message: str):
+        """
+        Helper method to route all diagnostic messages to the Diagnostic Results widget.
+
+        This method enforces the output rules:
+        - All diagnostic messages MUST go through this method
+        - No print(), logging to console, or message boxes for normal test output
+
+        Args:
+            message: The diagnostic message to append
+        """
+        self.root.after(0, lambda: self._append_to_diagnostics(message))
+
+    def _set_diagnostics_buttons_state(self, state):
+        """Enable or disable diagnostics buttons."""
+        # Find all diagnostic buttons by their commands
+        for widget in self.notebook.winfo_children():
+            if hasattr(widget, 'winfo_children'):
+                for child in widget.winfo_children():
+                    if hasattr(child, 'winfo_children'):
+                        for grandchild in child.winfo_children():
+                            # Check if this is a button with a diagnostics command
+                            if isinstance(grandchild, ttk.Button):
+                                if hasattr(grandchild, 'cget') and grandchild.cget('command'):
+                                    cmd = grandchild.cget('command')
+                                    if cmd and ('diagnostics' in str(cmd) or 'run_full_diagnostics' in str(cmd) or 'run_tests_only' in str(cmd) or 'run_all_diagnostics' in str(cmd)):
+                                        grandchild.config(state=state)
+
+    def _run_tests_with_progress(self, runner, total_tests):
+        """Run the actual test suite with live progress updates."""
+        try:
+            from diagnostics.test_runner import TestSuiteRunner
+
+            # Create a real test runner
+            test_runner = TestSuiteRunner()
+
+            # Update initial status
+            self.root.after(0, lambda: self.diagnostics_status.config(text="Starting test suite..."))
+            self.root.after(0, lambda: self.diagnostics_progress.config(value=0))
+
+            # Run the tests (this will execute the actual pytest suite)
+            results = test_runner.run_tests(verbose=True, exclude_problematic=True)
+
+            # Process results and update UI with real test information
+            summary = results.get('summary', {})
+            passed = summary.get('passed', 0)
+            failed = summary.get('failed', 0)
+            skipped = summary.get('skipped', 0)
+            error_count = summary.get('error', 0)
+            total_run = summary.get('total', 0)
+
+            # Show test results in the diagnostics output
+            self._append_diagnostic_output(f"\n=== TEST RESULTS ===")
+            self._append_diagnostic_output(f"Total tests run: {total_run}")
+            self._append_diagnostic_output(f"✓ Passed: {passed}")
+            if failed > 0:
+                self._append_diagnostic_output(f"✗ Failed: {failed}")
+            if skipped > 0:
+                self._append_diagnostic_output(f"⚠ Skipped: {skipped}")
+            if error_count > 0:
+                self._append_diagnostic_output(f"❌ Errors: {error_count}")
+
+            # Show individual test results if available
+            test_results = results.get('results', [])
+            if test_results:
+                self._append_diagnostic_output("--- INDIVIDUAL TEST RESULTS ---")
+                for test_result in test_results[:50]:  # Limit to first 50 results
+                    test_name = test_result.get('test_name', 'Unknown test')
+                    status = test_result.get('status', 'unknown')
+                    duration = test_result.get('duration', 0)
+
+                    # Format test name (remove tests/ prefix and :: separator)
+                    display_name = test_name.replace('tests/', '').replace('::', ' - ')
+                    if len(display_name) > 80:
+                        display_name = display_name[:77] + "..."
+
+                    # Choose icon based on status
+                    if status == 'passed':
+                        icon = '✓'
+                        color = 'pass'
+                        status_msg = 'PASSED'
+                    elif status == 'failed':
+                        icon = '✗'
+                        color = 'fail'
+                        status_msg = 'FAILED'
+                    elif status == 'skipped':
+                        icon = '⚠'
+                        color = 'warning'
+                        status_msg = 'SKIPPED'
+                    elif status == 'error':
+                        icon = '❌'
+                        color = 'fail'
+                        status_msg = 'ERROR'
+                    else:
+                        icon = '?'
+                        color = 'info'
+                        status_msg = status.upper()
+
+                    # Format the result line
+                    duration_str = f" ({duration:.2f}s)" if duration > 0 else ""
+                    result_line = f"[{icon}] {display_name} — {status_msg}{duration_str}"
+
+                    # Use the thread-safe append method
+                    self.root.after(0, lambda msg=result_line, col=color: self._append_to_diagnostics(msg, col))
+
+                if len(test_results) > 50:
+                    self._append_diagnostic_output(f"... and {len(test_results) - 50} more tests")
+
+            # Update progress to 100% when complete
+            self.root.after(0, lambda: self.diagnostics_progress.config(value=100))
+            self.root.after(0, lambda: self.diagnostics_status.config(text="Test suite completed"))
+            self.root.after(0, lambda cnt=f"Completed: {total_run}/{total_run} tests": self.diagnostics_counter.config(text=cnt))
+
+            # Return the actual test results
+            return results
+
+        except Exception as e:
+            error_msg = f"Error running test suite: {str(e)}"
+            self._append_diagnostic_output(error_msg)
+            self.root.after(0, lambda: self.diagnostics_status.config(text="Test suite failed"))
+            self.root.after(0, lambda: self.diagnostics_progress.config(value=0))
+
+            return {
+                "stdout": "",
+                "stderr": error_msg,
+                "returncode": 1,
+                "results": [],
+                "summary": {
+                    "passed": 0,
+                    "failed": 0,
+                    "skipped": 0,
+                    "error": 1,
+                    "total": 0,
+                    "duration": 0.0
+                }
+            }
+
+    def _display_diagnostics_results(self, diagnostics_results):
+        """Display diagnostics results with proper formatting."""
+        if not diagnostics_results:
+            self._append_diagnostic_output("No diagnostics results available.")
+            return
+
+        for result in diagnostics_results:
+            # Format each diagnostic result
+            result_dict = result.to_dict() if hasattr(result, 'to_dict') else result
+            status = result_dict.get('status', 'UNKNOWN')
+            check_name = result_dict.get('check_name', 'Unknown Check')
+            message = result_dict.get('message', '')
+
+            # Choose icon and color based on status
+            if status == 'PASS':
+                icon = '✓'
+                color = 'pass'
+            elif status == 'FAIL':
+                icon = '✗'
+                color = 'fail'
+            elif status == 'WARNING':
+                icon = '⚠'
+                color = 'warning'
+            else:
+                icon = '?'
+                color = 'info'
+
+            # Format the output
+            formatted_msg = f"[{icon}] {check_name} — {message}"
+
+            # Use a special tag for diagnostics results to distinguish them
+            self.root.after(0, lambda msg=formatted_msg, col=color: self._append_to_diagnostics(msg, col))
 
     def _append_to_diagnostics(self, text, tag=""):
         """Thread-safe method to append text to diagnostics widget."""
@@ -10077,6 +10328,191 @@ Note: Page tokens have specific expiration policies."""
         except Exception as e:
             self.add_log(f"Failed to start TikTok credential flow: {e}", level="error")
             messagebox.showerror("Setup Error", f"Failed to start TikTok session setup:\n\n{str(e)}")
+
+    def _start_tiktok_manual_login(self):
+        """Start the manual TikTok session ID entry flow."""
+        if not CREDENTIAL_AUTOMATION_AVAILABLE:
+            messagebox.showerror("Credential Automation Unavailable", 
+                "Credential automation is not available. Please check your installation.")
+            return
+
+        try:
+            from uploads.credential_automation import CredentialAutomationManager
+            
+            # Get TikTok configuration
+            upload_settings = self._get_upload_settings_for_ui()
+            tiktok_config = upload_settings.get("tiktok", {})
+            
+            # Use existing session_id_path or default
+            session_id_path = tiktok_config.get("session_id_path", "secrets/tiktok_session.txt")
+            
+            # Prepare configuration for the credential flow
+            flow_config = {
+                "session_id_path": session_id_path,
+                **tiktok_config
+            }
+            
+            # Create and run the manual credential flow
+            def run_manual_credential_flow():
+                try:
+                    self.add_log("Starting TikTok manual session ID entry...", level="info")
+                    
+                    # Create credential automation manager
+                    manager = CredentialAutomationManager()
+                    
+                    # Initialize the manual TikTok session flow
+                    flow = TikTokManualCredentialFlow(flow_config)
+                    
+                    self.root.after(0, lambda: self.add_log("TikTok: Opening manual session ID entry dialog...", level="info"))
+                    
+                    # Show manual entry dialog
+                    self._show_tiktok_manual_session_dialog(flow)
+                    
+                    # Run the flow
+                    result = manager.run_flow(flow)
+                    
+                    if result.success:
+                        self.root.after(0, lambda: self.add_log("TikTok manual session saved successfully!", level="success"))
+                        self.root.after(0, lambda: messagebox.showinfo("Success", 
+                            "✓ TikTok manual session ID authentication completed!\n\nYour session has been saved and is ready for uploads."))
+                        
+                        # Update UI status
+                        self.root.after(0, self._update_tiktok_session_status)
+                    else:
+                        error_msg = result.error_message or "Unknown error"
+                        self.root.after(0, lambda: self.add_log(f"TikTok manual credential flow failed: {error_msg}", level="error"))
+                        self.root.after(0, lambda: messagebox.showerror("Authentication Failed", 
+                            f"TikTok manual session authentication failed:\n\n{error_msg}"))
+                        
+                except Exception as e:
+                    self.root.after(0, lambda: self.add_log(f"TikTok manual credential flow error: {e}", level="error"))
+                    self.root.after(0, lambda: messagebox.showerror("Flow Error", 
+                        f"Error running TikTok manual credential flow:\n\n{str(e)}"))
+            
+            # Run in background thread
+            flow_thread = threading.Thread(target=run_manual_credential_flow, daemon=True)
+            flow_thread.start()
+            
+        except Exception as e:
+            self.add_log(f"Failed to start TikTok manual credential flow: {e}", level="error")
+            messagebox.showerror("Setup Error", f"Failed to start TikTok manual session setup:\n\n{str(e)}")
+
+    def _show_tiktok_manual_session_dialog(self, flow):
+        """Show manual session ID entry dialog for TikTok."""
+        dialog = tk.Toplevel(self.root)
+        dialog.title("TikTok Manual Session ID Entry")
+        dialog.transient(self.root)
+        dialog.grab_set()
+        dialog.geometry("600x500")
+        dialog.columnconfigure(0, weight=1)
+        dialog.rowconfigure(1, weight=1)
+
+        # Instructions
+        instructions_frame = ttk.LabelFrame(dialog, text="Instructions", padding=10)
+        instructions_frame.grid(row=0, column=0, sticky="ew", padx=10, pady=10)
+        instructions_frame.columnconfigure(0, weight=1)
+
+        instructions_text = tk.Text(instructions_frame, height=10, wrap=tk.WORD, font=("Arial", 10))
+        instructions_text.insert(tk.END, """Step 1: Log in to TikTok in your browser
+
+1. Click the "Open TikTok" button below to open TikTok in your default browser
+2. Log in to your TikTok account if not already logged in
+3. Stay on the TikTok website (don't close the tab)
+
+Step 2: Extract sessionid from browser DevTools
+
+1. While on TikTok, press F12 (or right-click → Inspect) to open Developer Tools
+2. Go to the Application tab (or Storage tab in some browsers)
+3. In the left sidebar, expand "Cookies" and select "https://www.tiktok.com"
+4. Find the "sessionid" cookie in the list
+5. Copy the Value of the sessionid cookie (this is a long string of characters)
+
+Step 3: Enter sessionid below
+
+1. Paste the sessionid value in the field below
+2. Click "Save Session" to save it for uploads
+
+IMPORTANT: The sessionid is sensitive information. Keep it secure and don't share it.""")
+        instructions_text.configure(state="disabled")
+        instructions_text.grid(row=0, column=0, sticky="ew")
+
+        # Session ID entry
+        session_frame = ttk.LabelFrame(dialog, text="Session ID", padding=10)
+        session_frame.grid(row=1, column=0, sticky="ew", padx=10, pady=(0, 10))
+        session_frame.columnconfigure(0, weight=1)
+
+        ttk.Label(session_frame, text="Paste your TikTok sessionid here:").grid(row=0, column=0, sticky="w", padx=5, pady=5)
+        
+        session_var = tk.StringVar()
+        session_entry = ttk.Entry(session_frame, textvariable=session_var, width=60, show="*")
+        session_entry.grid(row=1, column=0, sticky="ew", padx=5, pady=5)
+
+        # Show/hide password toggle
+        show_var = tk.BooleanVar(value=False)
+        def toggle_password_visibility():
+            if show_var.get():
+                session_entry.configure(show="")
+                show_hide_btn.configure(text="Hide")
+            else:
+                session_entry.configure(show="*")
+                show_hide_btn.configure(text="Show")
+        
+        show_hide_btn = ttk.Checkbutton(session_frame, text="Show", variable=show_var, command=toggle_password_visibility)
+        show_hide_btn.grid(row=1, column=1, sticky="w", padx=5, pady=5)
+
+        # Action buttons
+        button_frame = ttk.Frame(dialog)
+        button_frame.grid(row=2, column=0, sticky="ew", padx=10, pady=(0, 10))
+        button_frame.columnconfigure(1, weight=1)
+
+        def open_tiktok():
+            """Open TikTok in browser."""
+            try:
+                import webbrowser
+                webbrowser.open("https://www.tiktok.com")
+                self.add_log("Opened TikTok in browser for manual login", level="info")
+            except Exception as e:
+                self.add_log(f"Error opening TikTok: {e}", level="error")
+                messagebox.showerror("Error", f"Could not open TikTok: {e}")
+
+        def save_session():
+            """Save the manually entered session ID."""
+            session_id = session_var.get().strip()
+            
+            if not session_id:
+                messagebox.showwarning("Missing Session ID", "Please enter your TikTok sessionid.")
+                return
+            
+            if len(session_id) < 10:
+                messagebox.showwarning("Invalid Session ID", "Session ID must be at least 10 characters long.")
+                return
+            
+            try:
+                # Set the session ID on the flow
+                flow.set_session_id(session_id)
+                
+                # Save to file
+                session_path = Path(flow.session_id_path)
+                session_path.parent.mkdir(parents=True, exist_ok=True)
+                
+                with open(session_path, 'w') as f:
+                    f.write(session_id)
+                
+                self.add_log(f"Saved TikTok session ID to {session_path}", level="success")
+                messagebox.showinfo("Success", "✓ TikTok session ID saved successfully!")
+                
+                # Update UI status
+                self.root.after(0, self._update_tiktok_session_status)
+                
+                dialog.destroy()
+                
+            except Exception as e:
+                self.add_log(f"Error saving TikTok session ID: {e}", level="error")
+                messagebox.showerror("Error", f"Failed to save session ID: {e}")
+
+        ttk.Button(button_frame, text="Open TikTok", command=open_tiktok).pack(side=tk.LEFT, padx=5)
+        ttk.Button(button_frame, text="Save Session", command=save_session).pack(side=tk.LEFT, padx=5)
+        ttk.Button(button_frame, text="Cancel", command=dialog.destroy).pack(side=tk.RIGHT, padx=5)
 
     def _update_tiktok_session_status(self):
         """Update TikTok session status display."""
