@@ -1,0 +1,51 @@
+"""Upload queue endpoints."""
+
+from typing import List
+
+from fastapi import APIRouter, HTTPException, Request
+
+from backend.api.models.upload import UploadActionResponse, UploadQueueItem, UploadStartRequest
+
+router = APIRouter(prefix="/uploads", tags=["uploads"])
+
+
+@router.get("/queue", response_model=List[UploadQueueItem])
+async def get_upload_queue(request: Request):
+    service = request.app.state.upload_service
+    raw = await service.get_queue()
+
+    items: List[UploadQueueItem] = []
+    for item in raw:
+        items.append(
+            UploadQueueItem(
+                video_id=item.get("video_id", ""),
+                platform=item.get("platform", "unknown"),
+                status=item.get("status", "pending"),
+                scheduled_time=item.get("scheduled_time"),
+                retry_count=item.get("retry_count", 0),
+                last_error=item.get("last_error"),
+            )
+        )
+
+    return items
+
+
+@router.post("/start", response_model=UploadActionResponse)
+async def start_uploads(payload: UploadStartRequest, request: Request):
+    service = request.app.state.upload_service
+    result = await service.start_uploads(video_id=payload.video_id, platforms=payload.platforms)
+    return UploadActionResponse(success=result["success"], message=result["message"])
+
+
+@router.post("/{upload_id}/cancel", response_model=UploadActionResponse)
+async def cancel_upload(upload_id: str, request: Request):
+    service = request.app.state.upload_service
+    result = await service.cancel_upload(upload_id)
+    return UploadActionResponse(success=result["success"], message=result["message"])
+
+
+@router.post("/{upload_id}/retry", response_model=UploadActionResponse)
+async def retry_upload(upload_id: str, request: Request):
+    service = request.app.state.upload_service
+    result = await service.retry_upload(upload_id)
+    return UploadActionResponse(success=result["success"], message=result["message"])

@@ -2666,18 +2666,24 @@ class OptimizedRedditVideoMakerGUI:
             button_frame = ttk.Frame(card)
             button_frame.grid(row=2, column=1, columnspan=5, sticky="ew", padx=6, pady=2)
             button_frame.columnconfigure(0, weight=1)
-            
-            ttk.Button(button_frame, text="Setup", 
+
+            ttk.Button(button_frame, text="Setup",
                       command=partial(self._open_credentials_dialog, platform),
                       width=8).pack(side=tk.LEFT, padx=2)
-                      
-            ttk.Button(button_frame, text="Test", 
+
+            ttk.Button(button_frame, text="Test",
                       command=partial(self._test_connection, platform),
                       width=8).pack(side=tk.LEFT, padx=2)
-                      
-            ttk.Button(button_frame, text="Re-auth", 
-                      command=partial(self._launch_automated_credential_flow, platform),
-                      width=10).pack(side=tk.LEFT, padx=2)
+
+            # Add TikTok Manual Setup button specifically for TikTok
+            if platform == "tiktok":
+                ttk.Button(button_frame, text="Setup Manual",
+                          command=self._setup_tiktok_manual_session,
+                          width=12).pack(side=tk.LEFT, padx=2)
+            else:
+                ttk.Button(button_frame, text="Re-auth",
+                          command=partial(self._launch_automated_credential_flow, platform),
+                          width=10).pack(side=tk.LEFT, padx=2)
 
     def _setup_available_videos_table(self, parent):
         """Setup the available videos table with sortable columns and context menu."""
@@ -10534,6 +10540,194 @@ IMPORTANT: The sessionid is sensitive information. Keep it secure and don't shar
                     
         except Exception as e:
             self.add_log(f"Error updating TikTok session status: {e}", level="warning")
+
+    def _setup_tiktok_manual_session(self):
+        """Launch TikTok manual session setup dialog."""
+        if not CREDENTIAL_AUTOMATION_AVAILABLE:
+            messagebox.showerror("Credential Automation Not Available", 
+                "Credential automation components are not available. Please check your installation.")
+            return
+        
+        # Create instructions dialog
+        instructions_window = tk.Toplevel(self.root)
+        instructions_window.title("TikTok Manual Session Setup")
+        instructions_window.geometry("600x500")
+        instructions_window.transient(self.root)
+        instructions_window.grab_set()
+        
+        # Center the window
+        instructions_window.update_idletasks()
+        x = self.root.winfo_x() + (self.root.winfo_width() // 2) - (instructions_window.winfo_width() // 2)
+        y = self.root.winfo_y() + (self.root.winfo_height() // 2) - (instructions_window.winfo_height() // 2)
+        instructions_window.geometry(f"+{x}+{y}")
+        
+        # Title
+        ttk.Label(instructions_window, text="TikTok Manual Session Setup", 
+                 font=("TkDefaultFont", 14, "bold")).pack(pady=10)
+        
+        # Instructions
+        instructions_text = (
+            "1. Click 'Open TikTok' to open TikTok in your browser\n"
+            "2. If not logged in, complete the login process\n"
+            "3. Open Developer Tools (F12 or Ctrl+Shift+I)\n"
+            "4. Go to the 'Application' tab\n"
+            "5. Expand 'Cookies' and select https://www.tiktok.com\n"
+            "6. Find the 'sessionid' cookie\n"
+            "7. Copy the entire value (it should be long)\n"
+            "8. Paste it into the field below and click 'Save'\n\n"
+            "Note: The sessionid cookie is required for TikTok uploads."
+        )
+        
+        text_widget = tk.Text(instructions_window, wrap=tk.WORD, height=12, width=70, 
+                             bg=instructions_window.cget("bg"), relief=tk.FLAT)
+        text_widget.insert("1.0", instructions_text)
+        text_widget.config(state=tk.DISABLED)
+        text_widget.pack(padx=20, pady=10)
+        
+        # Session ID entry
+        ttk.Label(instructions_window, text="Paste your sessionid cookie value:").pack(pady=(10, 5))
+        session_var = tk.StringVar()
+        session_entry = ttk.Entry(instructions_window, textvariable=session_var, width=60)
+        session_entry.pack(pady=5)
+        
+        # Status label
+        status_var = tk.StringVar(value="Ready to setup")
+        status_label = ttk.Label(instructions_window, textvariable=status_var)
+        status_label.pack(pady=5)
+        
+        def open_tiktok():
+            """Open TikTok in browser."""
+            try:
+                webbrowser.open("https://www.tiktok.com", new=1, autoraise=True)
+                status_var.set("Browser opened - complete login and extract sessionid")
+            except Exception as e:
+                messagebox.showerror("Browser Error", f"Could not open browser: {e}\n\nPlease manually visit: https://www.tiktok.com")
+        
+        def save_session():
+            """Save the session ID."""
+            session_id = session_var.get().strip()
+            
+            if not session_id:
+                messagebox.showwarning("Empty Session ID", "Please paste your sessionid cookie value.")
+                return
+            
+            if len(session_id) < 10:
+                messagebox.showwarning("Invalid Session ID", 
+                    f"Session ID seems too short ({len(session_id)} chars).\n\n"
+                    "A valid TikTok sessionid should be much longer.")
+                return
+            
+            # Disable buttons during save
+            open_btn.config(state=tk.DISABLED)
+            save_btn.config(state=tk.DISABLED)
+            status_var.set("Saving session...")
+            
+            def run_save():
+                try:
+                    # Create flow instance
+                    try:
+                        from uploads.credential_flows import TikTokManualCredentialFlow
+                        flow = TikTokManualCredentialFlow(self.config.get("upload", {}))
+                    except ImportError as e:
+                        self.root.after(0, lambda: messagebox.showerror("Import Error", 
+                            f"Could not import TikTokManualCredentialFlow: {e}"))
+                        return
+                    
+                    # Prepare flow
+                    if not flow.prepare():
+                        self.root.after(0, lambda: messagebox.showerror("Setup Error", 
+                            f"Flow preparation failed: {flow.result.error_message}"))
+                        return
+                    
+                    # Set the session ID
+                    flow.set_session_id(session_id)
+                    
+                    # Create manager and run flow
+                    from uploads.credential_automation import CredentialAutomationManager
+                    manager = CredentialAutomationManager.get_instance()
+                    manager.set_config_manager(getattr(self, 'config_manager', None))
+                    
+                    # Run the flow in a simple way since we already have the session ID
+                    flow.status = flow.status.RUNNING
+                    flow.result.status = flow.result.status.RUNNING
+                    
+                    # Create mock browser context (not actually needed for manual flow)
+                    from playwright.sync_api import sync_playwright
+                    with sync_playwright() as p:
+                        browser = p.chromium.launch(headless=True)
+                        context = browser.new_context()
+                        page = context.new_page()
+                        
+                        try:
+                            # Run the flow
+                            credentials = flow.run(page, context)
+                            
+                            # Persist credentials
+                            config_updates = flow.persist(credentials)
+                            
+                            # Apply config updates
+                            if hasattr(self, 'config_manager'):
+                                from uploads.credential_automation import persist_config_updates
+                                persist_config_updates(self.config_manager, config_updates)
+                                self.config_manager.save()
+                            else:
+                                # Legacy config update
+                                if "upload" not in self.config:
+                                    self.config["upload"] = {}
+                                if "tiktok" not in self.config["upload"]:
+                                    self.config["upload"]["tiktok"] = {}
+                                
+                                self.config["upload"]["tiktok"].update(config_updates["upload"]["tiktok"])
+                                self.save_config()
+                            
+                            browser.close()
+                            
+                            # Success
+                            self.root.after(0, lambda: status_var.set("Session saved successfully!"))
+                            self.root.after(0, lambda: messagebox.showinfo("Success", 
+                                f"✓ TikTok session saved!\n\nSession ID length: {len(session_id)} characters\n\nYou can now upload to TikTok."))
+                            
+                            # Update status
+                            self.root.after(0, self._update_tiktok_session_status)
+                            
+                            # Close dialog
+                            self.root.after(1000, instructions_window.destroy)
+                            
+                        except Exception as e:
+                            browser.close()
+                            self.root.after(0, lambda: messagebox.showerror("Flow Error", 
+                                f"Error in credential flow:\n{str(e)}"))
+                            self.root.after(0, lambda: status_var.set("Error occurred"))
+                            
+                except Exception as e:
+                    import traceback
+                    error_detail = traceback.format_exc()
+                    self.root.after(0, lambda: self.add_log(f"Session save error: {e}", level="error"))
+                    self.root.after(0, lambda: messagebox.showerror("Save Error", 
+                        f"Failed to save session:\n{str(e)}\n\n{error_detail}"))
+                    self.root.after(0, lambda: status_var.set("Save failed"))
+                
+                finally:
+                    self.root.after(0, lambda: open_btn.config(state=tk.NORMAL))
+                    self.root.after(0, lambda: save_btn.config(state=tk.NORMAL))
+            
+            # Run in background thread
+            threading.Thread(target=run_save, daemon=True).start()
+        
+        # Buttons
+        button_frame = ttk.Frame(instructions_window)
+        button_frame.pack(pady=20)
+        
+        open_btn = ttk.Button(button_frame, text="Open TikTok", command=open_tiktok)
+        open_btn.pack(side=tk.LEFT, padx=10)
+        
+        save_btn = ttk.Button(button_frame, text="Save Session", command=save_session)
+        save_btn.pack(side=tk.LEFT, padx=10)
+        
+        ttk.Button(button_frame, text="Cancel", command=instructions_window.destroy).pack(side=tk.LEFT, padx=10)
+        
+        # Make dialog modal
+        instructions_window.wait_window()
 
     def _handle_session_check_timeout(self):
         """Handle cases where session checking takes too long (fallback timeout)."""

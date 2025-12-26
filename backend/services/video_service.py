@@ -1,0 +1,110 @@
+"""Video service - wrapper around existing video creation modules."""
+
+from __future__ import annotations
+
+import logging
+import sys
+from datetime import datetime
+from pathlib import Path
+from typing import Any, Dict, List, Optional
+
+project_root = Path(__file__).resolve().parents[2]
+sys.path.insert(0, str(project_root))
+
+logger = logging.getLogger("backend.video_service")
+
+
+class VideoService:
+    """Service for video operations."""
+
+    def __init__(self) -> None:
+        self.results_dir = project_root / "results"
+
+    async def list_videos(self) -> List[Dict[str, Any]]:
+        """List all videos in the results directory."""
+        videos: List[Dict[str, Any]] = []
+
+        if not self.results_dir.exists():
+            return videos
+
+        try:
+            for subreddit_dir in self.results_dir.iterdir():
+                if not subreddit_dir.is_dir():
+                    continue
+
+                for video_file in subreddit_dir.glob("*.mp4"):
+                    created_at = datetime.utcfromtimestamp(video_file.stat().st_mtime)
+                    video_id = f"{subreddit_dir.name}:{video_file.stem}"
+
+                    videos.append(
+                        {
+                            "id": video_id,
+                            "filename": video_file.name,
+                            "platforms": [],
+                            "caption_mode": "",
+                            "scheduled_time": None,
+                            "upload_status": "pending",
+                            "source_folder": subreddit_dir.name,
+                            "created_at": created_at,
+                        }
+                    )
+        except Exception as exc:
+            logger.error("Error listing videos: %s", exc)
+
+        return videos
+
+    async def get_video(self, video_id: str) -> Optional[Dict[str, Any]]:
+        videos = await self.list_videos()
+        for video in videos:
+            if video.get("id") == video_id:
+                return video
+        return None
+
+    async def create_video(self, subreddit: Optional[str], post_id: Optional[str]) -> Dict[str, Any]:
+        return {
+            "task_id": f"task_{post_id or 'random'}",
+            "subreddit": subreddit,
+            "post_id": post_id,
+            "status": "queued",
+        }
+
+    async def generate_video(self, video_id: str, force_rerender: bool = False) -> Dict[str, Any]:
+        """Trigger video generation (placeholder wrapper).
+
+        The existing project pipeline (main.py) is script-oriented; a deeper
+        integration can call into those modules directly in a future iteration.
+        """
+
+        try:
+            # Validate that the underlying module can be imported when available.
+            from video_creation import final_video as _final_video  # noqa: F401
+
+            return {
+                "status": "generating",
+                "video_id": video_id,
+                "force_rerender": force_rerender,
+                "message": "Video generation requested (integration pending)",
+            }
+        except Exception as exc:
+            logger.error("Error starting generation: %s", exc)
+            raise
+
+    async def delete_video(self, video_id: str) -> bool:
+        try:
+            video = await self.get_video(video_id)
+            if not video:
+                return False
+
+            source_folder = video.get("source_folder")
+            filename = video.get("filename")
+            if not source_folder or not filename:
+                return False
+
+            video_path = self.results_dir / str(source_folder) / str(filename)
+            if video_path.exists():
+                video_path.unlink()
+                return True
+        except Exception as exc:
+            logger.error("Error deleting video: %s", exc)
+
+        return False
