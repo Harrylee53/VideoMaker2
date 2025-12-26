@@ -1,0 +1,40 @@
+import React, { useEffect } from 'react';
+import { BrowserRouter, Routes, Route } from 'react-router-dom';
+import Layout from './components/Layout';
+import Dashboard from './pages/Dashboard';
+import Upload from './pages/Upload';
+import Queue from './pages/Queue';
+import Settings from './pages/Settings';
+import Logs from './pages/Logs';
+import Changelog from './pages/Changelog';
+import Diagnostics from './pages/Diagnostics';
+import NotFound from './pages/NotFound';
+import { useTheme } from './hooks/useTheme';
+import './App.css';
+
+const App = () => {
+  const { theme, toggleTheme } = useTheme();
+
+  useEffect(() => {
+    // Placeholder for future global initialization (auth/user state, API bootstrapping)
+  }, []);
+
+  return (
+    <BrowserRouter>
+      <Layout theme={theme} onToggleTheme={toggleTheme}>
+        <Routes>
+          <Route path="/" element={<Dashboard />} />
+          <Route path="/upload" element={<Upload />} />
+          <Route path="/queue" element={<Queue />} />
+          <Route path="/settings" element={<Settings />} />
+          <Route path="/logs" element={<Logs />} />
+          <Route path="/changelog" element={<Changelog />} />
+          <Route path="/diagnostics" element={<Diagnostics />} />
+          <Route path="*" element={<NotFound />} />
+        </Routes>
+      </Layout>
+    </BrowserRouter>
+  );
+};
+
+export default App;
