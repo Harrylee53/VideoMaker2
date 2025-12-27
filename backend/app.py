@@ -3,6 +3,10 @@
 This module is designed to be importable even when the backend dependencies
 (FastAPI, Pydantic, etc.) are not installed. The real FastAPI app is only
 constructed when those dependencies are available.
+
+When running from a bundled single-file executable (PyInstaller), static
+resources (React build output, bundled assets) are extracted to a temporary
+folder (``sys._MEIPASS``). The app resolves frontend/static paths accordingly.
 """
 
 from __future__ import annotations
@@ -10,12 +14,13 @@ from __future__ import annotations
 import logging
 import os
 import time
+from pathlib import Path
 from typing import Any, Dict
 
 logger = logging.getLogger("backend.app")
 
 try:
-    from fastapi import APIRouter, FastAPI, Request
+    from fastapi import APIRouter, FastAPI, HTTPException, Request
     from fastapi.middleware.cors import CORSMiddleware
     from fastapi.responses import JSONResponse
     from fastapi.staticfiles import StaticFiles
@@ -108,9 +113,36 @@ def create_app() -> Any:
     app.include_router(api_v1)
     app.include_router(ws_router)
 
-    static_dir = os.path.join(os.path.dirname(__file__), "static")
-    if os.path.isdir(static_dir):
-        app.mount("/static", StaticFiles(directory=static_dir), name="static")
+    @app.get("/api/{path:path}", include_in_schema=False)
+    async def _api_not_found(_: str):
+        raise HTTPException(status_code=404, detail="Not Found")
+
+    from backend.utils.runtime import resolve_backend_static_dir, resolve_frontend_dir
+
+    class SPAStaticFiles(StaticFiles):
+        async def get_response(self, path: str, scope):  # type: ignore[override]
+            response = await super().get_response(path, scope)
+            if response.status_code == 404:
+                index = Path(self.directory) / "index.html"
+                if index.exists():
+                    return await super().get_response("index.html", scope)
+            return response
+
+    backend_static_dir = resolve_backend_static_dir()
+    if backend_static_dir is not None:
+        app.mount(
+            "/backend-static",
+            StaticFiles(directory=str(backend_static_dir)),
+            name="backend-static",
+        )
+
+    frontend_dir = resolve_frontend_dir()
+    if frontend_dir is not None:
+        app.mount(
+            "/",
+            SPAStaticFiles(directory=str(frontend_dir), html=True),
+            name="frontend",
+        )
 
     from backend.services.config_service import ConfigService
     from backend.services.diagnostics_service import DiagnosticsService

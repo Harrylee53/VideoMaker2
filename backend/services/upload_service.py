@@ -9,12 +9,12 @@ from __future__ import annotations
 
 import logging
 import sys
-from pathlib import Path
 from typing import Any, Dict, List, Optional
 
+from backend.utils.runtime import app_root
 from backend.utils.websocket_manager import manager as ws_manager
 
-project_root = Path(__file__).parent.parent.parent
+project_root = app_root()
 sys.path.insert(0, str(project_root))
 
 logger = logging.getLogger("backend.upload_service")

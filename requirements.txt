@@ -31,6 +31,14 @@ requests==2.32.3                # HTTP requests library (API calls)
 playwright==1.44.0              # Browser automation (screenshots, credential flows)
                                 # Note: Run 'playwright install' after pip install
 
+# Web Interface / Backend (FastAPI)
+fastapi==0.104.1
+uvicorn==0.24.0
+python-dotenv==1.0.0
+pydantic==2.5.0
+websockets==12.0
+aiofiles==23.2.1
+
 # Utilities & Console
 rich==13.7.1                    # Rich console output and formatting
 tqdm==4.67.1                    # Progress bars for long operations

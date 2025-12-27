@@ -1,11 +1,21 @@
-"""Configuration service - wrapper around config.toml."""
+"""Configuration service - wrapper around config.toml.
+
+In a bundled build (PyInstaller), the extracted app resources live in a temporary
+folder (sys._MEIPASS). User-editable configuration should *not* be stored there.
+
+This service therefore reads/writes config relative to the current working
+directory by default, with an override via `VIDEOMAKER2_CONFIG_PATH`.
+"""
 
 import logging
+import os
 import sys
 from pathlib import Path
 from typing import Any, Dict
 
-project_root = Path(__file__).parent.parent.parent
+from backend.utils.runtime import app_root
+
+project_root = app_root()
 sys.path.insert(0, str(project_root))
 
 logger = logging.getLogger("backend.config_service")
@@ -15,7 +25,11 @@ class ConfigService:
     """Service for configuration management."""
 
     def __init__(self):
-        self.config_path = project_root / "config.toml"
+        override = os.getenv("VIDEOMAKER2_CONFIG_PATH")
+        if override:
+            self.config_path = Path(override).expanduser().resolve()
+        else:
+            self.config_path = (Path.cwd() / "config.toml").resolve()
 
     async def get_config(self) -> Dict[str, Any]:
         """Get current configuration."""

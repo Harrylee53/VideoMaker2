@@ -3,13 +3,16 @@
 from __future__ import annotations
 
 import logging
+import os
 import sys
 from datetime import datetime
 from pathlib import Path
 from typing import Any, Dict, List, Optional
 
-project_root = Path(__file__).resolve().parents[2]
-sys.path.insert(0, str(project_root))
+from backend.utils.runtime import app_root
+
+import_root = app_root()
+sys.path.insert(0, str(import_root))
 
 logger = logging.getLogger("backend.video_service")
 
@@ -18,7 +21,11 @@ class VideoService:
     """Service for video operations."""
 
     def __init__(self) -> None:
-        self.results_dir = project_root / "results"
+        override = os.getenv("VIDEOMAKER2_RESULTS_DIR")
+        if override:
+            self.results_dir = Path(override).expanduser().resolve()
+        else:
+            self.results_dir = (Path.cwd() / "results").resolve()
 
     async def list_videos(self) -> List[Dict[str, Any]]:
         """List all videos in the results directory."""
