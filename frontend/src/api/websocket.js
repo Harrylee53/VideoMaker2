@@ -1,6 +1,14 @@
 class WebSocketManager {
   constructor(url) {
-    this.url = url || process.env.REACT_APP_WS_URL || 'ws://localhost:8000';
+    const isProd = process.env.NODE_ENV === 'production';
+    const defaultWsUrl = (() => {
+      if (!isProd) return 'ws://localhost:8000';
+      if (typeof window === 'undefined') return 'ws://localhost:8000';
+      const protocol = window.location.protocol === 'https:' ? 'wss' : 'ws';
+      return `${protocol}://${window.location.host}`;
+    })();
+
+    this.url = url || process.env.REACT_APP_WS_URL || defaultWsUrl;
 
     this.listeners = {};
     this.anyListeners = [];

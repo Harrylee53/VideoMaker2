@@ -4,10 +4,11 @@ import logging
 import platform
 import shutil
 import sys
-from pathlib import Path
 from typing import Any, Dict
 
-project_root = Path(__file__).parent.parent.parent
+from backend.utils.runtime import app_root
+
+project_root = app_root()
 sys.path.insert(0, str(project_root))
 
 logger = logging.getLogger("backend.diagnostics_service")

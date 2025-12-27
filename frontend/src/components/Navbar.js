@@ -6,6 +6,12 @@ import ConnectionStatus from './ConnectionStatus';
 const Navbar = ({ theme, onToggleTheme, onToggleSidebar }) => {
   const location = useLocation();
 
+  const displayApiUrl =
+    process.env.REACT_APP_API_URL ||
+    (process.env.NODE_ENV === 'production' && typeof window !== 'undefined'
+      ? window.location.origin
+      : 'http://localhost:8000');
+
   const getPageTitle = (path) => {
     const titles = {
       '/': 'Dashboard',
@@ -31,7 +37,7 @@ const Navbar = ({ theme, onToggleTheme, onToggleSidebar }) => {
       <div className="navbar-right" style={{ display: 'flex', alignItems: 'center', gap: '8px' }}>
         <ConnectionStatus />
         <span className="badge badge-info" title="Backend URL">
-          API: {process.env.REACT_APP_API_URL || 'http://localhost:8000'}
+          API: {displayApiUrl}
         </span>
         <ThemeToggle theme={theme} onToggle={onToggleTheme} />
       </div>

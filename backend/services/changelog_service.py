@@ -1,11 +1,12 @@
 """Changelog service - reads changelog files from changelogs directory."""
 
 import logging
-import os
 from pathlib import Path
 from typing import Any, Dict, List
 
-project_root = Path(__file__).parent.parent.parent
+from backend.utils.runtime import app_root
+
+project_root = app_root()
 logger = logging.getLogger("backend.changelog_service")
 
 

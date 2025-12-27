@@ -5,6 +5,7 @@ from __future__ import annotations
 import logging
 import os
 from pathlib import Path
+from typing import Optional
 
 try:
     from dotenv import load_dotenv
@@ -32,7 +33,24 @@ def load_environment() -> None:
         load_dotenv(env_file)
 
 
-def start_server() -> None:
+def _wait_for_port(host: str, port: int, timeout_s: float = 10.0) -> bool:
+    import socket
+    import time
+
+    deadline = time.time() + timeout_s
+    while time.time() < deadline:
+        with socket.socket(socket.AF_INET, socket.SOCK_STREAM) as sock:
+            sock.settimeout(0.25)
+            try:
+                sock.connect((host, port))
+                return True
+            except OSError:
+                time.sleep(0.1)
+
+    return False
+
+
+def start_server(*, host: Optional[str] = None, port: Optional[int] = None, open_browser: bool = False) -> None:
     try:
         import fastapi  # noqa: F401
         import uvicorn
@@ -45,19 +63,40 @@ def start_server() -> None:
     load_environment()
     configure_logging()
 
-    host = os.getenv("API_HOST", "127.0.0.1")
-    port = int(os.getenv("API_PORT", "8000"))
+    resolved_host = host or os.getenv("API_HOST", "127.0.0.1")
+    resolved_port = port or int(os.getenv("API_PORT", "8000"))
+    log_level = os.getenv("LOG_LEVEL", "info").lower()
 
-    logger.info("Starting FastAPI server on %s:%s", host, port)
-    logger.info("Docs: http://%s:%s/docs", host, port)
+    logger.info("Starting FastAPI server on %s:%s", resolved_host, resolved_port)
+    logger.info("Docs: http://%s:%s/docs", resolved_host, resolved_port)
 
-    uvicorn.run(
+    config = uvicorn.Config(
         "backend.app:app",
-        host=host,
-        port=port,
-        log_level=os.getenv("LOG_LEVEL", "info").lower(),
+        host=resolved_host,
+        port=resolved_port,
+        log_level=log_level,
         reload=False,
     )
+    server = uvicorn.Server(config)
+
+    if not open_browser:
+        server.run()
+        return
+
+    import threading
+    import webbrowser
+
+    thread = threading.Thread(target=server.run, name="uvicorn", daemon=False)
+    thread.start()
+
+    if _wait_for_port(resolved_host, resolved_port, timeout_s=15.0):
+        webbrowser.open(f"http://{resolved_host}:{resolved_port}")
+
+    try:
+        thread.join()
+    except KeyboardInterrupt:  # pragma: no cover
+        server.should_exit = True
+        thread.join()
 
 
 if __name__ == "__main__":
