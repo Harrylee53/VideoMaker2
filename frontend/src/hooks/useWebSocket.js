@@ -3,33 +3,31 @@ import WebSocketManager from '../api/websocket';
 
 export const useWebSocket = (path, { autoConnect = true, reconnect = true } = {}) => {
   const manager = useMemo(() => new WebSocketManager(), []);
-  const wsRef = useRef(null);
-
   const [connected, setConnected] = useState(false);
   const [lastMessage, setLastMessage] = useState(null);
 
+  const pathRef = useRef(path);
+  pathRef.current = path;
+
   const connect = useCallback(() => {
-    if (!path) return;
-
-    const ws = manager.connect(path);
-    wsRef.current = ws;
-
-    ws.onopen = () => setConnected(true);
-    ws.onclose = () => setConnected(false);
-    ws.onerror = () => setConnected(false);
-  }, [manager, path]);
+    if (!pathRef.current) return Promise.resolve();
+    return manager.connect(pathRef.current, { reconnect });
+  }, [manager, reconnect]);
 
   const close = useCallback(() => {
     manager.close();
-    setConnected(false);
   }, [manager]);
 
-  const send = useCallback((payload) => {
-    const ws = wsRef.current;
-    if (!ws || ws.readyState !== WebSocket.OPEN) return false;
-    ws.send(JSON.stringify(payload));
-    return true;
-  }, []);
+  const send = useCallback(
+    (payload) => {
+      return manager.send(payload);
+    },
+    [manager]
+  );
+
+  const ping = useCallback(() => {
+    manager.ping();
+  }, [manager]);
 
   const on = useCallback(
     (type, callback) => {
@@ -42,38 +40,30 @@ export const useWebSocket = (path, { autoConnect = true, reconnect = true } = {}
     if (!autoConnect) return undefined;
     if (!path) return undefined;
 
-    let reconnectTimer;
     let cancelled = false;
 
-    const unsubscribe = manager.onAny((data) => {
+    const unsubscribeAny = manager.onAny((data) => {
+      if (cancelled) return;
       setLastMessage(data);
     });
 
-    const start = () => {
+    const unsubscribeConnection = manager.onConnectionChange((isConn) => {
       if (cancelled) return;
-      connect();
+      setConnected(isConn);
+    });
 
-      if (reconnect) {
-        const ws = wsRef.current;
-        if (ws) {
-          ws.onclose = () => {
-            setConnected(false);
-            if (cancelled) return;
-            reconnectTimer = window.setTimeout(start, 2000);
-          };
-        }
-      }
-    };
-
-    start();
+    connect().catch(() => {
+      if (cancelled) return;
+      setConnected(false);
+    });
 
     return () => {
       cancelled = true;
-      if (reconnectTimer) window.clearTimeout(reconnectTimer);
-      if (unsubscribe) unsubscribe();
+      if (unsubscribeAny) unsubscribeAny();
+      if (unsubscribeConnection) unsubscribeConnection();
       close();
     };
-  }, [autoConnect, close, connect, manager, path, reconnect]);
+  }, [autoConnect, close, connect, manager, path]);
 
-  return { connected, lastMessage, connect, close, send, on };
+  return { connected, lastMessage, connect, close, send, on, ping, manager };
 };

@@ -114,19 +114,26 @@ def create_app() -> Any:
 
     from backend.services.config_service import ConfigService
     from backend.services.diagnostics_service import DiagnosticsService
-    from backend.services.logs_service import LogsService
+    from backend.services.logs_service import LogsService, WebSocketLogHandler
     from backend.services.upload_service import UploadService
     from backend.services.video_service import VideoService
     from backend.services.changelog_service import ChangelogService
-    from backend.utils.websocket_manager import WebSocketManager
+    from backend.utils.websocket_manager import manager as ws_manager
 
     app.state.video_service = VideoService()
     app.state.upload_service = UploadService()
     app.state.config_service = ConfigService()
     app.state.diagnostics_service = DiagnosticsService()
-    app.state.logs_service = LogsService()
+
+    logs_service = LogsService()
+    app.state.logs_service = logs_service
+
     app.state.changelog_service = ChangelogService()
-    app.state.ws_manager = WebSocketManager()
+    app.state.ws_manager = ws_manager
+
+    root_logger = logging.getLogger()
+    if not any(isinstance(handler, WebSocketLogHandler) for handler in root_logger.handlers):
+        root_logger.addHandler(WebSocketLogHandler(logs_service))
 
     return app
 

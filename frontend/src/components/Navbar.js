@@ -1,6 +1,7 @@
 import React from 'react';
 import { useLocation } from 'react-router-dom';
 import ThemeToggle from './ThemeToggle';
+import ConnectionStatus from './ConnectionStatus';
 
 const Navbar = ({ theme, onToggleTheme, onToggleSidebar }) => {
   const location = useLocation();
@@ -27,7 +28,8 @@ const Navbar = ({ theme, onToggleTheme, onToggleSidebar }) => {
         <div className="navbar-logo">VideoMaker2</div>
         <div className="navbar-breadcrumb">{getPageTitle(location.pathname)}</div>
       </div>
-      <div className="navbar-right">
+      <div className="navbar-right" style={{ display: 'flex', alignItems: 'center', gap: '8px' }}>
+        <ConnectionStatus />
         <span className="badge badge-info" title="Backend URL">
           API: {process.env.REACT_APP_API_URL || 'http://localhost:8000'}
         </span>

@@ -1,42 +1,67 @@
 """WebSocket endpoints."""
 
-import asyncio
+from __future__ import annotations
+
+import json
 import logging
+from typing import Any, Dict
 
 from fastapi import APIRouter, WebSocket, WebSocketDisconnect
+
+from backend.utils.websocket_manager import manager
 
 router = APIRouter(tags=["websocket"])
 logger = logging.getLogger("backend.ws")
 
 
-@router.websocket("/ws/status")
-async def websocket_status(websocket: WebSocket):
-    """Real-time status updates via WebSocket."""
-    manager = websocket.app.state.ws_manager
-    await manager.connect(websocket)
+def _parse_incoming_message(raw: str) -> Dict[str, Any]:
+    try:
+        data = json.loads(raw)
+        if isinstance(data, dict):
+            return data
+    except Exception:
+        pass
+
+    return {"type": raw}
+
+
+async def _ws_loop(websocket: WebSocket, connection_type: str) -> None:
+    await websocket.accept()
+    await manager.connect(websocket, connection_type)
 
     try:
         while True:
-            data = await websocket.receive_text()
-            logger.debug(f"Received from client: {data}")
+            raw = await websocket.receive_text()
+            data = _parse_incoming_message(raw)
+
+            if data.get("type") == "ping":
+                await websocket.send_json({"type": "pong"})
     except WebSocketDisconnect:
-        await manager.disconnect(websocket)
-    except Exception as e:
-        logger.error(f"WebSocket error: {e}")
-        await manager.disconnect(websocket)
+        await manager.disconnect(websocket, connection_type)
+    except Exception as exc:
+        logger.debug("WebSocket error (%s): %s", connection_type, exc)
+        await manager.disconnect(websocket, connection_type)
+
+
+@router.websocket("/ws/status")
+@router.websocket("/api/v1/ws/status")
+async def websocket_status(websocket: WebSocket):
+    """Real-time upload/video status updates."""
+
+    await _ws_loop(websocket, "status")
 
 
 @router.websocket("/ws/logs")
+@router.websocket("/api/v1/ws/logs")
 async def websocket_logs(websocket: WebSocket):
-    """Real-time logs via WebSocket."""
-    manager = websocket.app.state.ws_manager
-    await manager.connect(websocket)
+    """Real-time log streaming."""
 
-    try:
-        while True:
-            await asyncio.sleep(1)
-    except WebSocketDisconnect:
-        await manager.disconnect(websocket)
-    except Exception as e:
-        logger.error(f"WebSocket error: {e}")
-        await manager.disconnect(websocket)
+    await _ws_loop(websocket, "logs")
+
+
+@router.websocket("/ws/progress")
+@router.websocket("/api/v1/ws/progress")
+async def websocket_progress(websocket: WebSocket):
+    """Real-time progress updates (diagnostics/video generation/etc)."""
+
+    await _ws_loop(websocket, "progress")
