@@ -2,7 +2,10 @@ import React, { useEffect } from 'react';
 import { BrowserRouter, Routes, Route } from 'react-router-dom';
 import Layout from './components/Layout';
 import Dashboard from './pages/Dashboard';
+import VideoGeneration from './pages/VideoGeneration';
+import VideoLibrary from './pages/VideoLibrary';
 import Upload from './pages/Upload';
+import Config from './pages/Config';
 import Queue from './pages/Queue';
 import Settings from './pages/Settings';
 import Logs from './pages/Logs';
@@ -24,7 +27,10 @@ const App = () => {
       <Layout theme={theme} onToggleTheme={toggleTheme}>
         <Routes>
           <Route path="/" element={<Dashboard />} />
+          <Route path="/generate" element={<VideoGeneration />} />
+          <Route path="/library" element={<VideoLibrary />} />
           <Route path="/upload" element={<Upload />} />
+          <Route path="/config" element={<Config />} />
           <Route path="/queue" element={<Queue />} />
           <Route path="/settings" element={<Settings />} />
           <Route path="/logs" element={<Logs />} />

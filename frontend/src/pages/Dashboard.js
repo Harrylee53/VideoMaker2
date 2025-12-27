@@ -246,7 +246,13 @@ const Dashboard = () => {
           <h3 className="card-title">Quick Actions</h3>
         </div>
         <div style={{ display: 'flex', gap: '12px', flexWrap: 'wrap' }}>
-          <button className="btn btn-primary" onClick={() => navigate('/upload')}>
+          <button className="btn btn-primary" onClick={() => navigate('/generate')}>
+            Generate Video
+          </button>
+          <button className="btn btn-secondary" onClick={() => navigate('/library')}>
+            View Library
+          </button>
+          <button className="btn btn-secondary" onClick={() => navigate('/upload')}>
             Upload Video
           </button>
           <button className="btn btn-secondary" onClick={() => navigate('/queue')}>

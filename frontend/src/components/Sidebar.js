@@ -3,13 +3,12 @@ import { NavLink } from 'react-router-dom';
 import classNames from 'classnames';
 
 const navItems = [
-  { to: '/', label: 'Dashboard' },
-  { to: '/upload', label: 'Upload' },
-  { to: '/queue', label: 'Queue' },
-  { to: '/settings', label: 'Settings' },
-  { to: '/logs', label: 'Logs' },
-  { to: '/changelog', label: 'Changelog' },
-  { to: '/diagnostics', label: 'Diagnostics' },
+  { to: '/generate', label: 'Video Generation' },
+  { to: '/upload', label: 'Upload / Posting' },
+  { to: '/config', label: 'Configuration' },
+  { to: '/library', label: 'Video Library' },
+  { to: '/logs', label: 'Logs / Diagnostics' },
+  { to: '/settings', label: 'Settings / Profile' },
 ];
 
 const Sidebar = ({ isOpen = false, onNavigate }) => {

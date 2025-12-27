@@ -15,7 +15,7 @@ import logging
 import os
 import time
 from pathlib import Path
-from typing import Any, Dict
+from typing import Any, Callable, Dict
 
 logger = logging.getLogger("backend.app")
 
@@ -64,7 +64,7 @@ def create_app() -> Any:
     )
 
     @app.middleware("http")
-    async def request_logging_middleware(request: Request, call_next):
+    async def request_logging_middleware(request: Request, call_next: Callable):
         start = time.perf_counter()
         response = None
         try:
@@ -83,7 +83,7 @@ def create_app() -> Any:
             )
 
     @app.exception_handler(Exception)
-    async def unhandled_exception_handler(_: Request, exc: Exception):
+    async def unhandled_exception_handler(request: Request, exc: Exception):
         logger.exception("Unhandled exception", exc_info=exc)
         return JSONResponse(
             status_code=500,
