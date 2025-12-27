@@ -26,7 +26,7 @@ except ImportError:  # pragma: no cover
     ThreadingHTTPServer = HTTPServer
 from pathlib import Path
 from textwrap import dedent
-from typing import Any, Dict, Optional, Union
+from typing import Any, Dict, List, Optional, Union
 from urllib.parse import quote, urlencode, urlparse, parse_qs
 
 from playwright.sync_api import BrowserContext, Page
@@ -1510,8 +1510,7 @@ class InstagramCredentialFlow(CredentialFlow):
         
         # Wait for manual credential input via event callback
         credentials = self._wait_for_manual_credential_input(
-            timeout_seconds=300, 
-            page_id=page_id
+            timeout_seconds=300
         )
         
         if credentials:
@@ -2208,3 +2207,7 @@ class TikTokManualCredentialFlow(CredentialFlow):
         logger.info("Persist: TikTok session persistence completed")
         self._emit_event("flow_persist", {"step": "config_prepared"})
         return config_updates
+
+
+# Alias for backward compatibility - TikTokCredentialFlow points to TikTokSessionCredentialFlow
+TikTokCredentialFlow = TikTokSessionCredentialFlow
