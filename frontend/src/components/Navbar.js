@@ -15,10 +15,13 @@ const Navbar = ({ theme, onToggleTheme, onToggleSidebar }) => {
   const getPageTitle = (path) => {
     const titles = {
       '/': 'Dashboard',
-      '/upload': 'Upload',
+      '/generate': 'Video Generation',
+      '/upload': 'Upload / Posting',
+      '/config': 'Configuration',
+      '/library': 'Video Library',
       '/queue': 'Queue',
-      '/settings': 'Settings',
-      '/logs': 'Logs',
+      '/settings': 'Settings / Profile',
+      '/logs': 'Logs / Diagnostics',
       '/changelog': 'Changelog',
       '/diagnostics': 'Diagnostics',
     };

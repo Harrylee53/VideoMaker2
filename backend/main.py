@@ -1,12 +1,20 @@
 """Backend startup and configuration."""
 
 from __future__ import annotations
-
+import sys
+from pathlib import Path
+from fastapi.staticfiles import StaticFiles
+from fastapi.responses import FileResponse
 import logging
 import os
 from pathlib import Path
 from typing import Optional
 
+
+if getattr(sys, 'frozen', False):
+    FRONTEND_DIR = Path(sys._MEIPASS) / 'frontend' / 'build'
+else:
+    FRONTEND_DIR = Path(__file__).parent.parent / 'frontend' / 'build'
 try:
     from dotenv import load_dotenv
 except ImportError:  # pragma: no cover
@@ -102,7 +110,6 @@ def start_server(*, host: Optional[str] = None, port: Optional[int] = None, open
     except KeyboardInterrupt:  # pragma: no cover
         server.should_exit = True
         thread.join()
-
 
 if __name__ == "__main__":
     start_server()

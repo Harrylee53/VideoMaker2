@@ -10,7 +10,7 @@ from config.manager import ConfigManager
 from config.validation import all_checks as checks, module_checks_map
 
 console = Console()
-config = dict  # autocomplete
+config = {}  # Initialize as empty dict, not dict type
 config_manager: Optional[ConfigManager] = None
 
 

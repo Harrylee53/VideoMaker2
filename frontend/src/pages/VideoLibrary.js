@@ -1,0 +1,448 @@
+import React, { useState, useEffect, useRef } from 'react';
+import { useNavigate } from 'react-router-dom';
+import { getVideos, deleteVideo, updateVideo } from '../api/videos';
+import { startUploads } from '../api/uploads';
+import { formatDateTime, formatFileSize } from '../utils/formatters';
+import { PLATFORMS, UPLOAD_STATUS } from '../utils/constants';
+import Loading from '../components/Loading';
+import Error from '../components/Error';
+import Modal from '../components/Modal';
+import { Toast, ToastContainer } from '../components/Toast';
+
+const VideoLibrary = () => {
+  const navigate = useNavigate();
+  const [loading, setLoading] = useState(true);
+  const [error, setError] = useState(null);
+  const [videos, setVideos] = useState([]);
+  const [filterStatus, setFilterStatus] = useState('all');
+  const [searchQuery, setSearchQuery] = useState('');
+  const [selectedVideo, setSelectedVideo] = useState(null);
+  const [deleteModal, setDeleteModal] = useState({ isOpen: false, video: null });
+  const [uploadModal, setUploadModal] = useState({ isOpen: false, video: null });
+  const [uploading, setUploading] = useState(false);
+  const [toasts, setToasts] = useState([]);
+  
+  // Upload form state
+  const [uploadPlatforms, setUploadPlatforms] = useState({
+    [PLATFORMS.YOUTUBE]: false,
+    [PLATFORMS.FACEBOOK]: false,
+    [PLATFORMS.INSTAGRAM]: false,
+    [PLATFORMS.TIKTOK]: false,
+  });
+  
+  const showToast = (title, message, type = 'info') => {
+    const id = Date.now();
+    setToasts((prev) => [...prev, { id, title, message, type }]);
+  };
+  
+  const removeToast = (id) => {
+    setToasts((prev) => prev.filter((t) => t.id !== id));
+  };
+  
+  useEffect(() => {
+    fetchVideos();
+  }, []);
+  
+  const fetchVideos = async () => {
+    try {
+      setLoading(true);
+      setError(null);
+      const response = await getVideos();
+      setVideos(response.data || []);
+    } catch (err) {
+      setError(err.response?.data?.message || err.message || 'Failed to load videos');
+    } finally {
+      setLoading(false);
+    }
+  };
+  
+  const handleDelete = async () => {
+    if (!deleteModal.video) return;
+    
+    try {
+      await deleteVideo(deleteModal.video.id);
+      showToast('Success', 'Video deleted successfully', 'success');
+      setDeleteModal({ isOpen: false, video: null });
+      fetchVideos();
+    } catch (err) {
+      showToast('Error', err.response?.data?.message || 'Failed to delete video', 'error');
+    }
+  };
+  
+  const handleUpload = async () => {
+    if (!uploadModal.video) return;
+    
+    const selectedPlatforms = Object.keys(uploadPlatforms).filter(p => uploadPlatforms[p]);
+    
+    if (selectedPlatforms.length === 0) {
+      showToast('Validation Error', 'Please select at least one platform', 'warning');
+      return;
+    }
+    
+    try {
+      setUploading(true);
+      await startUploads([uploadModal.video.id], selectedPlatforms);
+      showToast('Success', 'Upload started successfully', 'success');
+      setUploadModal({ isOpen: false, video: null });
+      fetchVideos();
+    } catch (err) {
+      showToast('Error', err.response?.data?.message || 'Failed to start upload', 'error');
+    } finally {
+      setUploading(false);
+    }
+  };
+  
+  const handleCopyLink = (video) => {
+    const link = `${window.location.origin}/library/${video.id}`;
+    navigator.clipboard.writeText(link);
+    showToast('Copied', 'Video link copied to clipboard', 'success');
+  };
+  
+  const getStatusBadgeClass = (status) => {
+    const statusMap = {
+      completed: 'badge-success',
+      pending: 'badge-warning',
+      failed: 'badge-error',
+      uploading: 'badge-info',
+    };
+    return statusMap[status] || 'badge-secondary';
+  };
+  
+  const filteredVideos = videos.filter((video) => {
+    // Status filter
+    if (filterStatus !== 'all' && video.upload_status !== filterStatus) {
+      return false;
+    }
+    
+    // Search filter
+    if (searchQuery) {
+      const query = searchQuery.toLowerCase();
+      return (
+        video.filename.toLowerCase().includes(query) ||
+        video.id.toLowerCase().includes(query) ||
+        (video.source_folder && video.source_folder.toLowerCase().includes(query))
+      );
+    }
+    
+    return true;
+  });
+  
+  if (loading) {
+    return <Loading message="Loading video library..." />;
+  }
+  
+  if (error) {
+    return <Error title="Library Error" message={error} onRetry={fetchVideos} />;
+  }
+  
+  return (
+    <div>
+      <div className="page-header">
+        <h1 className="page-title">Video Library</h1>
+        <p className="page-description">Browse and manage your generated videos</p>
+      </div>
+      
+      {/* Filters and Search */}
+      <div className="card" style={{ marginBottom: '16px' }}>
+        <div style={{ display: 'flex', gap: '16px', alignItems: 'center', flexWrap: 'wrap' }}>
+          <div style={{ flex: 1, minWidth: '200px' }}>
+            <input
+              className="input"
+              type="text"
+              placeholder="Search videos..."
+              value={searchQuery}
+              onChange={(e) => setSearchQuery(e.target.value)}
+            />
+          </div>
+          
+          <div>
+            <select
+              className="select"
+              value={filterStatus}
+              onChange={(e) => setFilterStatus(e.target.value)}
+            >
+              <option value="all">All Status</option>
+              <option value={UPLOAD_STATUS.PENDING}>Pending</option>
+              <option value={UPLOAD_STATUS.UPLOADING}>Uploading</option>
+              <option value={UPLOAD_STATUS.COMPLETED}>Completed</option>
+              <option value={UPLOAD_STATUS.FAILED}>Failed</option>
+            </select>
+          </div>
+          
+          <button className="btn btn-secondary" onClick={fetchVideos}>
+            Refresh
+          </button>
+        </div>
+      </div>
+      
+      {/* Video Grid */}
+      {filteredVideos.length === 0 ? (
+        <div className="card">
+          <div style={{ padding: '48px', textAlign: 'center' }}>
+            <div className="text-secondary">No videos found</div>
+            {videos.length === 0 && (
+              <button
+                className="btn btn-primary"
+                style={{ marginTop: '16px' }}
+                onClick={() => navigate('/generate')}
+              >
+                Generate Your First Video
+              </button>
+            )}
+          </div>
+        </div>
+      ) : (
+        <div
+          style={{
+            display: 'grid',
+            gridTemplateColumns: 'repeat(auto-fill, minmax(320px, 1fr))',
+            gap: '16px',
+          }}
+        >
+          {filteredVideos.map((video) => (
+            <div key={video.id} className="card">
+              {/* Video Thumbnail/Preview */}
+              <div
+                style={{
+                  width: '100%',
+                  aspectRatio: '9/16',
+                  background: 'var(--bg-secondary)',
+                  borderRadius: 'var(--radius-md)',
+                  display: 'flex',
+                  alignItems: 'center',
+                  justifyContent: 'center',
+                  marginBottom: '12px',
+                  border: '1px solid var(--border-color)',
+                  cursor: 'pointer',
+                }}
+                onClick={() => setSelectedVideo(selectedVideo?.id === video.id ? null : video)}
+              >
+                <div className="text-secondary">📹 Video Preview</div>
+              </div>
+              
+              {/* Video Info */}
+              <div style={{ marginBottom: '12px' }}>
+                <div
+                  style={{
+                    fontWeight: 600,
+                    marginBottom: '4px',
+                    overflow: 'hidden',
+                    textOverflow: 'ellipsis',
+                    whiteSpace: 'nowrap',
+                  }}
+                  title={video.filename}
+                >
+                  {video.filename}
+                </div>
+                <div className="text-secondary" style={{ fontSize: '0.875rem' }}>
+                  {formatDateTime(video.created_at)}
+                </div>
+              </div>
+              
+              {/* Status Badge */}
+              <div style={{ marginBottom: '12px' }}>
+                <span className={`badge ${getStatusBadgeClass(video.upload_status)}`}>
+                  {video.upload_status}
+                </span>
+              </div>
+              
+              {/* Platforms */}
+              {video.platforms && video.platforms.length > 0 && (
+                <div style={{ marginBottom: '12px' }}>
+                  <div className="text-secondary" style={{ fontSize: '0.75rem', marginBottom: '4px' }}>
+                    Platforms
+                  </div>
+                  <div style={{ display: 'flex', gap: '4px', flexWrap: 'wrap' }}>
+                    {video.platforms.map((platform) => (
+                      <span key={platform} className="badge badge-info" style={{ fontSize: '0.7rem' }}>
+                        {platform}
+                      </span>
+                    ))}
+                  </div>
+                </div>
+              )}
+              
+              {/* Actions */}
+              <div style={{ display: 'flex', gap: '8px', flexWrap: 'wrap' }}>
+                <button
+                  className="btn btn-primary"
+                  style={{ flex: 1, fontSize: '0.875rem', padding: '6px 12px' }}
+                  onClick={() => {
+                    // Note: Download endpoint would need to be implemented in backend
+                    // For now, inform user where file is located
+                    showToast('Info', `Video location: results/${video.source_folder || ''}/${video.filename}`, 'info');
+                  }}
+                >
+                  Download
+                </button>
+                <button
+                  className="btn btn-secondary"
+                  style={{ fontSize: '0.875rem', padding: '6px 12px' }}
+                  onClick={() => setUploadModal({ isOpen: true, video })}
+                >
+                  Upload
+                </button>
+                <button
+                  className="btn btn-secondary"
+                  style={{ fontSize: '0.875rem', padding: '6px 12px' }}
+                  onClick={() => handleCopyLink(video)}
+                >
+                  Copy Link
+                </button>
+                <button
+                  className="btn btn-secondary"
+                  style={{
+                    fontSize: '0.875rem',
+                    padding: '6px 12px',
+                    background: 'var(--error-color)',
+                  }}
+                  onClick={() => setDeleteModal({ isOpen: true, video })}
+                >
+                  Delete
+                </button>
+              </div>
+              
+              {/* Expanded Details */}
+              {selectedVideo?.id === video.id && (
+                <div
+                  style={{
+                    marginTop: '12px',
+                    padding: '12px',
+                    background: 'var(--bg-secondary)',
+                    borderRadius: 'var(--radius-md)',
+                    fontSize: '0.875rem',
+                  }}
+                >
+                  <div style={{ marginBottom: '8px' }}>
+                    <span className="text-secondary">ID:</span> {video.id}
+                  </div>
+                  <div style={{ marginBottom: '8px' }}>
+                    <span className="text-secondary">Source Folder:</span>{' '}
+                    {video.source_folder || 'N/A'}
+                  </div>
+                  {video.caption_mode && (
+                    <div style={{ marginBottom: '8px' }}>
+                      <span className="text-secondary">Caption Mode:</span> {video.caption_mode}
+                    </div>
+                  )}
+                  {video.scheduled_time && (
+                    <div>
+                      <span className="text-secondary">Scheduled:</span>{' '}
+                      {formatDateTime(video.scheduled_time)}
+                    </div>
+                  )}
+                </div>
+              )}
+            </div>
+          ))}
+        </div>
+      )}
+      
+      {/* Delete Confirmation Modal */}
+      <Modal
+        isOpen={deleteModal.isOpen}
+        onClose={() => setDeleteModal({ isOpen: false, video: null })}
+        title="Delete Video"
+        footer={
+          <>
+            <button
+              className="btn btn-secondary"
+              onClick={() => setDeleteModal({ isOpen: false, video: null })}
+            >
+              Cancel
+            </button>
+            <button
+              className="btn btn-primary"
+              onClick={handleDelete}
+              style={{ background: 'var(--error-color)' }}
+            >
+              Delete
+            </button>
+          </>
+        }
+      >
+        <p>Are you sure you want to delete this video?</p>
+        {deleteModal.video && (
+          <p style={{ fontWeight: 600, marginTop: '8px' }}>{deleteModal.video.filename}</p>
+        )}
+        <p style={{ fontSize: '0.875rem', marginTop: '8px', color: 'var(--error-color)' }}>
+          This action cannot be undone.
+        </p>
+      </Modal>
+      
+      {/* Upload Modal */}
+      <Modal
+        isOpen={uploadModal.isOpen}
+        onClose={() => setUploadModal({ isOpen: false, video: null })}
+        title="Upload Video"
+        footer={
+          <>
+            <button
+              className="btn btn-secondary"
+              onClick={() => setUploadModal({ isOpen: false, video: null })}
+              disabled={uploading}
+            >
+              Cancel
+            </button>
+            <button
+              className="btn btn-primary"
+              onClick={handleUpload}
+              disabled={uploading}
+            >
+              {uploading ? 'Starting Upload...' : 'Start Upload'}
+            </button>
+          </>
+        }
+      >
+        {uploadModal.video && (
+          <div>
+            <p style={{ marginBottom: '16px' }}>
+              Select platforms to upload <strong>{uploadModal.video.filename}</strong> to:
+            </p>
+            
+            <div style={{ display: 'flex', flexDirection: 'column', gap: '8px' }}>
+              {Object.values(PLATFORMS).map((platform) => (
+                <label
+                  key={platform}
+                  style={{
+                    display: 'flex',
+                    alignItems: 'center',
+                    gap: '8px',
+                    padding: '8px',
+                    borderRadius: 'var(--radius-md)',
+                    background: uploadPlatforms[platform] ? 'var(--bg-hover)' : 'transparent',
+                  }}
+                >
+                  <input
+                    type="checkbox"
+                    checked={uploadPlatforms[platform]}
+                    onChange={(e) =>
+                      setUploadPlatforms((prev) => ({ ...prev, [platform]: e.target.checked }))
+                    }
+                    disabled={uploading}
+                  />
+                  <span style={{ textTransform: 'capitalize' }}>{platform}</span>
+                </label>
+              ))}
+            </div>
+          </div>
+        )}
+      </Modal>
+      
+      <ToastContainer>
+        {toasts.map((toast) => (
+          <Toast
+            key={toast.id}
+            title={toast.title}
+            message={toast.message}
+            type={toast.type}
+            onClose={() => removeToast(toast.id)}
+          />
+        ))}
+      </ToastContainer>
+    </div>
+  );
+};
+
+export default VideoLibrary;
+
