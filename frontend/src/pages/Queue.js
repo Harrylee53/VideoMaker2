@@ -21,6 +21,7 @@ const Queue = () => {
   const [toasts, setToasts] = useState([]);
 
   const tableEndRef = useRef(null);
+  const lastStatusUpdateRef = useRef(0);
 
   const { connected: wsConnected, lastMessage } = useWebSocket('/ws/status', { autoConnect: true });
 
@@ -29,10 +30,47 @@ const Queue = () => {
   }, []);
 
   useEffect(() => {
-    if (lastMessage && lastMessage.type === 'queue_update') {
+    if (!lastMessage) return;
+
+    if (lastMessage.type === 'queue_update') {
       fetchQueue();
+      return;
+    }
+
+    if (lastMessage.type === 'status_update') {
+      const now = Date.now();
+      if (now - lastStatusUpdateRef.current < 200) return;
+      lastStatusUpdateRef.current = now;
+
+      const update = lastMessage.data || {};
+      if (!update.upload_id) return;
+
+      setQueue((prev) => {
+        const hasJob = prev.some((item) => item.video_id === update.upload_id);
+        if (!hasJob) return prev;
+
+        return prev.map((item) => {
+          if (item.video_id !== update.upload_id) return item;
+          return {
+            ...item,
+            status: update.status ?? item.status,
+            progress: update.progress ?? item.progress,
+            status_message: update.message ?? item.status_message,
+          };
+        });
+      });
     }
   }, [lastMessage]);
+
+  useEffect(() => {
+    if (wsConnected) return undefined;
+
+    const interval = setInterval(() => {
+      fetchQueue();
+    }, 5000);
+
+    return () => clearInterval(interval);
+  }, [wsConnected]);
 
   const showToast = (title, message, type = 'info') => {
     const id = Date.now();
@@ -186,9 +224,17 @@ const Queue = () => {
         <h1 className="page-title">Queue</h1>
         <p className="page-description">
           Manage queued uploads and monitor progress
-          {wsConnected && (
+          {wsConnected ? (
             <span className="badge badge-success" style={{ marginLeft: '8px' }}>
               Live
+            </span>
+          ) : (
+            <span
+              className="badge badge-warning"
+              style={{ marginLeft: '8px' }}
+              title="Real-time updates disabled; falling back to polling"
+            >
+              Polling
             </span>
           )}
         </p>
@@ -341,12 +387,24 @@ const Queue = () => {
                     <td className="text-secondary" style={{ fontSize: '0.875rem' }}>
                       {item.scheduled_time ? formatDateTime(item.scheduled_time) : '—'}
                     </td>
-                    <td style={{ width: '150px' }}>
-                      {item.status === 'uploading' ? (
+                    <td style={{ width: '180px' }}>
+                      {item.status === 'completed' ? (
+                        <span className="text-secondary" style={{ fontSize: '0.875rem' }}>
+                          ✓ Complete
+                        </span>
+                      ) : item.status === 'failed' ? (
+                        <span className="text-secondary" style={{ fontSize: '0.875rem' }}>
+                          ✗ Failed
+                        </span>
+                      ) : item.status === 'cancelled' ? (
+                        <span className="text-secondary" style={{ fontSize: '0.875rem' }}>
+                          • Cancelled
+                        </span>
+                      ) : (
                         <div>
                           <div style={{ display: 'flex', justifyContent: 'space-between', fontSize: '0.75rem' }}>
-                            <span>Uploading...</span>
-                            <span>0%</span>
+                            <span>{item.status_message || item.status}</span>
+                            <span>{Math.round(item.progress || 0)}%</span>
                           </div>
                           <div
                             style={{
@@ -360,25 +418,16 @@ const Queue = () => {
                             <div
                               style={{
                                 height: '100%',
-                                width: '0%',
+                                width: `${Math.round(item.progress || 0)}%`,
                                 background: 'var(--primary-color)',
-                                animation: 'pulse 2s infinite',
+                                transition: 'width 0.2s ease',
+                                ...(Math.round(item.progress || 0) === 0
+                                  ? { animation: 'pulse 2s infinite' }
+                                  : {}),
                               }}
                             />
                           </div>
                         </div>
-                      ) : item.status === 'completed' ? (
-                        <span className="text-secondary" style={{ fontSize: '0.875rem' }}>
-                          ✓ Complete
-                        </span>
-                      ) : item.status === 'failed' ? (
-                        <span className="text-secondary" style={{ fontSize: '0.875rem' }}>
-                          ✗ Failed
-                        </span>
-                      ) : (
-                        <span className="text-secondary" style={{ fontSize: '0.875rem' }}>
-                          —
-                        </span>
                       )}
                     </td>
                     <td>

@@ -21,6 +21,8 @@ async def get_upload_queue(request: Request):
                 video_id=item.get("video_id", ""),
                 platform=item.get("platform", "unknown"),
                 status=item.get("status", "pending"),
+                progress=float(item.get("progress", 0.0) or 0.0),
+                status_message=item.get("status_message"),
                 scheduled_time=item.get("scheduled_time"),
                 retry_count=item.get("retry_count", 0),
                 last_error=item.get("last_error"),
@@ -33,7 +35,7 @@ async def get_upload_queue(request: Request):
 @router.post("/start", response_model=UploadActionResponse)
 async def start_uploads(payload: UploadStartRequest, request: Request):
     service = request.app.state.upload_service
-    result = await service.start_uploads(video_id=payload.video_id, platforms=payload.platforms)
+    result = await service.start_uploads(video_ids=payload.video_ids, platforms=payload.platforms)
     return UploadActionResponse(success=result["success"], message=result["message"])
 
 

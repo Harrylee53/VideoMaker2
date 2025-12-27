@@ -37,6 +37,16 @@ const Logs = () => {
   }, [lastMessage, paused, filterLevel]);
 
   useEffect(() => {
+    if (wsConnected) return undefined;
+
+    const interval = setInterval(() => {
+      fetchLogs();
+    }, 10000);
+
+    return () => clearInterval(interval);
+  }, [wsConnected, filterLevel]);
+
+  useEffect(() => {
     if (autoScroll && logsEndRef.current && !paused) {
       logsEndRef.current.scrollIntoView({ behavior: 'smooth' });
     }
@@ -153,9 +163,17 @@ const Logs = () => {
         <h1 className="page-title">Logs</h1>
         <p className="page-description">
           View and filter system logs
-          {wsConnected && (
+          {wsConnected ? (
             <span className="badge badge-success" style={{ marginLeft: '8px' }}>
               Live
+            </span>
+          ) : (
+            <span
+              className="badge badge-warning"
+              style={{ marginLeft: '8px' }}
+              title="Real-time log streaming disconnected; falling back to polling"
+            >
+              Polling
             </span>
           )}
           {paused && (

@@ -16,16 +16,16 @@ const Diagnostics = () => {
   const [expandedComponents, setExpandedComponents] = useState({});
   const [toasts, setToasts] = useState([]);
 
-  const { connected: wsConnected, lastMessage } = useWebSocket('/ws/status', { autoConnect: true });
+  const { connected: wsConnected, lastMessage } = useWebSocket('/ws/progress', { autoConnect: true });
 
   useEffect(() => {
     fetchSystemInfo();
   }, []);
 
   useEffect(() => {
-    if (lastMessage && lastMessage.type === 'diagnostics_progress') {
+    if (lastMessage && lastMessage.type === 'progress_update') {
       const progress = lastMessage.data;
-      if (progress.results) {
+      if (progress?.operation === 'diagnostics' && progress.results) {
         setResults(progress.results);
       }
     }
@@ -205,9 +205,17 @@ const Diagnostics = () => {
         <h1 className="page-title">Diagnostics</h1>
         <p className="page-description">
           Run system diagnostics and review results
-          {wsConnected && (
+          {wsConnected ? (
             <span className="badge badge-success" style={{ marginLeft: '8px' }}>
               Live
+            </span>
+          ) : (
+            <span
+              className="badge badge-warning"
+              style={{ marginLeft: '8px' }}
+              title="Real-time progress disconnected; diagnostics will still run"
+            >
+              Offline
             </span>
           )}
         </p>
