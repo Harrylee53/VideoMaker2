@@ -94,6 +94,7 @@ def create_app() -> Any:
     from backend.api.routes.config import router as config_router
     from backend.api.routes.diagnostics import router as diagnostics_router
     from backend.api.routes.logs import router as logs_router
+    from backend.api.routes.changelog import router as changelog_router
     from backend.api.routes.ws import router as ws_router
 
     api_v1 = APIRouter(prefix="/api/v1")
@@ -102,6 +103,7 @@ def create_app() -> Any:
     api_v1.include_router(config_router)
     api_v1.include_router(diagnostics_router)
     api_v1.include_router(logs_router)
+    api_v1.include_router(changelog_router)
 
     app.include_router(api_v1)
     app.include_router(ws_router)
@@ -115,6 +117,7 @@ def create_app() -> Any:
     from backend.services.logs_service import LogsService
     from backend.services.upload_service import UploadService
     from backend.services.video_service import VideoService
+    from backend.services.changelog_service import ChangelogService
     from backend.utils.websocket_manager import WebSocketManager
 
     app.state.video_service = VideoService()
@@ -122,6 +125,7 @@ def create_app() -> Any:
     app.state.config_service = ConfigService()
     app.state.diagnostics_service = DiagnosticsService()
     app.state.logs_service = LogsService()
+    app.state.changelog_service = ChangelogService()
     app.state.ws_manager = WebSocketManager()
 
     return app

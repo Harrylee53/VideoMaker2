@@ -1,0 +1,6 @@
+/* Global app styles */
+.app {
+  display: flex;
+  flex-direction: column;
+  height: 100vh;
+}
