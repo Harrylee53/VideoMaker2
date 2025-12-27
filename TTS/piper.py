@@ -10,12 +10,23 @@ from logging import getLogger
 
 # Import the external PiperTTS class from the parent directory
 # Using a relative import approach to avoid sys.path manipulation
-import importlib.util
-piper_tts_path = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), 'piper_tts.py')
-spec = importlib.util.spec_from_file_location("piper_tts", piper_tts_path)
-piper_tts_module = importlib.util.module_from_spec(spec)
-spec.loader.exec_module(piper_tts_module)
-ExternalPiperTTS = piper_tts_module.PiperTTS
+def _import_piper_tts():
+    """Import piper_tts module in a PyInstaller-safe way."""
+    import importlib.util
+    # Use a PyInstaller-safe method to get the base directory
+    if getattr(sys, 'frozen', False) and hasattr(sys, '_MEIPASS'):
+        base_dir = Path(sys._MEIPASS)
+    else:
+        base_dir = Path(__file__).resolve().parent.parent
+    
+    piper_tts_path = base_dir / 'piper_tts.py'
+    spec = importlib.util.spec_from_file_location("piper_tts", str(piper_tts_path))
+    piper_tts_module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(piper_tts_module)
+    return piper_tts_module.PiperTTS
+
+# Lazy import to avoid issues during PyInstaller analysis
+ExternalPiperTTS = None
 
 logger = getLogger(__name__)
 
@@ -40,6 +51,11 @@ class Piper:
         Initialize the PiperTTS instance with configuration.
         """
         try:
+            # Lazy import to avoid PyInstaller issues
+            global ExternalPiperTTS
+            if ExternalPiperTTS is None:
+                ExternalPiperTTS = _import_piper_tts()
+            
             # Get config from the settings module
             from utils import settings
             tts_config = settings.config.get("settings", {}).get("tts", {})

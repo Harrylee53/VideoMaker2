@@ -9,7 +9,8 @@ from pathlib import Path
 from PyInstaller.utils.hooks import collect_data_files, collect_submodules
 
 
-project_root = Path(__file__).resolve().parent
+# Get the project root - during build, this is the current working directory
+project_root = Path.cwd()
 
 # ---- Hidden imports ----
 hiddenimports: list[str] = []

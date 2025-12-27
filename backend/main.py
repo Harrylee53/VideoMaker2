@@ -28,7 +28,12 @@ def load_environment() -> None:
     if load_dotenv is None:
         return
 
-    env_file = Path(__file__).parent / ".env"
+    try:
+        from backend.utils.runtime import resource_path
+        env_file = resource_path("backend", ".env")
+    except ImportError:
+        env_file = Path(__file__).parent / ".env"
+    
     if env_file.exists():
         load_dotenv(env_file)
 

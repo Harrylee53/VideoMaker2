@@ -23,6 +23,13 @@ import traceback
 from functools import partial
 from typing import Dict, Any, Tuple, Optional
 
+
+def get_base_dir() -> Path:
+    """Get the base directory in a PyInstaller-safe way."""
+    if getattr(sys, 'frozen', False) and hasattr(sys, '_MEIPASS'):
+        return Path(sys._MEIPASS)
+    return Path(__file__).resolve().parent
+
 # Logger for debugging Piper executable validation
 logger = logging.getLogger(__name__)
 
@@ -167,12 +174,12 @@ except ImportError:
     print("Warning: ffmpeg-python not found. Video duration will not be displayed.")
 
 # Constants - centralized for better maintainability
-BASE_DIR = Path(__file__).resolve().parent
+BASE_DIR = get_base_dir()
 CONFIG_FILE = str(BASE_DIR / "config.toml")
 CONFIG_DIR = BASE_DIR / "config"
 VIDEO_DATA_FILE = str(BASE_DIR / "video_creation" / "data" / "videos.json")
 RESULTS_BASE_DIR = str(BASE_DIR / "results")
-BACKGROUND_VIDEOS_FILE = Path(__file__).resolve().parent / "utils" / "background_videos.json"
+BACKGROUND_VIDEOS_FILE = BASE_DIR / "utils" / "background_videos.json"
 
 # TTS Providers - kept as set for faster lookups
 TTS_PROVIDERS = {
@@ -8391,7 +8398,7 @@ Note: Page tokens have specific expiration policies."""
 
     def load_background_options(self, bg_type):
         """Load background options from JSON."""
-        json_path = Path(__file__).resolve().parent / "utils" / f"background_{bg_type}s.json"
+        json_path = get_base_dir() / "utils" / f"background_{bg_type}s.json"
         if not json_path.exists():
             messagebox.showerror("Error", f"JSON file not found: {json_path}")
             return {}
@@ -9750,7 +9757,8 @@ Note: Page tokens have specific expiration policies."""
             try:
                 import sys
                 import os
-                sys.path.insert(0, os.path.join(os.path.dirname(__file__), 'utils'))
+                base_dir = get_base_dir() if '__file__' in globals() else Path(os.path.dirname(__file__))
+                sys.path.insert(0, str(base_dir / 'utils'))
                 from utils.video_validator import validate_background_video_set
 
                 def log_to_gui(message, level="info"):
