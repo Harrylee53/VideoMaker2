@@ -18,6 +18,7 @@ export const LOG_LEVELS = {
   WARNING: 'warning',
   ERROR: 'error',
   SUCCESS: 'success',
+  DEBUG: 'debug',
 };
 
 export const THEME = {
