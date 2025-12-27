@@ -33,7 +33,7 @@ def _configure_runtime_environment() -> None:
     if is_frozen():
         frontend_dir = resource_path("frontend_build")
     else:
-        frontend_dir = Path(__file__).resolve().parent / "frontend" / "build"
+        frontend_dir = resource_path("frontend", "build")
 
     if (frontend_dir / "index.html").exists():
         os.environ.setdefault("VIDEOMAKER2_FRONTEND_DIR", str(frontend_dir))

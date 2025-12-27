@@ -5,6 +5,7 @@ Manages downloading, installing, and configuring Piper TTS voices.
 
 import os
 import json
+import sys
 import urllib.request
 import urllib.error
 import tempfile
@@ -28,7 +29,14 @@ logger = logging.getLogger(__name__)
 # Constants
 PIPER_VOICES_JSON_URL = "https://huggingface.co/rhasspy/piper-voices/resolve/main/voices.json"
 PIPER_VOICE_BASE_URL = "https://huggingface.co/rhasspy/piper-voices/resolve/main/"
-DEFAULT_MODELS_DIR = Path(__file__).parent / "piper" / "models"
+
+def _get_default_models_dir():
+    """Get the default models directory in a PyInstaller-safe way."""
+    if getattr(sys, 'frozen', False) and hasattr(sys, '_MEIPASS'):
+        return Path(sys._MEIPASS) / "piper" / "models"
+    return Path(__file__).parent / "piper" / "models"
+
+DEFAULT_MODELS_DIR = _get_default_models_dir()
 VOICE_MANIFEST_FILE = DEFAULT_MODELS_DIR / "voices_manifest.json"
 REQUEST_HEADERS = {
     'User-Agent': 'PiperVoiceManager/2.0 (Reddit Video Maker Bot)'
