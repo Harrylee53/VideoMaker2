@@ -102,9 +102,6 @@ a = Analysis(
 
 pyz = PYZ(a.pure, a.zipped_data, cipher=block_cipher)
 
-icon_path = project_root / "frontend" / "public" / "favicon.ico"
-icon = str(icon_path) if icon_path.exists() and sys.platform.startswith("win") else None
-
 exe = EXE(
     pyz,
     a.scripts,
@@ -120,5 +117,4 @@ exe = EXE(
     upx_exclude=[],
     runtime_tmpdir=None,
     console=True,
-    icon=icon,
 )
