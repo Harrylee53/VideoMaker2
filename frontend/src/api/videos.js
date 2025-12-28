@@ -6,13 +6,16 @@ export const getVideo = (id) => client.get(`/videos/${id}`);
 
 export const createVideo = (data) => client.post('/videos', data);
 
-export const createVideoFromUpload = (filename, platforms, captionMode, scheduledTime, sourceFolder) => {
+export const createVideoFromUpload = (filename, platforms, captionMode, scheduledTime, sourceFolder, title, description, tags) => {
   return client.post('/videos', {
     filename,
     platforms,
     caption_mode: captionMode,
     scheduled_time: scheduledTime,
     source_folder: sourceFolder,
+    title,
+    description,
+    tags
   });
 };
 

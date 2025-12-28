@@ -67,8 +67,24 @@ class VideoService:
                 return video
         return None
 
-    async def create_video(self, subreddit: Optional[str], post_id: Optional[str]) -> Dict[str, Any]:
+    async def create_video(self, **kwargs: Any) -> Dict[str, Any]:
+        """Create a new video entry (either from Reddit or upload)."""
+        subreddit = kwargs.get("subreddit")
+        post_id = kwargs.get("post_id")
+        filename = kwargs.get("filename")
+        
+        if filename:
+            # For uploaded videos, we might want to move them to the results directory
+            # but for now we'll just return a success response
+            return {
+                "id": f"upload_{filename}",
+                "filename": filename,
+                "status": "created",
+                "message": "Video entry created from upload"
+            }
+            
         return {
+            "id": f"gen_{post_id or 'random'}",
             "task_id": f"task_{post_id or 'random'}",
             "subreddit": subreddit,
             "post_id": post_id,

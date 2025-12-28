@@ -1,7 +1,7 @@
 import React, { useState, useEffect, useRef } from 'react';
 import { useNavigate } from 'react-router-dom';
 import { getVideos, deleteVideo, updateVideo } from '../api/videos';
-import { startUploads } from '../api/uploads';
+import { startUploads, queueUpload } from '../api/uploads';
 import { formatDateTime, formatFileSize } from '../utils/formatters';
 import { PLATFORMS, UPLOAD_STATUS } from '../utils/constants';
 import Loading from '../components/Loading';
@@ -29,6 +29,8 @@ const VideoLibrary = () => {
     [PLATFORMS.INSTAGRAM]: false,
     [PLATFORMS.TIKTOK]: false,
   });
+  const [uploadTitle, setUploadTitle] = useState('');
+  const [uploadDescription, setUploadDescription] = useState('');
   
   const showToast = (title, message, type = 'info') => {
     const id = Date.now();
@@ -43,6 +45,13 @@ const VideoLibrary = () => {
     fetchVideos();
   }, []);
   
+  useEffect(() => {
+    if (uploadModal.isOpen && uploadModal.video) {
+      setUploadTitle(uploadModal.video.filename);
+      setUploadDescription(`Uploaded from Reddit Video Maker. Subreddit: ${uploadModal.video.source_folder || 'unknown'}`);
+    }
+  }, [uploadModal.isOpen, uploadModal.video]);
+
   const fetchVideos = async () => {
     try {
       setLoading(true);
@@ -81,8 +90,17 @@ const VideoLibrary = () => {
     
     try {
       setUploading(true);
-      await startUploads([uploadModal.video.id], selectedPlatforms);
-      showToast('Success', 'Upload started successfully', 'success');
+      
+      await queueUpload({
+        video_id: uploadModal.video.id,
+        platforms: selectedPlatforms,
+        title: uploadTitle || uploadModal.video.filename,
+        description: uploadDescription,
+      });
+      
+      await startUploads();
+      
+      showToast('Success', 'Upload queued successfully', 'success');
       setUploadModal({ isOpen: false, video: null });
       fetchVideos();
     } catch (err) {
@@ -201,7 +219,7 @@ const VideoLibrary = () => {
         >
           {filteredVideos.map((video) => (
             <div key={video.id} className="card">
-              {/* Video Thumbnail/Preview */}
+              {/* Video Preview */}
               <div
                 style={{
                   width: '100%',
@@ -214,10 +232,15 @@ const VideoLibrary = () => {
                   marginBottom: '12px',
                   border: '1px solid var(--border-color)',
                   cursor: 'pointer',
+                  overflow: 'hidden'
                 }}
                 onClick={() => setSelectedVideo(selectedVideo?.id === video.id ? null : video)}
               >
-                <div className="text-secondary">📹 Video Preview</div>
+                <video
+                  src={`/results/${video.source_folder}/${video.filename}`}
+                  style={{ width: '100%', height: '100%', objectFit: 'cover' }}
+                  preload="metadata"
+                />
               </div>
               
               {/* Video Info */}
@@ -268,9 +291,10 @@ const VideoLibrary = () => {
                   className="btn btn-primary"
                   style={{ flex: 1, fontSize: '0.875rem', padding: '6px 12px' }}
                   onClick={() => {
-                    // Note: Download endpoint would need to be implemented in backend
-                    // For now, inform user where file is located
-                    showToast('Info', `Video location: results/${video.source_folder || ''}/${video.filename}`, 'info');
+                    const link = document.createElement('a');
+                    link.href = `/results/${video.source_folder}/${video.filename}`;
+                    link.download = video.filename;
+                    link.click();
                   }}
                 >
                   Download
@@ -397,10 +421,33 @@ const VideoLibrary = () => {
         {uploadModal.video && (
           <div>
             <p style={{ marginBottom: '16px' }}>
-              Select platforms to upload <strong>{uploadModal.video.filename}</strong> to:
+              Select platforms and metadata for <strong>{uploadModal.video.filename}</strong>:
             </p>
             
+            <div className="form-group">
+              <label className="form-label">Title</label>
+              <input
+                className="input"
+                type="text"
+                value={uploadTitle}
+                onChange={(e) => setUploadTitle(e.target.value)}
+                placeholder="Video title"
+              />
+            </div>
+
+            <div className="form-group">
+              <label className="form-label">Description</label>
+              <textarea
+                className="input"
+                value={uploadDescription}
+                onChange={(e) => setUploadDescription(e.target.value)}
+                placeholder="Video description"
+                rows="3"
+              />
+            </div>
+
             <div style={{ display: 'flex', flexDirection: 'column', gap: '8px' }}>
+              <label className="form-label">Target Platforms</label>
               {Object.values(PLATFORMS).map((platform) => (
                 <label
                   key={platform}

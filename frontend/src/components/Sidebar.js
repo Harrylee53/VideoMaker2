@@ -4,10 +4,12 @@ import classNames from 'classnames';
 
 const navItems = [
   { to: '/generate', label: 'Video Generation' },
-  { to: '/upload', label: 'Upload / Posting' },
+  { to: '/upload', label: 'Upload Videos' },
+  { to: '/queue', label: 'Upload Queue' },
   { to: '/config', label: 'Configuration' },
   { to: '/library', label: 'Video Library' },
-  { to: '/logs', label: 'Logs / Diagnostics' },
+  { to: '/logs', label: 'System Logs' },
+  { to: '/diagnostics', label: 'Diagnostics' },
   { to: '/settings', label: 'Settings / Profile' },
 ];
 

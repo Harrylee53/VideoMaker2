@@ -72,7 +72,7 @@ async def get_video(video_id: str, request: Request):
 @router.post("", response_model=dict)
 async def create_video(payload: VideoCreateRequest, request: Request):
     service = request.app.state.video_service
-    return await service.create_video(subreddit=payload.subreddit, post_id=payload.post_id)
+    return await service.create_video(**payload.model_dump(exclude_unset=True))
 
 
 @router.patch("/{video_id}", response_model=dict)

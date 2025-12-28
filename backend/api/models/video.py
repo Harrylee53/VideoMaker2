@@ -22,6 +22,13 @@ class VideoCreateRequest(BaseModel):
     subreddit: Optional[str] = Field(None, description="Subreddit to fetch posts from")
     post_id: Optional[str] = Field(None, description="Specific Reddit post ID")
     platforms: List[str] = Field(default_factory=list, description="Target platforms")
+    filename: Optional[str] = Field(None, description="Uploaded filename")
+    caption_mode: Optional[str] = Field(None, description="Caption mode")
+    scheduled_time: Optional[datetime] = Field(None, description="Scheduled upload time")
+    source_folder: Optional[str] = Field(None, description="Source folder")
+    title: Optional[str] = Field(None, description="Custom title")
+    description: Optional[str] = Field(None, description="Custom description")
+    tags: Optional[List[str]] = Field(None, description="Custom hashtags")
 
 
 class VideoUpdateRequest(BaseModel):

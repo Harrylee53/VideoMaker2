@@ -1,4 +1,5 @@
 import React from 'react';
+import ConfigEditor from '../components/ConfigEditor';
 
 const Config = () => {
   return (
@@ -8,14 +9,7 @@ const Config = () => {
         <p className="page-description">Configure application settings and preferences</p>
       </div>
 
-      <div className="card">
-        <div style={{ padding: '48px', textAlign: 'center' }}>
-          <div className="text-secondary">Configuration page</div>
-          <div className="text-secondary" style={{ fontSize: '0.875rem', marginTop: '8px' }}>
-            Manage your application configuration settings here
-          </div>
-        </div>
-      </div>
+      <ConfigEditor />
     </div>
   );
 };

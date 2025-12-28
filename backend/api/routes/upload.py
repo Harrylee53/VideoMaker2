@@ -4,7 +4,12 @@ from typing import List
 
 from fastapi import APIRouter, HTTPException, Request
 
-from backend.api.models.upload import UploadActionResponse, UploadQueueItem, UploadStartRequest
+from backend.api.models.upload import (
+    UploadActionResponse,
+    UploadQueueItem,
+    UploadQueueRequest,
+    UploadStartRequest,
+)
 
 router = APIRouter(prefix="/uploads", tags=["uploads"])
 
@@ -30,6 +35,20 @@ async def get_upload_queue(request: Request):
         )
 
     return items
+
+
+@router.post("/queue", response_model=UploadActionResponse)
+async def queue_upload(payload: UploadQueueRequest, request: Request):
+    service = request.app.state.upload_service
+    result = await service.queue_upload(
+        video_id=payload.video_id,
+        platforms=payload.platforms,
+        title=payload.title,
+        description=payload.description,
+        tags=payload.tags,
+        scheduled_time=payload.scheduled_time,
+    )
+    return UploadActionResponse(success=result["success"], message=result["message"])
 
 
 @router.post("/start", response_model=UploadActionResponse)

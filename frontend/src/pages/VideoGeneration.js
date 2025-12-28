@@ -5,7 +5,7 @@ import { getConfig, updateConfig } from '../api/config';
 import { useWebSocket } from '../hooks/useWebSocket';
 import { validateUrl } from '../utils/validators';
 import { formatDateTime } from '../utils/formatters';
-import { PLATFORMS } from '../utils/constants';
+import { PLATFORMS, VIDEO_LENGTHS } from '../utils/constants';
 import Loading from '../components/Loading';
 import Error from '../components/Error';
 import { Toast, ToastContainer } from '../components/Toast';
@@ -70,6 +70,7 @@ const VideoGeneration = () => {
   const [ttsEngine, setTtsEngine] = useState('googletranslate');
   const [fontFamily, setFontFamily] = useState('arial');
   const [fontSize, setFontSize] = useState(96);
+  const [videoLength, setVideoLength] = useState('medium');
   
   const [toasts, setToasts] = useState([]);
   
@@ -120,6 +121,13 @@ const VideoGeneration = () => {
       // Load font settings
       setFontFamily(bgSettings.background_thumbnail_font_family || 'arial');
       setFontSize(bgSettings.background_thumbnail_font_size || 96);
+
+      // Load video length based on storymode_max_length
+      const maxLength = configData.settings?.app?.storymode_max_length || 5000;
+      const lengthMatch = VIDEO_LENGTHS.find(l => l.max_length === maxLength);
+      if (lengthMatch) {
+        setVideoLength(lengthMatch.value);
+      }
     } catch (err) {
       console.error('Failed to load config:', err);
       showToast('Warning', 'Could not load configuration settings', 'warning');
@@ -176,8 +184,13 @@ const VideoGeneration = () => {
         
         try {
           await updateConfig('settings.background', bgSettings);
+          
+          const selectedLen = VIDEO_LENGTHS.find(l => l.value === videoLength);
+          if (selectedLen) {
+            await updateConfig('settings.app', { storymode_max_length: selectedLen.max_length });
+          }
         } catch (err) {
-          console.error('Failed to update background config:', err);
+          console.error('Failed to update config:', err);
         }
       }
       
@@ -223,13 +236,12 @@ const VideoGeneration = () => {
   const handleDownload = () => {
     if (!generatedVideo) return;
     
-    // Note: Download endpoint would need to be implemented in backend
-    // For now, we'll show a message that the video file should be in the results directory
-    showToast('Info', 'Video file location: results/' + (generatedVideo.source_folder || '') + '/' + generatedVideo.filename, 'info');
+    const link = document.createElement('a');
+    link.href = `/results/${generatedVideo.source_folder}/${generatedVideo.filename}`;
+    link.download = generatedVideo.filename;
+    link.click();
     
-    // If a download endpoint is added later, uncomment this:
-    // const downloadUrl = `/api/v1/videos/${generatedVideo.id}/download`;
-    // window.open(downloadUrl, '_blank');
+    showToast('Success', 'Download started', 'success');
   };
   
   if (configLoading) {
@@ -285,6 +297,22 @@ const VideoGeneration = () => {
                     <option value="rocket-league">Rocket League</option>
                     <option value="coffe-booth">Coffee Booth</option>
                     <option value="nature">Nature</option>
+                  </select>
+                </div>
+
+                <div className="form-group">
+                  <label className="form-label">Video Length</label>
+                  <select
+                    className="select"
+                    value={videoLength}
+                    onChange={(e) => setVideoLength(e.target.value)}
+                    disabled={loading || generationStatus === 'generating'}
+                  >
+                    {VIDEO_LENGTHS.map((len) => (
+                      <option key={len.value} value={len.value}>
+                        {len.label}
+                      </option>
+                    ))}
                   </select>
                 </div>
                 
@@ -458,7 +486,7 @@ const VideoGeneration = () => {
                 <div>{formatDateTime(generatedVideo.created_at)}</div>
               </div>
               
-              {/* Video Preview Placeholder */}
+              {/* Video Preview */}
               <div
                 style={{
                   width: '100%',
@@ -470,9 +498,16 @@ const VideoGeneration = () => {
                   justifyContent: 'center',
                   marginBottom: '16px',
                   border: '1px solid var(--border-color)',
+                  overflow: 'hidden'
                 }}
               >
-                <div className="text-secondary">Video Preview</div>
+                <video
+                  src={`/results/${generatedVideo.source_folder}/${generatedVideo.filename}`}
+                  controls
+                  style={{ width: '100%', height: '100%', objectFit: 'contain' }}
+                >
+                  Your browser does not support the video tag.
+                </video>
               </div>
               
               <div style={{ display: 'flex', gap: '12px' }}>

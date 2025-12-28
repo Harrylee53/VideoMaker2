@@ -156,6 +156,68 @@ class UploadService:
             logger.error("Error getting upload queue: %s", exc)
             return []
 
+    async def queue_upload(
+        self,
+        video_id: str,
+        platforms: List[str],
+        title: Optional[str] = None,
+        description: Optional[str] = None,
+        tags: Optional[List[str]] = None,
+        scheduled_time: Optional[datetime] = None,
+    ) -> Dict[str, Any]:
+        """Add video to the upload queue with custom metadata."""
+        workflow = self._ensure_workflow()
+        if workflow is None:
+            return {"success": False, "message": "Upload workflow not initialized"}
+
+        try:
+            # We need to resolve the video_id to a physical path.
+            # In this service architecture, we'd ideally ask VideoService.
+            # For simplicity, we'll re-implement the logic here or assume video_id
+            # contains enough info (subreddit:filename).
+            
+            from backend.services.video_service import VideoService
+            video_service = VideoService()
+            video = await video_service.get_video(video_id)
+            
+            if not video:
+                return {"success": False, "message": "Video not found"}
+            
+            source_folder = video.get("source_folder")
+            filename = video.get("filename")
+            video_path = video_service.results_dir / str(source_folder) / str(filename)
+            
+            if not video_path.exists():
+                return {"success": False, "message": "Video file not found on disk"}
+
+            upload_manager = getattr(workflow, "manager", None)
+            if upload_manager is None:
+                return {"success": False, "message": "Upload manager not available"}
+
+            queued_count = 0
+            for platform in platforms:
+                job = upload_manager.create_job(
+                    platform=platform,
+                    video_path=str(video_path),
+                    title=title or filename,
+                    description=description or f"Uploaded from Reddit Video Maker. Subreddit: {source_folder}",
+                    tags=tags or [],
+                    visibility="public", # Default
+                )
+                
+                if scheduled_time:
+                    job.schedule_time = scheduled_time
+                
+                upload_manager.queue_job(job)
+                queued_count += 1
+            
+            ws_manager.publish_queue_update()
+            return {"success": True, "message": f"Queued {queued_count} jobs for video {video_id}"}
+            
+        except Exception as exc:
+            logger.error("Error queueing upload: %s", exc)
+            return {"success": False, "message": str(exc)}
+
     async def start_uploads(
         self, video_ids: Optional[List[str]] = None, platforms: Optional[List[str]] = None
     ) -> Dict[str, Any]:

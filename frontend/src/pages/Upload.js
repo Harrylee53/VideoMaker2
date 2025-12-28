@@ -5,7 +5,7 @@ import { formatFileSize } from '../utils/formatters';
 import { validateVideoFile } from '../utils/validators';
 import { getConfig } from '../api/config';
 import { createVideoFromUpload } from '../api/videos';
-import { startUploads } from '../api/uploads';
+import { startUploads, queueUpload } from '../api/uploads';
 import { Toast, ToastContainer } from '../components/Toast';
 
 const Upload = () => {
@@ -23,6 +23,9 @@ const Upload = () => {
   const [captionMode, setCaptionMode] = useState(CAPTION_MODES[0].value);
   const [scheduledTime, setScheduledTime] = useState('');
   const [sourceFolder, setSourceFolder] = useState('');
+  const [title, setTitle] = useState('');
+  const [description, setDescription] = useState('');
+  const [hashtags, setHashtags] = useState('');
   const [loading, setLoading] = useState(false);
   const [dragOver, setDragOver] = useState(false);
   const [toasts, setToasts] = useState([]);
@@ -126,24 +129,37 @@ const Upload = () => {
       setLoading(true);
       const videoIds = [];
 
-      // Create video entries for each file
+      // Create video entries and queue them for each file
       for (const file of files) {
-        const response = await createVideoFromUpload(
+        const createResponse = await createVideoFromUpload(
           file.name,
           platformList,
           captionMode,
           scheduledTime || null,
-          sourceFolder || ''
+          sourceFolder || '',
+          title,
+          description,
+          hashtags.split(',').map(tag => tag.trim()).filter(tag => tag)
         );
         
-        if (response.data?.id) {
-          videoIds.push(response.data.id);
+        const videoId = createResponse.data?.id;
+        if (videoId) {
+          // Queue for upload with custom metadata
+          await queueUpload({
+            video_id: videoId,
+            platforms: platformList,
+            title: title || file.name,
+            description: description,
+            tags: hashtags.split(',').map(tag => tag.trim()).filter(tag => tag),
+            scheduled_time: scheduledTime || null
+          });
+          videoIds.push(videoId);
         }
       }
 
-      // Start uploads
+      // Start upload workers
       if (videoIds.length > 0) {
-        await startUploads(videoIds, platformList);
+        await startUploads();
         showToast('Success', `${files.length} video(s) added to queue`, 'success');
         
         // Reset form
@@ -277,6 +293,43 @@ const Upload = () => {
 
           <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(260px, 1fr))', gap: '16px' }}>
             <div>
+              <div className="form-group">
+                <label className="form-label">Title</label>
+                <input
+                  className="input"
+                  type="text"
+                  placeholder="Video title"
+                  value={title}
+                  onChange={(e) => setTitle(e.target.value)}
+                  disabled={loading}
+                />
+              </div>
+
+              <div className="form-group">
+                <label className="form-label">Description / Caption</label>
+                <textarea
+                  className="input"
+                  rows="3"
+                  placeholder="Video description"
+                  value={description}
+                  onChange={(e) => setDescription(e.target.value)}
+                  disabled={loading}
+                  style={{ resize: 'vertical' }}
+                />
+              </div>
+
+              <div className="form-group">
+                <label className="form-label">Hashtags (comma separated)</label>
+                <input
+                  className="input"
+                  type="text"
+                  placeholder="reddit, storytime, fyp"
+                  value={hashtags}
+                  onChange={(e) => setHashtags(e.target.value)}
+                  disabled={loading}
+                />
+              </div>
+
               <div className="form-group">
                 <label className="form-label">Target Platforms</label>
                 {Object.values(PLATFORMS).map((p) => (

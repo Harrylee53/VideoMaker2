@@ -136,6 +136,22 @@ def create_app() -> Any:
             name="backend-static",
         )
 
+    # Mount results directory to serve generated videos
+    results_dir = os.getenv("VIDEOMAKER2_RESULTS_DIR")
+    if results_dir:
+        results_path = Path(results_dir).expanduser().resolve()
+    else:
+        results_path = (Path.cwd() / "results").resolve()
+    
+    if not results_path.exists():
+        results_path.mkdir(parents=True, exist_ok=True)
+        
+    app.mount(
+        "/results",
+        StaticFiles(directory=str(results_path)),
+        name="results",
+    )
+
     frontend_dir = resolve_frontend_dir()
     if frontend_dir is not None:
         app.mount(

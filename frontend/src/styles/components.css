@@ -189,3 +189,9 @@
   color: var(--text-secondary);
   font-size: 0.875rem;
 }
+
+@keyframes pulse {
+  0% { opacity: 1; }
+  50% { opacity: 0.5; }
+  100% { opacity: 1; }
+}

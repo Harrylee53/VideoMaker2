@@ -25,6 +25,16 @@ class UploadStartRequest(BaseModel):
     platforms: Optional[list[str]] = Field(None, description="Optional platform list")
 
 
+class UploadQueueRequest(BaseModel):
+    """Request to queue a video for upload with custom metadata."""
+    video_id: str = Field(..., description="ID of the video to upload")
+    platforms: list[str] = Field(..., description="Target platforms")
+    title: Optional[str] = Field(None, description="Custom title")
+    description: Optional[str] = Field(None, description="Custom description/caption")
+    tags: Optional[list[str]] = Field(None, description="Custom hashtags")
+    scheduled_time: Optional[datetime] = Field(None, description="Optional scheduled time")
+
+
 class UploadActionResponse(BaseModel):
     """Response for upload actions."""
     success: bool

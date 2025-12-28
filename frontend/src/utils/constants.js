@@ -32,3 +32,10 @@ export const CAPTION_MODES = [
   { value: 'burn', label: 'Burned-In Captions' },
   { value: 'auto', label: 'Auto-Generated' },
 ];
+
+export const VIDEO_LENGTHS = [
+  { value: 'short', label: 'Short (~60s)', max_length: 1000 },
+  { value: 'medium', label: 'Medium (~3m)', max_length: 2500 },
+  { value: 'long', label: 'Long (~10m)', max_length: 5000 },
+  { value: 'full', label: 'Full Story', max_length: 10000 },
+];
