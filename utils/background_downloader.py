@@ -177,7 +177,7 @@ def derive_filename(url: str, default_ext: str = '.mp4') -> str:
     return filename
 
 
-def _download_direct_file(url: str, temp_file: Path, headers: Dict[str, str]) -> None:
+def _download_direct_file(url: str, temp_file: Path, headers: Dict[str, str], progress_callback: Optional[Callable[[int, int], None]] = None) -> None:
     """
     Download a file directly via HTTP(S).
     
@@ -185,6 +185,7 @@ def _download_direct_file(url: str, temp_file: Path, headers: Dict[str, str]) ->
         url: URL to download
         temp_file: Path to save the file
         headers: HTTP headers to use
+        progress_callback: Optional callback for progress updates
         
     Raises:
         DownloadFailedError: If download fails
@@ -208,12 +209,13 @@ def _download_direct_file(url: str, temp_file: Path, headers: Dict[str, str]) ->
             
             # Check file size
             content_length = response.headers.get('content-length')
+            total_size = 0
             if content_length:
-                file_size = int(content_length)
-                if file_size > MAX_FILE_SIZE:
-                    raise FileTooLargeError(f"File size ({file_size} bytes) exceeds maximum allowed size ({MAX_FILE_SIZE} bytes)")
-                if file_size < MIN_FILE_SIZE:
-                    raise ValidationError(f"File size ({file_size} bytes) is too small (minimum: {MIN_FILE_SIZE} bytes)")
+                total_size = int(content_length)
+                if total_size > MAX_FILE_SIZE:
+                    raise FileTooLargeError(f"File size ({total_size} bytes) exceeds maximum allowed size ({MAX_FILE_SIZE} bytes)")
+                if total_size < MIN_FILE_SIZE:
+                    raise ValidationError(f"File size ({total_size} bytes) is too small (minimum: {MIN_FILE_SIZE} bytes)")
                     
             # Write to temp file
             total_downloaded = 0
@@ -222,6 +224,9 @@ def _download_direct_file(url: str, temp_file: Path, headers: Dict[str, str]) ->
                     if chunk:
                         f.write(chunk)
                         total_downloaded += len(chunk)
+                        
+                        if progress_callback:
+                            progress_callback(total_downloaded, total_size or total_downloaded)
                         
                         # Progress logging for large files
                         if total_downloaded % (50 * 1024 * 1024) == 0:  # Every 50MB
@@ -239,13 +244,14 @@ def _download_direct_file(url: str, temp_file: Path, headers: Dict[str, str]) ->
         raise DownloadFailedError(f"Download failed: {str(e)}")
 
 
-def _download_youtube_video(url: str, temp_file: Path) -> None:
+def _download_youtube_video(url: str, temp_file: Path, progress_callback: Optional[Callable[[int, int], None]] = None) -> None:
     """
     Download a video from YouTube using yt-dlp.
     
     Args:
         url: YouTube URL
         temp_file: Path to save the file
+        progress_callback: Optional callback for progress updates
         
     Raises:
         DownloadFailedError: If download fails
@@ -261,12 +267,20 @@ def _download_youtube_video(url: str, temp_file: Path) -> None:
     try:
         print_substep(f"Starting YouTube download from {url}")
         
+        def ydl_progress_hook(d):
+            if d['status'] == 'downloading':
+                downloaded = d.get('downloaded_bytes', 0)
+                total = d.get('total_bytes') or d.get('total_bytes_estimate', 0)
+                if progress_callback:
+                    progress_callback(downloaded, total)
+
         ydl_opts = {
             'outtmpl': str(temp_file),
             'format': 'bestvideo[ext=mp4]+bestaudio[ext=m4a]/best[ext=mp4]/best',
             'noplaylist': True,
             'quiet': True,
             'no_warnings': True,
+            'progress_hooks': [ydl_progress_hook],
         }
         
         with yt_dlp.YoutubeDL(ydl_opts) as ydl:
@@ -283,7 +297,8 @@ def _download_youtube_video(url: str, temp_file: Path) -> None:
 
 def download_background_asset(url: str, 
                             library_path: str = None,
-                            force_overwrite: bool = False) -> Tuple[Path, str]:
+                            force_overwrite: bool = False,
+                            progress_callback: Optional[Callable[[int, int], None]] = None) -> Tuple[Path, str]:
     """
     Download a background asset from a URL.
     
@@ -291,6 +306,7 @@ def download_background_asset(url: str,
         url: URL to download
         library_path: Optional library path (defaults to assets/backgrounds/library/raw/)
         force_overwrite: Whether to overwrite existing files
+        progress_callback: Optional callback for progress updates
         
     Returns:
         Tuple of (final_path, content_type)
@@ -341,12 +357,12 @@ def download_background_asset(url: str,
             # Choose download method
             parsed = urlparse(url)
             if 'youtube.com' in parsed.netloc or 'youtu.be' in parsed.netloc:
-                _download_youtube_video(url, temp_file)
+                _download_youtube_video(url, temp_file, progress_callback)
             else:
                 headers = {
                     'User-Agent': 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/91.0.4472.124 Safari/537.36'
                 }
-                _download_direct_file(url, temp_file, headers)
+                _download_direct_file(url, temp_file, headers, progress_callback)
                 
             # Validate downloaded file
             if not temp_file.exists():

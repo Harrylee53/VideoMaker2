@@ -102,7 +102,11 @@ def create_app() -> Any:
     from backend.api.routes.changelog import router as changelog_router
     from backend.api.routes.system import router as system_router
     from backend.api.routes.ws import router as ws_router
-    from backend.api.routes.system import router as system_router
+    from backend.api.routes.backgrounds import router as backgrounds_router
+    from backend.api.routes.tts import router as tts_router
+    from backend.api.routes.compilation import router as compilation_router
+    from backend.api.routes.music import router as music_router
+    from backend.api.routes.subreddit import router as subreddit_router
 
     api_v1 = APIRouter(prefix="/api/v1")
     api_v1.include_router(videos_router)
@@ -112,6 +116,11 @@ def create_app() -> Any:
     api_v1.include_router(logs_router)
     api_v1.include_router(changelog_router)
     api_v1.include_router(system_router)
+    api_v1.include_router(backgrounds_router)
+    api_v1.include_router(tts_router)
+    api_v1.include_router(compilation_router)
+    api_v1.include_router(music_router)
+    api_v1.include_router(subreddit_router)
 
     app.include_router(api_v1)
     app.include_router(ws_router)
@@ -133,6 +142,15 @@ def create_app() -> Any:
 
     backend_static_dir = resolve_backend_static_dir()
     if backend_static_dir is not None:
+        # Create previews dir if it doesn't exist
+        previews_dir = Path(backend_static_dir) / "previews"
+        previews_dir.mkdir(parents=True, exist_ok=True)
+        
+        app.mount(
+            "/static",
+            StaticFiles(directory=str(backend_static_dir)),
+            name="static",
+        )
         app.mount(
             "/backend-static",
             StaticFiles(directory=str(backend_static_dir)),
@@ -175,12 +193,22 @@ def create_app() -> Any:
     from backend.services.upload_service import UploadService
     from backend.services.video_service import VideoService
     from backend.services.changelog_service import ChangelogService
+    from backend.services.background_service import BackgroundService
+    from backend.services.tts_service import TTSService
+    from backend.services.compilation_service import CompilationService
+    from backend.services.music_service import MusicService
+    from backend.services.subreddit_service import SubredditService
     from backend.utils.websocket_manager import manager as ws_manager
 
     app.state.video_service = VideoService()
     app.state.upload_service = UploadService()
     app.state.config_service = ConfigService()
     app.state.diagnostics_service = DiagnosticsService()
+    app.state.background_service = BackgroundService()
+    app.state.tts_service = TTSService()
+    app.state.compilation_service = CompilationService()
+    app.state.music_service = MusicService()
+    app.state.subreddit_service = SubredditService()
 
     logs_service = LogsService()
     app.state.logs_service = logs_service
