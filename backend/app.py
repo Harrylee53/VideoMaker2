@@ -102,6 +102,7 @@ def create_app() -> Any:
     from backend.api.routes.changelog import router as changelog_router
     from backend.api.routes.system import router as system_router
     from backend.api.routes.ws import router as ws_router
+    from backend.api.routes.system import router as system_router
 
     api_v1 = APIRouter(prefix="/api/v1")
     api_v1.include_router(videos_router)

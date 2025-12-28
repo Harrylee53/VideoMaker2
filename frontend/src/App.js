@@ -11,6 +11,9 @@ import Settings from './pages/Settings';
 import Logs from './pages/Logs';
 import Changelog from './pages/Changelog';
 import Diagnostics from './pages/Diagnostics';
+import BackgroundVideos from './pages/BackgroundVideos';
+import MusicManagement from './pages/MusicManagement';
+import Compilation from './pages/Compilation';
 import NotFound from './pages/NotFound';
 import { useTheme } from './hooks/useTheme';
 import './App.css';
@@ -31,6 +34,9 @@ const App = () => {
           <Route path="/library" element={<VideoLibrary />} />
           <Route path="/upload" element={<Upload />} />
           <Route path="/config" element={<Config />} />
+          <Route path="/backgrounds" element={<BackgroundVideos />} />
+          <Route path="/music" element={<MusicManagement />} />
+          <Route path="/compilation" element={<Compilation />} />
           <Route path="/queue" element={<Queue />} />
           <Route path="/settings" element={<Settings />} />
           <Route path="/logs" element={<Logs />} />

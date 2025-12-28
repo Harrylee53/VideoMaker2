@@ -1,5 +1,5 @@
 import React from 'react';
-import ConfigEditor from '../components/ConfigEditor';
+import ComprehensiveConfigEditor from '../components/ConfigEditorComprehensive';
 
 const Config = () => {
   return (
@@ -9,10 +9,9 @@ const Config = () => {
         <p className="page-description">Configure application settings and preferences</p>
       </div>
 
-      <ConfigEditor />
+      <ComprehensiveConfigEditor />
     </div>
   );
 };
 
 export default Config;
-
