@@ -41,3 +41,16 @@ class VideoUpdateRequest(BaseModel):
 class VideoGenerateRequest(BaseModel):
     """Request to trigger video generation."""
     force_rerender: bool = Field(default=False, description="Force re-render existing video")
+    subreddit: Optional[str] = None
+    post_id: Optional[str] = None
+    times_to_run: int = 1
+
+
+class VideoGenerationJob(BaseModel):
+    job_id: str
+    status: str
+    progress: float
+    current: int
+    total: int
+    message: str
+    error: Optional[str] = None

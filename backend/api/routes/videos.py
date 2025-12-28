@@ -116,4 +116,10 @@ async def delete_video(video_id: str, request: Request):
 @router.post("/{video_id}/generate", response_model=dict)
 async def generate_video(video_id: str, payload: VideoGenerateRequest, request: Request):
     service = request.app.state.video_service
-    return await service.generate_video(video_id=video_id, force_rerender=payload.force_rerender)
+    return await service.generate_video(
+        video_id=video_id,
+        force_rerender=payload.force_rerender,
+        subreddit=payload.subreddit,
+        post_id=payload.post_id,
+        times_to_run=payload.times_to_run
+    )
