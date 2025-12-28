@@ -5,7 +5,7 @@ import Dashboard from './pages/Dashboard';
 import VideoGeneration from './pages/VideoGeneration';
 import VideoLibrary from './pages/VideoLibrary';
 import Upload from './pages/Upload';
-import Config from './pages/Config';
+import Configuration from './pages/Configuration';
 import Queue from './pages/Queue';
 import Settings from './pages/Settings';
 import Logs from './pages/Logs';
@@ -33,7 +33,7 @@ const App = () => {
           <Route path="/generate" element={<VideoGeneration />} />
           <Route path="/library" element={<VideoLibrary />} />
           <Route path="/upload" element={<Upload />} />
-          <Route path="/config" element={<Config />} />
+          <Route path="/config" element={<Configuration />} />
           <Route path="/backgrounds" element={<BackgroundVideos />} />
           <Route path="/music" element={<MusicManagement />} />
           <Route path="/compilation" element={<Compilation />} />

@@ -243,6 +243,18 @@ class ConfigService:
         shutil.copy2(profile_path, self.config_path)
         return {"success": True, "profile": name}
 
+    async def delete_profile(self, name: str) -> Dict[str, Any]:
+        """Delete a config profile."""
+        profile_path = self.config_path.parent / "profiles" / f"{name}.toml"
+        if not profile_path.exists():
+            return {"success": False, "message": f"Profile '{name}' not found"}
+        
+        try:
+            profile_path.unlink()
+            return {"success": True, "profile": name}
+        except Exception as e:
+            return {"success": False, "message": str(e)}
+
     async def export_config(self) -> str:
         """Return the raw config.toml content for export."""
         if not self.config_path.exists():

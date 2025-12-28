@@ -26,6 +26,13 @@ async def set_platform_credentials(platform: str, payload: CredentialSetRequest,
     return await service.set_credentials(platform, payload.credentials)
 
 
+@router.get("/credentials")
+async def get_credentials_status(request: Request):
+    service = request.app.state.config_service
+    config = await service.get_config()
+    return {"credentials_configured": config.get("credentials_configured", {})}
+
+
 @router.get("/config/sections")
 async def list_config_sections(request: Request):
     service = request.app.state.config_service
@@ -74,6 +81,12 @@ async def save_profile(name: str, request: Request):
 async def load_profile(name: str, request: Request):
     service = request.app.state.config_service
     return await service.load_profile(name)
+
+
+@router.delete("/config/profiles/{name}")
+async def delete_profile(name: str, request: Request):
+    service = request.app.state.config_service
+    return await service.delete_profile(name)
 
 
 @router.post("/config/export")
