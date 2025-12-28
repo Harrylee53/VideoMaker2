@@ -127,6 +127,9 @@ const VideoGeneration = () => {
       const lengthMatch = VIDEO_LENGTHS.find(l => l.max_length === maxLength);
       if (lengthMatch) {
         setVideoLength(lengthMatch.value);
+      } else {
+        console.warn(`No VIDEO_LENGTHS match for max_length=${maxLength}, using default 'long'`);
+        setVideoLength('long');
       }
     } catch (err) {
       console.error('Failed to load config:', err);

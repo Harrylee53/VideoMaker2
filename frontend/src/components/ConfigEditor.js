@@ -1,4 +1,4 @@
-import React, { useState, useEffect } from 'react';
+import React, { useCallback, useRef, useState, useEffect } from 'react';
 import { getConfig, updateConfig } from '../api/config';
 import Loading from './Loading';
 import { Toast, ToastContainer } from './Toast';
@@ -19,15 +19,22 @@ const ConfigSection = ({ title, children, onSave, loading }) => (
   </div>
 );
 
+const parseNumber = (value, fallback = 0) => {
+  const parsed = Number(value);
+  return isNaN(parsed) || value === '' ? fallback : parsed;
+};
+
 const ConfigEditor = () => {
   const [config, setConfig] = useState(null);
   const [loading, setLoading] = useState(true);
-  const [saving, setSaving] = useState(false);
+  const [loadError, setLoadError] = useState(false);
+  const [savingBySection, setSavingBySection] = useState({});
   const [toasts, setToasts] = useState([]);
   const [activeTab, setActiveTab] = useState('app');
+  const toastIdCounter = useRef(0);
 
   const showToast = (title, message, type = 'info') => {
-    const id = Date.now();
+    const id = `toast-${toastIdCounter.current++}`;
     setToasts((prev) => [...prev, { id, title, message, type }]);
   };
 
@@ -35,28 +42,30 @@ const ConfigEditor = () => {
     setToasts((prev) => prev.filter((t) => t.id !== id));
   };
 
-  useEffect(() => {
-    loadConfig();
-  }, []);
-
-  const loadConfig = async () => {
+  const loadConfig = useCallback(async () => {
     try {
       setLoading(true);
+      setLoadError(false);
       const response = await getConfig();
       setConfig(response.data.settings);
     } catch (err) {
       console.error('Failed to load config:', err);
+      setLoadError(true);
       showToast('Error', 'Failed to load configuration', 'error');
     } finally {
       setLoading(false);
     }
-  };
+  }, []);
+
+  useEffect(() => {
+    loadConfig();
+  }, [loadConfig]);
 
   const handleUpdate = (section, key, value) => {
     setConfig((prev) => ({
       ...prev,
       [section]: {
-        ...prev[section],
+        ...(prev[section] || {}),
         [key]: value,
       },
     }));
@@ -64,19 +73,29 @@ const ConfigEditor = () => {
 
   const handleSaveSection = async (section) => {
     try {
-      setSaving(true);
+      setSavingBySection((prev) => ({ ...prev, [section]: true }));
       await updateConfig(section, config[section]);
       showToast('Success', `Section ${section} updated successfully`, 'success');
     } catch (err) {
       console.error(`Failed to update ${section}:`, err);
       showToast('Error', `Failed to update ${section}`, 'error');
     } finally {
-      setSaving(false);
+      setSavingBySection((prev) => ({ ...prev, [section]: false }));
     }
   };
 
   if (loading) return <Loading message="Loading configuration..." />;
-  if (!config) return <div className="card">Failed to load configuration</div>;
+  if (loadError) {
+    return (
+      <div className="card">
+        <p>Failed to load configuration</p>
+        <button className="btn btn-primary" onClick={loadConfig}>
+          Retry
+        </button>
+      </div>
+    );
+  }
+  if (!config) return <div className="card">No configuration data</div>;
 
   const tabs = [
     { id: 'app', label: 'App Settings' },
@@ -109,7 +128,7 @@ const ConfigEditor = () => {
       </div>
 
       {activeTab === 'app' && (
-        <ConfigSection title="App Settings" onSave={() => handleSaveSection('app')} loading={saving}>
+        <ConfigSection title="App Settings" onSave={() => handleSaveSection('app')} loading={!!savingBySection.app}>
           <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(240px, 1fr))', gap: '16px' }}>
             <div className="form-group">
               <label className="form-label">Theme</label>
@@ -138,7 +157,7 @@ const ConfigEditor = () => {
                 className="input" 
                 type="number" 
                 value={config.app?.times_to_run || 1} 
-                onChange={(e) => handleUpdate('app', 'times_to_run', parseInt(e.target.value))}
+                onChange={(e) => handleUpdate('app', 'times_to_run', parseNumber(e.target.value, 1))}
               />
             </div>
             <div className="form-group">
@@ -147,7 +166,7 @@ const ConfigEditor = () => {
                 className="input" 
                 type="number" 
                 value={config.app?.storymode_max_length || 5000} 
-                onChange={(e) => handleUpdate('app', 'storymode_max_length', parseInt(e.target.value))}
+                onChange={(e) => handleUpdate('app', 'storymode_max_length', parseNumber(e.target.value, 5000))}
               />
             </div>
           </div>
@@ -165,7 +184,7 @@ const ConfigEditor = () => {
       )}
 
       {activeTab === 'reddit' && (
-        <ConfigSection title="Reddit Settings" onSave={() => handleSaveSection('reddit')} loading={saving}>
+        <ConfigSection title="Reddit Settings" onSave={() => handleSaveSection('reddit')} loading={!!savingBySection.reddit}>
           <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(240px, 1fr))', gap: '16px' }}>
             <div className="form-group">
               <label className="form-label">Default Subreddit</label>
@@ -182,7 +201,7 @@ const ConfigEditor = () => {
                 className="input" 
                 type="number" 
                 value={config.reddit?.min_comments || 20} 
-                onChange={(e) => handleUpdate('reddit', 'min_comments', parseInt(e.target.value))}
+                onChange={(e) => handleUpdate('reddit', 'min_comments', parseNumber(e.target.value, 20))}
               />
             </div>
             <div className="form-group">
@@ -191,7 +210,7 @@ const ConfigEditor = () => {
                 className="input" 
                 type="number" 
                 value={config.reddit?.max_comment_length || 500} 
-                onChange={(e) => handleUpdate('reddit', 'max_comment_length', parseInt(e.target.value))}
+                onChange={(e) => handleUpdate('reddit', 'max_comment_length', parseNumber(e.target.value, 500))}
               />
             </div>
           </div>
@@ -199,7 +218,7 @@ const ConfigEditor = () => {
       )}
 
       {activeTab === 'tts' && (
-        <ConfigSection title="TTS Settings" onSave={() => handleSaveSection('tts')} loading={saving}>
+        <ConfigSection title="TTS Settings" onSave={() => handleSaveSection('tts')} loading={!!savingBySection.tts}>
           <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(240px, 1fr))', gap: '16px' }}>
             <div className="form-group">
               <label className="form-label">Voice Choice</label>
@@ -230,7 +249,7 @@ const ConfigEditor = () => {
                 className="input" 
                 type="number" 
                 value={config.tts?.max_workers || 4} 
-                onChange={(e) => handleUpdate('tts', 'max_workers', parseInt(e.target.value))}
+                onChange={(e) => handleUpdate('tts', 'max_workers', parseNumber(e.target.value, 4))}
               />
             </div>
           </div>
@@ -248,7 +267,7 @@ const ConfigEditor = () => {
       )}
 
       {activeTab === 'background' && (
-        <ConfigSection title="Background Settings" onSave={() => handleSaveSection('background')} loading={saving}>
+        <ConfigSection title="Background Settings" onSave={() => handleSaveSection('background')} loading={!!savingBySection.background}>
           <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(240px, 1fr))', gap: '16px' }}>
             <div className="form-group">
               <label className="form-label">Background Video</label>
@@ -277,7 +296,7 @@ const ConfigEditor = () => {
                 min="0" 
                 max="1" 
                 value={config.background?.background_audio_volume || 0.15} 
-                onChange={(e) => handleUpdate('background', 'background_audio_volume', parseFloat(e.target.value))}
+                onChange={(e) => handleUpdate('background', 'background_audio_volume', parseNumber(e.target.value, 0.15))}
               />
             </div>
           </div>
@@ -285,7 +304,7 @@ const ConfigEditor = () => {
       )}
 
       {activeTab === 'upload' && (
-        <ConfigSection title="Upload Settings" onSave={() => handleSaveSection('upload')} loading={saving}>
+        <ConfigSection title="Upload Settings" onSave={() => handleSaveSection('upload')} loading={!!savingBySection.upload}>
           <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(240px, 1fr))', gap: '16px' }}>
             <div className="form-group">
               <label className="form-label">Visibility</label>

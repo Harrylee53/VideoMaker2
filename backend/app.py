@@ -100,6 +100,7 @@ def create_app() -> Any:
     from backend.api.routes.diagnostics import router as diagnostics_router
     from backend.api.routes.logs import router as logs_router
     from backend.api.routes.changelog import router as changelog_router
+    from backend.api.routes.system import router as system_router
     from backend.api.routes.ws import router as ws_router
 
     api_v1 = APIRouter(prefix="/api/v1")
@@ -109,6 +110,7 @@ def create_app() -> Any:
     api_v1.include_router(diagnostics_router)
     api_v1.include_router(logs_router)
     api_v1.include_router(changelog_router)
+    api_v1.include_router(system_router)
 
     app.include_router(api_v1)
     app.include_router(ws_router)
@@ -143,14 +145,20 @@ def create_app() -> Any:
     else:
         results_path = (Path.cwd() / "results").resolve()
     
-    if not results_path.exists():
-        results_path.mkdir(parents=True, exist_ok=True)
+    try:
+        if not results_path.exists():
+            results_path.mkdir(parents=True, exist_ok=True)
+            logger.info(f"Created results directory: {results_path}")
         
-    app.mount(
-        "/results",
-        StaticFiles(directory=str(results_path)),
-        name="results",
-    )
+        app.mount(
+            "/results",
+            StaticFiles(directory=str(results_path)),
+            name="results",
+        )
+        logger.info(f"Mounted results directory: {results_path}")
+    except Exception as exc:
+        logger.error(f"Failed to mount results directory: {exc}")
+        # Continue without mounting - graceful degradation
 
     frontend_dir = resolve_frontend_dir()
     if frontend_dir is not None:

@@ -9,6 +9,7 @@ from __future__ import annotations
 
 import logging
 import sys
+from datetime import datetime
 from typing import Any, Dict, List, Optional
 
 from backend.utils.runtime import app_root
@@ -185,6 +186,10 @@ class UploadService:
             
             source_folder = video.get("source_folder")
             filename = video.get("filename")
+            
+            if not source_folder or not filename:
+                return {"success": False, "message": "Video metadata incomplete: missing source_folder or filename"}
+            
             video_path = video_service.results_dir / str(source_folder) / str(filename)
             
             if not video_path.exists():
@@ -194,6 +199,9 @@ class UploadService:
             if upload_manager is None:
                 return {"success": False, "message": "Upload manager not available"}
 
+            if not platforms:
+                return {"success": False, "message": "No platforms specified"}
+
             queued_count = 0
             for platform in platforms:
                 job = upload_manager.create_job(
@@ -202,7 +210,7 @@ class UploadService:
                     title=title or filename,
                     description=description or f"Uploaded from Reddit Video Maker. Subreddit: {source_folder}",
                     tags=tags or [],
-                    visibility="public", # Default
+                    visibility="public",  # Default
                 )
                 
                 if scheduled_time:

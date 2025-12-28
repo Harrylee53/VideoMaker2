@@ -8,6 +8,19 @@ import { createVideoFromUpload } from '../api/videos';
 import { startUploads, queueUpload } from '../api/uploads';
 import { Toast, ToastContainer } from '../components/Toast';
 
+// Helper: Parse hashtags from comma-separated string
+const parseHashtags = (hashtagString) => {
+  return hashtagString
+    .split(',')
+    .map(tag => tag.trim())
+    .filter(tag => tag);
+};
+
+// Helper: Normalize title (remove extra whitespace)
+const normalizeTitle = (title) => {
+  return title.trim().replace(/\s+/g, ' ');
+};
+
 const Upload = () => {
   const navigate = useNavigate();
   const fileInputRef = useRef(null);
@@ -131,26 +144,29 @@ const Upload = () => {
 
       // Create video entries and queue them for each file
       for (const file of files) {
-        const createResponse = await createVideoFromUpload(
-          file.name,
-          platformList,
+        const parsedTags = parseHashtags(hashtags);
+        const normalizedTitle = title ? normalizeTitle(title) : '';
+
+        const createResponse = await createVideoFromUpload({
+          filename: file.name,
+          platforms: platformList,
           captionMode,
-          scheduledTime || null,
-          sourceFolder || '',
-          title,
+          scheduledTime: scheduledTime || null,
+          sourceFolder: sourceFolder || '',
+          title: normalizedTitle,
           description,
-          hashtags.split(',').map(tag => tag.trim()).filter(tag => tag)
-        );
-        
+          tags: parsedTags,
+        });
+
         const videoId = createResponse.data?.id;
         if (videoId) {
           // Queue for upload with custom metadata
           await queueUpload({
             video_id: videoId,
             platforms: platformList,
-            title: title || file.name,
-            description: description,
-            tags: hashtags.split(',').map(tag => tag.trim()).filter(tag => tag),
+            title: normalizedTitle || file.name,
+            description,
+            tags: parsedTags,
             scheduled_time: scheduledTime || null
           });
           videoIds.push(videoId);
@@ -161,12 +177,15 @@ const Upload = () => {
       if (videoIds.length > 0) {
         await startUploads();
         showToast('Success', `${files.length} video(s) added to queue`, 'success');
-        
-        // Reset form
+
+        // Reset form completely
         setFiles([]);
         setScheduledTime('');
         setSourceFolder('');
-        
+        setTitle('');
+        setDescription('');
+        setHashtags('');
+
         // Navigate to queue after a short delay
         setTimeout(() => {
           navigate('/queue');

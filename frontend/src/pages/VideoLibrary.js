@@ -1,4 +1,4 @@
-import React, { useState, useEffect, useRef } from 'react';
+import React, { useState, useEffect, useRef, useCallback } from 'react';
 import { useNavigate } from 'react-router-dom';
 import { getVideos, deleteVideo, updateVideo } from '../api/videos';
 import { startUploads, queueUpload } from '../api/uploads';
@@ -8,6 +8,23 @@ import Loading from '../components/Loading';
 import Error from '../components/Error';
 import Modal from '../components/Modal';
 import { Toast, ToastContainer } from '../components/Toast';
+
+// Validate video path components for security
+const isValidPathComponent = (component) => {
+  if (!component || typeof component !== 'string') return false;
+  // Reject path traversal attempts
+  if (component.includes('..') || component.includes('/') || component.includes('\\')) {
+    return false;
+  }
+  return true;
+};
+
+const getSafeResultsUrl = (sourceFolder, filename) => {
+  if (!isValidPathComponent(sourceFolder) || !isValidPathComponent(filename)) {
+    return null;
+  }
+  return `/results/${encodeURIComponent(sourceFolder)}/${encodeURIComponent(filename)}`;
+};
 
 const VideoLibrary = () => {
   const navigate = useNavigate();
@@ -21,6 +38,9 @@ const VideoLibrary = () => {
   const [uploadModal, setUploadModal] = useState({ isOpen: false, video: null });
   const [uploading, setUploading] = useState(false);
   const [toasts, setToasts] = useState([]);
+  const [videoErrors, setVideoErrors] = useState({}); // Track video load errors
+  const [visibleVideos, setVisibleVideos] = useState({}); // Track which videos are visible for lazy loading
+  const observerRef = useRef(null);
   
   // Upload form state
   const [uploadPlatforms, setUploadPlatforms] = useState({
@@ -51,6 +71,31 @@ const VideoLibrary = () => {
       setUploadDescription(`Uploaded from Reddit Video Maker. Subreddit: ${uploadModal.video.source_folder || 'unknown'}`);
     }
   }, [uploadModal.isOpen, uploadModal.video]);
+
+  // Set up lazy loading with IntersectionObserver
+  useEffect(() => {
+    observerRef.current = new IntersectionObserver((entries) => {
+      entries.forEach((entry) => {
+        if (entry.isIntersecting) {
+          const videoId = entry.target.getAttribute('data-video-id');
+          if (videoId) {
+            setVisibleVideos((prev) => ({ ...prev, [videoId]: true }));
+          }
+          if (observerRef.current) {
+            observerRef.current.unobserve(entry.target);
+          }
+        }
+      });
+    }, {
+      rootMargin: '50px',
+    });
+
+    return () => {
+      if (observerRef.current) {
+        observerRef.current.disconnect();
+      }
+    };
+  }, []);
 
   const fetchVideos = async () => {
     try {
@@ -114,6 +159,48 @@ const VideoLibrary = () => {
     const link = `${window.location.origin}/library/${video.id}`;
     navigator.clipboard.writeText(link);
     showToast('Copied', 'Video link copied to clipboard', 'success');
+  };
+
+  const handleVideoError = useCallback((videoId, errorMessage) => {
+    setVideoErrors((prev) => ({ ...prev, [videoId]: errorMessage }));
+  }, []);
+
+  const handleDownload = async (video) => {
+    const videoUrl = getSafeResultsUrl(video.source_folder, video.filename);
+    if (!videoUrl) {
+      showToast('Error', 'Invalid video path', 'error');
+      return;
+    }
+
+    try {
+      // Check if file exists first
+      const head = await fetch(videoUrl, { method: 'HEAD' });
+      if (!head.ok) {
+        showToast('Error', 'Video file not found', 'error');
+        return;
+      }
+
+      const res = await fetch(videoUrl);
+      if (!res.ok) {
+        showToast('Error', 'Failed to download video', 'error');
+        return;
+      }
+
+      const blob = await res.blob();
+      const objectUrl = window.URL.createObjectURL(blob);
+
+      const link = document.createElement('a');
+      link.href = objectUrl;
+      link.download = video.filename;
+      document.body.appendChild(link);
+      link.click();
+      document.body.removeChild(link);
+
+      window.URL.revokeObjectURL(objectUrl);
+    } catch (err) {
+      console.error('Download error:', err);
+      showToast('Error', 'Failed to download video', 'error');
+    }
   };
   
   const getStatusBadgeClass = (status) => {
@@ -236,11 +323,29 @@ const VideoLibrary = () => {
                 }}
                 onClick={() => setSelectedVideo(selectedVideo?.id === video.id ? null : video)}
               >
-                <video
-                  src={`/results/${video.source_folder}/${video.filename}`}
-                  style={{ width: '100%', height: '100%', objectFit: 'cover' }}
-                  preload="metadata"
-                />
+                {videoErrors[video.id] ? (
+                  <div style={{ padding: '12px', textAlign: 'center' }}>
+                    <div className="text-secondary" style={{ fontSize: '0.875rem' }}>
+                      Preview unavailable
+                    </div>
+                    <div className="text-secondary" style={{ fontSize: '0.75rem', marginTop: '4px' }}>
+                      {videoErrors[video.id]}
+                    </div>
+                  </div>
+                ) : (
+                  <video
+                    data-video-id={video.id}
+                    ref={(node) => {
+                      if (node && observerRef.current) {
+                        observerRef.current.observe(node);
+                      }
+                    }}
+                    src={visibleVideos[video.id] ? getSafeResultsUrl(video.source_folder, video.filename) || undefined : undefined}
+                    style={{ width: '100%', height: '100%', objectFit: 'cover' }}
+                    preload={visibleVideos[video.id] ? 'metadata' : 'none'}
+                    onError={() => handleVideoError(video.id, 'Failed to load preview')}
+                  />
+                )}
               </div>
               
               {/* Video Info */}
@@ -290,12 +395,7 @@ const VideoLibrary = () => {
                 <button
                   className="btn btn-primary"
                   style={{ flex: 1, fontSize: '0.875rem', padding: '6px 12px' }}
-                  onClick={() => {
-                    const link = document.createElement('a');
-                    link.href = `/results/${video.source_folder}/${video.filename}`;
-                    link.download = video.filename;
-                    link.click();
-                  }}
+                  onClick={() => handleDownload(video)}
                 >
                   Download
                 </button>

@@ -33,9 +33,10 @@ export const CAPTION_MODES = [
   { value: 'auto', label: 'Auto-Generated' },
 ];
 
+// max_length is in characters/tokens for storymode content
 export const VIDEO_LENGTHS = [
-  { value: 'short', label: 'Short (~60s)', max_length: 1000 },
-  { value: 'medium', label: 'Medium (~3m)', max_length: 2500 },
-  { value: 'long', label: 'Long (~10m)', max_length: 5000 },
-  { value: 'full', label: 'Full Story', max_length: 10000 },
+  { value: 'short', label: 'Short (~60s)', max_length: 1000 },  // ~1000 chars
+  { value: 'medium', label: 'Medium (~3m)', max_length: 2500 },  // ~2500 chars
+  { value: 'long', label: 'Long (~10m)', max_length: 5000 },     // ~5000 chars
+  { value: 'full', label: 'Full Story', max_length: 10000 },     // ~10000 chars
 ];
