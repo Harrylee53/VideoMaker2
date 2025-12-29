@@ -72,14 +72,9 @@ def create_app() -> Any:
             return response
         finally:
             duration_ms = (time.perf_counter() - start) * 1000
+            status_code = getattr(response, "status_code", None)
             logger.info(
-                "request",
-                extra={
-                    "method": request.method,
-                    "path": request.url.path,
-                    "status": getattr(response, "status_code", None),
-                    "duration_ms": round(duration_ms, 2),
-                },
+                f"Request: {request.method} {request.url.path} - Status: {status_code} - Duration: {duration_ms:.2f}ms"
             )
 
     @app.exception_handler(Exception)
@@ -204,6 +199,7 @@ def create_app() -> Any:
     else:
         results_path = (Path.cwd() / "results").resolve()
     
+    logger.info(f"Preparing to mount results directory at {results_path}")
     try:
         if not results_path.exists():
             results_path.mkdir(parents=True, exist_ok=True)
@@ -214,7 +210,7 @@ def create_app() -> Any:
             StaticFiles(directory=str(results_path)),
             name="results",
         )
-        logger.info(f"Mounted results directory: {results_path}")
+        logger.info(f"Successfully mounted /results to {results_path}")
     except Exception as exc:
         logger.error(f"Failed to mount results directory: {exc}")
         # Continue without mounting - graceful degradation

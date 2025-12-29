@@ -131,31 +131,47 @@ export const useVideoGeneration = () => {
   );
 
   const startGeneration = useCallback(async () => {
-    if (!config?.subreddit) throw new Error('Subreddit is not configured');
+    console.log('[useVideoGeneration] startGeneration() called');
+    if (!config?.subreddit) {
+      console.warn('[useVideoGeneration] Subreddit not configured');
+      throw new Error('Subreddit is not configured');
+    }
 
-    const response = await startVideoGeneration({ subreddit: config.subreddit, post_id: config.postId });
-    const data = response.data || {};
+    try {
+      const response = await startVideoGeneration({ subreddit: config.subreddit, post_id: config.postId });
+      const data = response.data || {};
+      console.log('[useVideoGeneration] startVideoGeneration response:', data);
 
-    const totalCount = Number(data.video_count ?? config.videoCount ?? 1) || 1;
+      const totalCount = Number(data.video_count ?? config.videoCount ?? 1) || 1;
 
-    setGenerationState({
-      jobId: data.job_id,
-      isRunning: true,
-      videos: buildInitialVideos(totalCount),
-      completedCount: 0,
-      totalCount,
-      startTimeMs: Date.now(),
-      elapsedMs: 0,
-      etaMs: null,
-    });
+      setGenerationState({
+        jobId: data.job_id,
+        isRunning: true,
+        videos: buildInitialVideos(totalCount),
+        completedCount: 0,
+        totalCount,
+        startTimeMs: Date.now(),
+        elapsedMs: 0,
+        etaMs: null,
+      });
 
-    return data;
+      return data;
+    } catch (err) {
+      console.error('[useVideoGeneration] startGeneration failed:', err);
+      throw err;
+    }
   }, [config]);
 
   const stopGeneration = useCallback(async () => {
+    console.log('[useVideoGeneration] stopGeneration() called', { jobId: generationState.jobId });
     if (!generationState.jobId) return;
 
-    await cancelVideoGeneration(generationState.jobId);
+    try {
+      await cancelVideoGeneration(generationState.jobId);
+      console.log('[useVideoGeneration] cancelVideoGeneration successful');
+    } catch (err) {
+      console.error('[useVideoGeneration] cancelVideoGeneration failed:', err);
+    }
 
     // We expect a websocket event to arrive, but stop UI immediately.
     setGenerationState((prev) => ({ ...prev, isRunning: false }));
@@ -192,11 +208,19 @@ export const useVideoGeneration = () => {
   }, []);
 
   const handleGenerationEvent = useCallback((type, data) => {
+    console.log(`[useVideoGeneration] Received event: ${type}`, data);
     setGenerationState((prev) => {
-      if (!data?.job_id) return prev;
-      if (prev.jobId && data.job_id !== prev.jobId) return prev;
+      if (!data?.job_id) {
+        console.debug('[useVideoGeneration] Event missing job_id');
+        return prev;
+      }
+      if (prev.jobId && data.job_id !== prev.jobId) {
+        console.debug('[useVideoGeneration] Event job_id mismatch', { eventJobId: data.job_id, currentJobId: prev.jobId });
+        return prev;
+      }
 
       if (type === 'generation:started') {
+        console.info('[useVideoGeneration] Generation started event received');
         const total = Number(data.video_count ?? prev.totalCount ?? 0);
         return {
           ...prev,
@@ -209,6 +233,11 @@ export const useVideoGeneration = () => {
       }
 
       if (type === 'generation:progress') {
+        console.debug('[useVideoGeneration] Generation progress event received', { 
+          current: data.current, 
+          percentage: data.percentage, 
+          message: data.message 
+        });
         const total = Number(data.total ?? prev.totalCount ?? 0);
         const current = Number(data.current ?? 0);
         const percentage = Number(data.percentage ?? 0);
@@ -262,6 +291,7 @@ export const useVideoGeneration = () => {
       }
 
       if (type === 'generation:completed') {
+        console.info('[useVideoGeneration] Generation completed event received', data);
         const now = Date.now();
         const durationMs = Number(data.total_time_ms ?? 0) || calculateElapsedMs(prev.startTimeMs, now);
         const videos = prev.videos.map((v) =>
@@ -281,6 +311,7 @@ export const useVideoGeneration = () => {
       }
 
       if (type === 'generation:cancelled') {
+        console.info('[useVideoGeneration] Generation cancelled event received');
         const videos = prev.videos.map((v) =>
           v.status === 'completed' || v.status === 'error'
             ? v
@@ -295,6 +326,7 @@ export const useVideoGeneration = () => {
       }
 
       if (type === 'generation:error') {
+        console.error('[useVideoGeneration] Generation error event received', data);
         const message = data.error_message || data.message || 'Generation error';
         const current = prev.videos.find((v) => v.status === 'processing')?.index;
         const idx = current ? current - 1 : null;

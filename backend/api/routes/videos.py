@@ -1,5 +1,6 @@
 """Video CRUD endpoints."""
 
+import logging
 from datetime import datetime
 import uuid
 from typing import List, Optional
@@ -13,6 +14,8 @@ from backend.api.models.video import (
     VideoMetadata,
     VideoUpdateRequest,
 )
+
+logger = logging.getLogger("backend.api.videos")
 
 router = APIRouter(prefix="/videos", tags=["videos"])
 
@@ -53,20 +56,24 @@ class GenerateVideosRequest(BaseModel):
 
 @router.post("/generate", response_model=dict)
 async def generate_videos(payload: GenerateVideosRequest, request: Request):
+    logger.info(f"POST /api/v1/videos/generate called with payload: {payload}")
     service = request.app.state.video_service
 
     subreddit = payload.subreddit
     post_id = payload.post_id
 
     if not subreddit:
+        logger.debug("Subreddit not provided in payload, fetching from config")
         config_thread = await service.get_config("reddit.thread")
         subreddit = (
             config_thread.get("subreddit") if isinstance(config_thread, dict) else None
         )
         if not post_id:
             post_id = config_thread.get("post_id") if isinstance(config_thread, dict) else None
+        logger.debug(f"Resolved from config: subreddit={subreddit}, post_id={post_id}")
 
     if not subreddit:
+        logger.warning("Generation failed: Subreddit is not configured")
         raise HTTPException(status_code=400, detail="Subreddit is not configured")
 
     app_cfg = await service.get_config("app")
@@ -76,8 +83,11 @@ async def generate_videos(payload: GenerateVideosRequest, request: Request):
             times_to_run = int(app_cfg.get("times_to_run") or 1)
         except Exception:
             times_to_run = 1
+    
+    logger.debug(f"times_to_run set to {times_to_run}")
 
     video_id = f"gen_{uuid.uuid4().hex}"
+    logger.info(f"Triggering generation for video_id={video_id}")
     return await service.generate_video(
         video_id=video_id,
         subreddit=subreddit,
@@ -92,16 +102,20 @@ async def get_generation_history(
     limit: int = Query(10, ge=1, le=50),
     offset: int = Query(0, ge=0),
 ):
+    logger.info(f"GET /api/v1/videos/history called with limit={limit}, offset={offset}")
     service = request.app.state.video_service
     return await service.get_generation_history(limit=limit, offset=offset)
 
 
 @router.post("/generation/{job_id}/cancel", response_model=dict)
 async def cancel_generation(job_id: str, request: Request):
+    logger.info(f"POST /api/v1/videos/generation/{job_id}/cancel called")
     service = request.app.state.video_service
     ok = await service.cancel_generation(job_id)
     if not ok:
+        logger.warning(f"Cancel failed: Job {job_id} not found")
         raise HTTPException(status_code=404, detail="Generation job not found")
+    logger.info(f"Cancel successful for job {job_id}")
     return {"success": True, "job_id": job_id}
 
 

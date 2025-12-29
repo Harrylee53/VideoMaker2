@@ -85,8 +85,8 @@ def watch_for_new_videos(directory: Path, baseline_time: float, timeout: int = 3
     new_files = []
     
     while time.time() - start_time < timeout:
-        # Find all .mp4 files created after baseline
-        for file_path in directory.glob("*.mp4"):
+        # Find all .mp4 files created after baseline (searching subdirectories)
+        for file_path in directory.rglob("*.mp4"):
             try:
                 mtime = file_path.stat().st_mtime
                 if mtime > baseline_time and file_path not in new_files:

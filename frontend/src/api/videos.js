@@ -1,10 +1,23 @@
 import client from './client';
 
-export const getVideos = () => client.get('/videos');
+const logError = (name, error) => {
+  console.error(`[API] [Videos] ${name} failed:`, {
+    message: error.message,
+    status: error.response?.status,
+    data: error.response?.data,
+    config: {
+      url: error.config?.url,
+      method: error.config?.method,
+      data: error.config?.data,
+    },
+  });
+};
 
-export const getVideo = (id) => client.get(`/videos/${id}`);
+export const getVideos = () => client.get('/videos').catch(err => { logError('getVideos', err); throw err; });
 
-export const createVideo = (data) => client.post('/videos', data);
+export const getVideo = (id) => client.get(`/videos/${id}`).catch(err => { logError('getVideo', err); throw err; });
+
+export const createVideo = (data) => client.post('/videos', data).catch(err => { logError('createVideo', err); throw err; });
 
 export const createVideoFromUpload = (options) => {
   const {
@@ -27,24 +40,28 @@ export const createVideoFromUpload = (options) => {
     title,
     description,
     tags,
-  });
+  }).catch(err => { logError('createVideoFromUpload', err); throw err; });
 };
 
-export const updateVideo = (id, data) => client.patch(`/videos/${id}`, data);
+export const updateVideo = (id, data) => client.patch(`/videos/${id}`, data).catch(err => { logError('updateVideo', err); throw err; });
 
-export const deleteVideo = (id) => client.delete(`/videos/${id}`);
+export const deleteVideo = (id) => client.delete(`/videos/${id}`).catch(err => { logError('deleteVideo', err); throw err; });
 
-export const generateVideo = (id, options) => client.post(`/videos/${id}/generate`, options);
+export const generateVideo = (id, options) => client.post(`/videos/${id}/generate`, options).catch(err => { logError('generateVideo', err); throw err; });
 
 export const startVideoGeneration = ({ subreddit, post_id } = {}) => {
+  console.log('[API] [Videos] Calling startVideoGeneration', { subreddit, post_id });
   return client.post('/videos/generate', {
     subreddit,
     post_id: post_id || null,
-  });
+  }).catch(err => { logError('startVideoGeneration', err); throw err; });
 };
 
-export const cancelVideoGeneration = (jobId) => client.post(`/videos/generation/${jobId}/cancel`);
+export const cancelVideoGeneration = (jobId) => {
+  console.log('[API] [Videos] Calling cancelVideoGeneration', { jobId });
+  return client.post(`/videos/generation/${jobId}/cancel`).catch(err => { logError('cancelVideoGeneration', err); throw err; });
+};
 
 export const getVideoGenerationHistory = ({ limit = 10, offset = 0 } = {}) => {
-  return client.get('/videos/history', { params: { limit, offset } });
+  return client.get('/videos/history', { params: { limit, offset } }).catch(err => { logError('getVideoGenerationHistory', err); throw err; });
 };

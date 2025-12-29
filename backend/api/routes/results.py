@@ -20,6 +20,7 @@ async def list_results() -> Dict[str, List[Dict[str, object]]]:
     Returns:
         Dictionary with 'results' key containing list of video metadata
     """
+    logger.info("GET /api/v1/results/list called")
     try:
         # Get results directory from environment or default
         results_dir = Path("results").resolve()
@@ -27,10 +28,13 @@ async def list_results() -> Dict[str, List[Dict[str, object]]]:
         if override:
             results_dir = Path(override).expanduser().resolve()
         
+        logger.debug(f"Scanning results directory: {results_dir}")
         if not results_dir.exists():
+            logger.warning(f"Results directory does not exist: {results_dir}")
             return {"results": []}
         
         videos = scan_results_directory(results_dir)
+        logger.debug(f"Found {len(videos)} videos")
         
         # Sort by creation time (newest first)
         videos.sort(key=lambda x: x.get("created_at", 0), reverse=True)
@@ -38,7 +42,7 @@ async def list_results() -> Dict[str, List[Dict[str, object]]]:
         return {"results": videos}
         
     except Exception as e:
-        logger.error(f"Error listing results: {e}")
+        logger.error(f"Error listing results: {e}", exc_info=True)
         raise HTTPException(status_code=500, detail="Failed to list results")
 
 

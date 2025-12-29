@@ -1,6 +1,9 @@
+import logging
 from typing import Any, Dict, Optional
 from backend.utils.websocket_manager import manager
 from backend.services.config_service import ConfigService
+
+logger = logging.getLogger("backend.base_service")
 
 class BaseService:
     def __init__(self):
@@ -8,6 +11,7 @@ class BaseService:
     
     async def emit_event(self, event_type: str, data: Dict[str, Any], channel: str = "status"):
         """Emit WebSocket event to all connected clients"""
+        logger.debug(f"Emitting WebSocket event: type={event_type}, channel={channel}")
         payload = {
             "type": event_type,
             "data": data
