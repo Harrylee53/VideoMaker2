@@ -3,7 +3,7 @@
 import logging
 import os
 import signal
-from fastapi import APIRouter, HTTPException
+from fastapi import APIRouter, HTTPException, Request
 from pydantic import BaseModel
 
 logger = logging.getLogger(__name__)
@@ -43,6 +43,19 @@ async def shutdown_server(request: ShutdownRequest):
     return {
         "success": True,
         "message": "Server shutdown initiated"
+    }
+
+
+@router.get("/paths")
+async def get_system_paths(request: Request):
+    """Return key filesystem paths used by the backend."""
+
+    video_service = request.app.state.video_service
+    config_service = request.app.state.config_service
+
+    return {
+        "results_dir": str(getattr(video_service, "results_dir", "")),
+        "config_path": str(getattr(config_service, "config_path", "")),
     }
 
 

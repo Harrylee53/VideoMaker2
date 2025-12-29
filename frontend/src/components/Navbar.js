@@ -17,7 +17,7 @@ const Navbar = ({ theme, onToggleTheme, onToggleSidebar }) => {
   const getPageTitle = (path) => {
     const titles = {
       '/': 'Dashboard',
-      '/generate': 'Video Generation',
+      '/generate': 'Video Generator',
       '/upload': 'Upload / Posting',
       '/config': 'Configuration',
       '/library': 'Video Library',

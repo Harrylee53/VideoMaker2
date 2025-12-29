@@ -1,0 +1,207 @@
+import React, { useCallback, useEffect, useState } from 'react';
+import { Link } from 'react-router-dom';
+import GeneratorControls from '../components/GeneratorControls';
+import VideoQueue from '../components/VideoQueue';
+import GenerationHistory from '../components/GenerationHistory';
+import Loading from '../components/Loading';
+import Error from '../components/Error';
+import { Toast, ToastContainer } from '../components/Toast';
+import { useVideoGeneration } from '../hooks/useVideoGeneration';
+import { useWebSocketProgress } from '../hooks/useWebSocketProgress';
+import '../styles/videoGenerator.css';
+
+const VideoGenerator = () => {
+  const {
+    config,
+    configIssues,
+    configLoading,
+    configError,
+    isConfigured,
+    generationState,
+    history,
+    historyLoading,
+    hasMoreHistory,
+    loadConfig,
+    loadHistory,
+    startGeneration,
+    stopGeneration,
+    openResultsFolder,
+    handleGenerationEvent,
+  } = useVideoGeneration();
+
+  const [toasts, setToasts] = useState([]);
+
+  const showToast = useCallback((title, message, type = 'info') => {
+    const id = Date.now();
+    setToasts((prev) => [...prev, { id, title, message, type }]);
+  }, []);
+
+  const removeToast = useCallback((id) => {
+    setToasts((prev) => prev.filter((t) => t.id !== id));
+  }, []);
+
+  const onWsEvent = useCallback(
+    (type, data) => {
+      handleGenerationEvent(type, data);
+      if (type === 'generation:error') {
+        showToast('Generation Error', data.error_message || 'An error occurred', 'error');
+      }
+      if (type === 'generation:completed') {
+        showToast('Generation Complete', 'All videos processed', 'success');
+        loadHistory({ reset: true });
+      }
+      if (type === 'generation:cancelled') {
+        showToast('Generation Cancelled', 'The generation job was cancelled', 'warning');
+        loadHistory({ reset: true });
+      }
+    },
+    [handleGenerationEvent, loadHistory, showToast]
+  );
+
+  const { connected: wsConnected } = useWebSocketProgress({
+    jobId: generationState.jobId,
+    onEvent: onWsEvent,
+    enabled: true,
+  });
+
+  useEffect(() => {
+    loadConfig();
+    loadHistory({ reset: true });
+  }, [loadConfig, loadHistory]);
+
+  useEffect(() => {
+    if (!generationState.isRunning || wsConnected) return undefined;
+
+    const interval = setInterval(() => {
+      loadHistory({ reset: true });
+    }, 4000);
+
+    return () => clearInterval(interval);
+  }, [generationState.isRunning, loadHistory, wsConnected]);
+
+  const handleGenerate = async () => {
+    try {
+      const data = await startGeneration();
+      showToast('Started', `Generation started (Job ${data.job_id})`, 'info');
+    } catch (err) {
+      showToast('Cannot Generate', err.message || 'Failed to start generation', 'error');
+    }
+  };
+
+  const handleStop = async () => {
+    try {
+      await stopGeneration();
+    } catch (err) {
+      showToast('Stop Failed', err.message || 'Failed to stop generation', 'error');
+    }
+  };
+
+  const handleOpenResults = async () => {
+    try {
+      const resultsDir = await openResultsFolder();
+      if (resultsDir) {
+        showToast('Results Folder', `Path copied to clipboard: ${resultsDir}`, 'info');
+      }
+    } catch (err) {
+      showToast('Open Failed', err.message || 'Failed to open results folder', 'error');
+    }
+  };
+
+  if (configLoading) {
+    return <Loading message="Loading configuration…" />;
+  }
+
+  if (configError) {
+    return <Error title="Configuration Error" message={configError} onRetry={loadConfig} />;
+  }
+
+  return (
+    <div className="video-generator-page">
+      <div className="page-header">
+        <h1 className="page-title">Video Generator</h1>
+        <p className="page-description">
+          Generate videos from your saved configuration
+          {wsConnected ? (
+            <span className="badge badge-success" style={{ marginLeft: '8px' }}>
+              Live
+            </span>
+          ) : (
+            <span className="badge badge-warning" style={{ marginLeft: '8px' }}>
+              Polling
+            </span>
+          )}
+        </p>
+      </div>
+
+      {configIssues.length > 0 && (
+        <div className="card config-warning">
+          <div style={{ fontWeight: 700, marginBottom: '8px' }}>Configuration Required</div>
+          <ul style={{ margin: 0, paddingLeft: '18px' }}>
+            {configIssues.map((issue) => (
+              <li key={issue} className="text-secondary">
+                {issue}
+              </li>
+            ))}
+          </ul>
+          <div style={{ marginTop: '12px' }}>
+            <Link className="btn btn-secondary" to="/config">
+              Go to Configuration
+            </Link>
+          </div>
+        </div>
+      )}
+
+      <div className="card">
+        <div className="card-header">
+          <h3 className="card-title">Controls</h3>
+        </div>
+
+        <GeneratorControls
+          isGenerating={generationState.isRunning}
+          isConfigured={isConfigured}
+          onGenerate={handleGenerate}
+          onStop={handleStop}
+          onOpenResults={handleOpenResults}
+        />
+
+        <div className="config-summary">
+          <div className="config-summary-item">
+            <span className="config-summary-label">Subreddit:</span>
+            <span className="config-summary-value">{config?.subreddit || '—'}</span>
+          </div>
+          <div className="config-summary-item">
+            <span className="config-summary-label">Background:</span>
+            <span className="config-summary-value">{config?.backgroundVideo || '—'}</span>
+          </div>
+          <div className="config-summary-item">
+            <span className="config-summary-label">TTS:</span>
+            <span className="config-summary-value">{config?.ttsProvider || '—'}</span>
+          </div>
+        </div>
+      </div>
+
+      <VideoQueue
+        videos={generationState.videos}
+        totalCount={generationState.totalCount}
+        completedCount={generationState.completedCount}
+        elapsedMs={generationState.elapsedMs}
+        etaMs={generationState.etaMs}
+      />
+
+      <GenerationHistory
+        generations={history}
+        hasMore={hasMoreHistory}
+        loading={historyLoading}
+        onLoadMore={() => loadHistory({ reset: false })}
+      />
+
+      <ToastContainer>
+        {toasts.map((toast) => (
+          <Toast key={toast.id} {...toast} onClose={() => removeToast(toast.id)} />
+        ))}
+      </ToastContainer>
+    </div>
+  );
+};
+
+export default VideoGenerator;
