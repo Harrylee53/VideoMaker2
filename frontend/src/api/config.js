@@ -18,7 +18,13 @@ export const deleteProfile = (name) => client.delete(`/config/profiles/${name}`)
 
 export const getCredentialStatus = () => client.get('/credentials');
 
+// Backwards-compatible aliases used by older pages
+export const getCredentialsStatus = () => getCredentialStatus();
+
 export const updateCredentials = (platform, credentials) => client.post(`/credentials/${platform}`, { credentials });
+
+// Backwards-compatible alias
+export const setCredentials = (platform, credentials) => updateCredentials(platform, credentials);
 
 export const importConfig = (content) => client.post('/config/import', { content });
 
