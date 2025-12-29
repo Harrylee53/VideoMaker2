@@ -6,6 +6,7 @@ import {
   startVideoGeneration,
 } from '../api/videos';
 import { getSystemPaths } from '../api/system';
+import { listResults } from '../api/results';
 import { calculateElapsedMs, estimateRemainingMs } from '../utils/progressCalculations';
 
 const buildInitialVideos = (total) => {
@@ -164,11 +165,29 @@ export const useVideoGeneration = () => {
     const response = await getSystemPaths();
     const resultsDir = response.data?.results_dir;
 
-    // Best-effort: open the static mount, plus show the physical path.
-    window.open('/results', '_blank', 'noopener,noreferrer');
+    try {
+      // Try to get results from the new API
+      const resultsResponse = await listResults();
+      const results = resultsResponse.data?.results || [];
+      
+      if (results.length > 0) {
+        // Open a results viewer page with the list
+        const resultsUrl = `/results-viewer?results=${encodeURIComponent(JSON.stringify(results))}`;
+        window.open(resultsUrl, '_blank', 'noopener,noreferrer');
+      } else {
+        // Fallback to opening the static results directory
+        window.open('/results', '_blank', 'noopener,noreferrer');
+      }
+    } catch (error) {
+      // Fallback to opening the static results directory if API fails
+      window.open('/results', '_blank', 'noopener,noreferrer');
+    }
+
+    // Copy results directory path to clipboard
     if (resultsDir) {
       window.navigator?.clipboard?.writeText?.(resultsDir).catch(() => undefined);
     }
+    
     return resultsDir;
   }, []);
 

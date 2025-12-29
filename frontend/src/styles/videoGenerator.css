@@ -274,3 +274,26 @@
     justify-content: space-between;
   }
 }
+
+.video-metadata {
+  margin-top: 8px;
+  padding: 8px;
+  background: var(--bg-primary);
+  border-radius: var(--radius-sm);
+  font-size: 0.875rem;
+}
+
+.metadata-item {
+  display: flex;
+  gap: 8px;
+  margin: 4px 0;
+}
+
+.metadata-label {
+  color: var(--text-secondary);
+  font-weight: 500;
+}
+
+.metadata-value {
+  color: var(--text-primary);
+}

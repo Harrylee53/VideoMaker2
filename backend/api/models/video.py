@@ -17,6 +17,18 @@ class VideoMetadata(BaseModel):
     created_at: datetime = Field(default_factory=datetime.utcnow, description="Creation timestamp")
 
 
+class GenerationVideoMetadata(BaseModel):
+    """Metadata for a generated video in generation history."""
+    id: str = Field(..., description="Unique video ID")
+    percentage: int = Field(default=0, description="Completion percentage")
+    status: str = Field(default="waiting", description="Video status")
+    message: str = Field(default="", description="Progress message")
+    filename: Optional[str] = Field(None, description="Generated filename")
+    file_size_mb: Optional[float] = Field(None, description="File size in MB")
+    duration_seconds: Optional[float] = Field(None, description="Video duration in seconds")
+    path: Optional[str] = Field(None, description="Full file path")
+
+
 class VideoCreateRequest(BaseModel):
     """Request to create/generate a new video."""
     subreddit: Optional[str] = Field(None, description="Subreddit to fetch posts from")

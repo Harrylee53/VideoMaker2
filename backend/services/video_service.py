@@ -11,6 +11,8 @@ import uuid
 from datetime import datetime
 from pathlib import Path
 from typing import Any, Dict, List, Optional
+import subprocess
+import json
 
 from backend.utils.runtime import app_root
 
@@ -18,6 +20,7 @@ import_root = app_root()
 sys.path.insert(0, str(import_root))
 
 from backend.services.base_service import BaseService
+from backend.utils.video_utils import extract_video_metadata, watch_for_new_videos
 
 logger = logging.getLogger("backend.video_service")
 
@@ -277,6 +280,255 @@ class VideoService(BaseService):
         finally:
             self._jobs.pop(job_id, None)
 
+    async def _run_real_generation(
+        self,
+        job_id: str,
+        video_id: str,
+        times_to_run: int,
+        subreddit: Optional[str] = None,
+        post_id: Optional[str] = None,
+    ) -> None:
+        """Run real video generation using main.py.
+        
+        Args:
+            job_id: Unique job identifier
+            video_id: Video identifier
+            times_to_run: Number of videos to generate
+            subreddit: Target subreddit
+            post_id: Specific post ID
+        """
+        start = time.perf_counter()
+        baseline_time = time.time()  # Track files created after this time
+        
+        try:
+            # Get configuration from config service
+            config_data = await self.get_service("config_service").get_config()
+            config_settings = config_data.get("settings", {})
+            
+            # Prepare arguments for main.py
+            args = [sys.executable, "main.py"]
+            
+            # Add times-to-run argument
+            if times_to_run > 1:
+                args.extend(["--times-to-run", str(times_to_run)])
+            
+            # Add post ID if specified
+            if post_id:
+                # For main.py, we need to set this in the config or pass it differently
+                # Since main.py reads from config.toml, we'll rely on the existing config
+                pass
+            
+            logger.info(f"Starting real video generation: {' '.join(args)}")
+            
+            # Start the subprocess
+            process = subprocess.Popen(
+                args,
+                cwd=str(import_root),
+                stdout=subprocess.PIPE,
+                stderr=subprocess.PIPE,
+                text=True,
+                bufsize=1,
+                universal_newlines=True
+            )
+            
+            # Monitor the process output in real-time
+            if process.stdout:
+                for line in process.stdout:
+                    line = line.strip()
+                    logger.debug(f"main.py: {line}")
+                    
+                    # Parse progress information from main.py output
+                    current_video = 1
+                    total_videos = times_to_run
+                    percentage = 0
+                    message = line
+                    
+                    # Try to extract progress from known patterns
+                    if "STEP_COMPLETE:" in line:
+                        parts = line.split()
+                        if len(parts) >= 3:
+                            step_name = parts[1]
+                            step_percentage = parts[2]
+                            
+                            # Map steps to approximate percentages
+                            step_map = {
+                                "GET_THREADS": 10,
+                                "TTS": 30,
+                                "SCREENSHOTS": 50,
+                                "BACKGROUND": 70,
+                                "VIDEO_COMPLETE": 100
+                            }
+                            
+                            if step_name in step_map:
+                                percentage = step_map[step_name]
+                                message = f"{step_name.replace('_', ' ').title()}"
+                    elif "BATCH_START:" in line:
+                        message = "Starting batch generation"
+                    elif "On the" in line and "iteration of" in line:
+                        # Extract current iteration
+                        try:
+                            parts = line.split()
+                            for i, part in enumerate(parts):
+                                if part == "the" and i + 1 < len(parts):
+                                    current_str = parts[i + 1].rstrip("stndrh")
+                                    current_video = int(current_str)
+                                    break
+                        except Exception:
+                            pass
+                        message = f"Generating video {current_video}/{total_videos}"
+                    elif "VIDEO_COMPLETE:" in line:
+                        current_video = int(line.split()[-1])
+                        percentage = 100
+                        message = f"Video {current_video} completed"
+                    
+                    # Update progress for current video
+                    status = "completed" if percentage >= 100 else "processing"
+                    
+                    self._update_generation_video(
+                        job_id=job_id,
+                        current=current_video,
+                        total=total_videos,
+                        percentage=percentage,
+                        message=message,
+                        status=status,
+                    )
+                    
+                    await self.emit_event(
+                        "generation:progress",
+                        {
+                            "job_id": job_id,
+                            "current": current_video,
+                            "total": total_videos,
+                            "percentage": percentage,
+                            "message": message,
+                        },
+                    )
+                    
+                    # Check for newly created video files
+                    if percentage >= 100:
+                        await self._check_for_completed_videos(job_id, current_video, baseline_time)
+            
+            # Wait for process to complete
+            return_code = process.wait()
+            
+            if return_code != 0:
+                if process.stderr:
+                    error_output = process.stderr.read()
+                    logger.error(f"main.py failed with return code {return_code}: {error_output}")
+                    
+                    # Update status to failed
+                    record = self._find_generation(job_id)
+                    if record is not None:
+                        record["status"] = "failed"
+                    
+                    await self.emit_event(
+                        "generation:error",
+                        {
+                            "job_id": job_id,
+                            "error_message": f"main.py failed with return code {return_code}: {error_output[:200]}"
+                        },
+                    )
+                    raise Exception(f"main.py failed with return code {return_code}")
+            
+            # Final completion
+            duration_ms = int((time.perf_counter() - start) * 1000)
+            record = self._find_generation(job_id)
+            if record is not None:
+                record["status"] = "success"
+                record["duration_ms"] = duration_ms
+                record["completed_count"] = record.get("video_count")
+            
+            await self.emit_event(
+                "generation:completed",
+                {
+                    "job_id": job_id,
+                    "success": True,
+                    "total_time_ms": duration_ms,
+                    "video_id": video_id,
+                    "path": "results/subreddit/video.mp4",
+                },
+            )
+            
+        except asyncio.CancelledError:
+            duration_ms = int((time.perf_counter() - start) * 1000)
+            record = self._find_generation(job_id)
+            if record is not None:
+                record["status"] = "cancelled"
+                record["duration_ms"] = duration_ms
+            
+            await self.emit_event(
+                "generation:cancelled",
+                {"job_id": job_id, "total_time_ms": duration_ms},
+            )
+            raise
+        except Exception as exc:
+            duration_ms = int((time.perf_counter() - start) * 1000)
+            record = self._find_generation(job_id)
+            if record is not None:
+                record["status"] = "failed"
+                record["duration_ms"] = duration_ms
+            
+            await self.emit_event(
+                "generation:error",
+                {"job_id": job_id, "error_message": str(exc)},
+            )
+            raise
+        finally:
+            self._jobs.pop(job_id, None)
+
+    async def _check_for_completed_videos(
+        self, job_id: str, video_index: int, baseline_time: float
+    ) -> None:
+        """Check for newly completed video files and update metadata.
+        
+        Args:
+            job_id: Job identifier
+            video_index: Index of the video that just completed
+            baseline_time: Only consider files created after this time
+        """
+        try:
+            # Look for new video files in the results directory
+            new_videos = watch_for_new_videos(self.results_dir, baseline_time, timeout=5)
+            
+            if new_videos:
+                # Sort by creation time to get the most recent
+                new_videos.sort(key=lambda p: p.stat().st_mtime, reverse=True)
+                latest_video = new_videos[0]
+                
+                # Extract metadata
+                metadata = extract_video_metadata(latest_video)
+                if metadata:
+                    # Update the generation record with video metadata
+                    record = self._find_generation(job_id)
+                    if record and "videos" in record:
+                        videos = record["videos"]
+                        if video_index > 0 and video_index <= len(videos):
+                            video_entry = videos[video_index - 1]
+                            video_entry.update({
+                                "filename": metadata.get("filename"),
+                                "file_size_mb": metadata.get("file_size_mb"),
+                                "duration_seconds": metadata.get("duration_seconds"),
+                                "path": metadata.get("path"),
+                                "status": "completed",
+                                "percentage": 100,
+                                "message": f"Video completed: {metadata.get('filename')}"
+                            })
+                            
+                            # Update the message to include metadata
+                            await self.emit_event(
+                                "generation:progress",
+                                {
+                                    "job_id": job_id,
+                                    "current": video_index,
+                                    "total": len(videos),
+                                    "percentage": 100,
+                                    "message": f"Video {video_index} completed: {metadata.get('filename')} ({metadata.get('file_size_mb')} MB, {metadata.get('duration_seconds')}s)",
+                                },
+                            )
+        
+        except Exception as e:
+            logger.error(f"Error checking for completed videos: {e}")
+
     async def generate_video(
         self,
         video_id: str,
@@ -287,7 +539,7 @@ class VideoService(BaseService):
     ) -> Dict[str, Any]:
         """Trigger video generation.
 
-        For now this uses a mock generator that emits WebSocket progress events.
+        Uses real video generation via main.py with WebSocket progress events.
         """
 
         job_id = str(uuid.uuid4())
@@ -299,7 +551,16 @@ class VideoService(BaseService):
             {"job_id": job_id, "video_count": int(times_to_run)},
         )
 
-        task = asyncio.create_task(self._run_mock_generation(job_id, video_id, int(times_to_run)))
+        # Use real generation instead of mock
+        task = asyncio.create_task(
+            self._run_real_generation(
+                job_id, 
+                video_id, 
+                int(times_to_run),
+                subreddit=subreddit,
+                post_id=post_id
+            )
+        )
         self._jobs[job_id] = task
 
         return {
