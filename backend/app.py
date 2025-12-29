@@ -133,28 +133,66 @@ def create_app() -> Any:
 
     class SPAStaticFiles(StaticFiles):
         async def get_response(self, path: str, scope):  # type: ignore[override]
-            response = await super().get_response(path, scope)
-            if response.status_code == 404:
+            try:
+                response = await super().get_response(path, scope)
+                if response.status_code == 404:
+                    raise HTTPException(status_code=404)
+            except HTTPException as exc:
+                if exc.status_code != 404:
+                    raise
+
+                # Try with static/ prefix if not already present
+                if not path.startswith("static/"):
+                    try:
+                        static_path = f"static/{path}"
+                        return await super().get_response(static_path, scope)
+                    except HTTPException as static_exc:
+                        if static_exc.status_code != 404:
+                            raise
+
+                # Fallback to index.html for SPA routing
                 index = Path(self.directory) / "index.html"
                 if index.exists():
                     return await super().get_response("index.html", scope)
+                
+                raise exc
+
             return response
 
     backend_static_dir = resolve_backend_static_dir()
+    frontend_dir = resolve_frontend_dir()
+
     if backend_static_dir is not None:
         # Create previews dir if it doesn't exist
         previews_dir = Path(backend_static_dir) / "previews"
         previews_dir.mkdir(parents=True, exist_ok=True)
         
-        app.mount(
-            "/static",
-            StaticFiles(directory=str(backend_static_dir)),
-            name="static",
-        )
+        # Always mount backend-static for internal use (previews, etc.)
         app.mount(
             "/backend-static",
             StaticFiles(directory=str(backend_static_dir)),
             name="backend-static",
+        )
+        
+        # Specifically mount previews under /static/previews to avoid shadowing
+        app.mount(
+            "/static/previews",
+            StaticFiles(directory=str(previews_dir)),
+            name="static-previews",
+        )
+
+    # Mount /static - preferring frontend build if available
+    if frontend_dir is not None and (frontend_dir / "static").exists():
+        app.mount(
+            "/static",
+            StaticFiles(directory=str(frontend_dir / "static")),
+            name="static",
+        )
+    elif backend_static_dir is not None:
+        app.mount(
+            "/static",
+            StaticFiles(directory=str(backend_static_dir)),
+            name="static",
         )
 
     # Mount results directory to serve generated videos
@@ -179,7 +217,6 @@ def create_app() -> Any:
         logger.error(f"Failed to mount results directory: {exc}")
         # Continue without mounting - graceful degradation
 
-    frontend_dir = resolve_frontend_dir()
     if frontend_dir is not None:
         app.mount(
             "/",
