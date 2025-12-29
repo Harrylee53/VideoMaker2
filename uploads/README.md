@@ -297,6 +297,17 @@ requests==2.32.3                     # HTTP client (already in requirements)
 - Implement upload scheduling
 - Use multiple API keys (if allowed)
 
+## Additional Documentation
+
+For a comprehensive guide covering platform differences, authentication setup, troubleshooting, and FAQ, see:
+
+- **[Upload System Tutorial](../docs/UPLOAD_TUTORIAL.md)** - Complete guide to TikTok, Instagram, YouTube, and Facebook uploads
+
+Other related documentation:
+- [Credential Automation Guide](../docs/CREDENTIAL_AUTOMATION.md) - Automated credential setup
+- [TikTok Credential Flow](../docs/TIKTOK_CREDENTIAL_FLOW.md) - TikTok-specific setup details
+- [Testing Upload Features](../docs/TESTING_UPLOAD_FEATURES.md) - Testing guidelines
+
 ## Future Enhancements
 
 - Support for video scheduling

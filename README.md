@@ -241,6 +241,7 @@ For complete documentation, see [docs/BACKGROUND_LIBRARY.md](docs/BACKGROUND_LIB
 
 - [MIGRATION.md](MIGRATION.md) – Deep dive into migration options and troubleshooting.
 - [MODULAR_CONFIG.md](MODULAR_CONFIG.md) – Detailed module reference and advanced workflows.
+- [docs/UPLOAD_TUTORIAL.md](docs/UPLOAD_TUTORIAL.md) – Comprehensive guide to uploads: TikTok & Instagram vs YouTube & Facebook.
 - [docs/CREDENTIAL_AUTOMATION.md](docs/CREDENTIAL_AUTOMATION.md) – Step-by-step credential automation guide.
 - [config/README.md](config/README.md) – Developer-focused notes about the configuration package.
 - [config/templates/](config/templates/) – Default templates ready to copy and edit.
