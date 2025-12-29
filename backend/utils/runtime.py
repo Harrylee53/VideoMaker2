@@ -23,8 +23,36 @@ def resource_path(*parts: str) -> Path:
     return app_root().joinpath(*parts)
 
 
+def _looks_like_react_build(candidate: Path) -> bool:
+    """Heuristic: return True if candidate looks like a CRA/Vite/etc build output.
+
+    We want to avoid selecting a directory that only contains an index.html but
+    not the referenced JS/CSS bundles.
+    """
+
+    if not (candidate / "index.html").exists():
+        return False
+
+    if (candidate / "asset-manifest.json").exists():
+        return True
+
+    if (candidate / "static").exists():
+        return True
+
+    if (candidate / "js").exists() or (candidate / "css").exists():
+        return True
+
+    return False
+
+
 def resolve_frontend_dir() -> Optional[Path]:
-    """Return the directory containing the built React frontend (CRA build/).
+    """Return the directory containing the built React frontend.
+
+    Preferred:
+    - A real build output (`frontend/build` or bundled `frontend_build`).
+
+    Fallback:
+    - `backend/static` which may contain a minimal placeholder page.
 
     The launcher/build tooling can override via VIDEOMAKER2_FRONTEND_DIR.
     """
@@ -32,18 +60,21 @@ def resolve_frontend_dir() -> Optional[Path]:
     override = os.getenv("VIDEOMAKER2_FRONTEND_DIR")
     if override:
         candidate = Path(override).expanduser().resolve()
-        if candidate.exists():
+        if _looks_like_react_build(candidate):
             return candidate
 
-    candidates = [
+    build_candidates = [
         resource_path("frontend_build"),
         resource_path("frontend", "build"),
-        resource_path("backend", "static"),
     ]
 
-    for candidate in candidates:
-        if (candidate / "index.html").exists():
+    for candidate in build_candidates:
+        if _looks_like_react_build(candidate):
             return candidate
+
+    placeholder = resource_path("backend", "static")
+    if (placeholder / "index.html").exists():
+        return placeholder
 
     return None
 
