@@ -15,6 +15,7 @@ import Diagnostics from './pages/Diagnostics';
 import BackgroundVideos from './pages/BackgroundVideos';
 import MusicManagement from './pages/MusicManagement';
 import Compilation from './pages/Compilation';
+import ResultsViewer from './pages/ResultsViewer';
 import NotFound from './pages/NotFound';
 import { useTheme } from './hooks/useTheme';
 import './App.css';
@@ -44,6 +45,7 @@ const App = () => {
           <Route path="/logs" element={<Logs />} />
           <Route path="/changelog" element={<Changelog />} />
           <Route path="/diagnostics" element={<Diagnostics />} />
+          <Route path="/results-viewer" element={<ResultsViewer />} />
           <Route path="*" element={<NotFound />} />
         </Routes>
       </Layout>

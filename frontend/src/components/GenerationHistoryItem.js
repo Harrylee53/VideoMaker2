@@ -27,16 +27,36 @@ const GenerationHistoryItem = ({ generation }) => {
       </button>
 
       {expanded && generation?.videos?.length > 0 && (
-        <div className="history-details">
-          {generation.videos.map((video, idx) => (
-            <div key={video.id || idx} className={classNames('history-video', `status-${video.status || 'waiting'}`)}>
-              <div style={{ fontWeight: 600 }}>Video {idx + 1}</div>
-              <div className="text-secondary" style={{ fontSize: '0.875rem' }}>
-                {video.message || video.status}
-              </div>
-            </div>
-          ))}
-        </div>
+       <div className="history-details">
+         {generation.videos.map((video, idx) => (
+           <div key={video.id || idx} className={classNames('history-video', `status-${video.status || 'waiting'}`)}>
+             <div style={{ fontWeight: 600 }}>Video {idx + 1}</div>
+             <div className="text-secondary" style={{ fontSize: '0.875rem' }}>
+               {video.message || video.status}
+             </div>
+             {video.filename && (
+               <div className="video-metadata">
+                 <div className="metadata-item">
+                   <span className="metadata-label">Filename:</span>
+                   <span className="metadata-value">{video.filename}</span>
+                 </div>
+                 {video.file_size_mb && (
+                   <div className="metadata-item">
+                     <span className="metadata-label">Size:</span>
+                     <span className="metadata-value">{video.file_size_mb} MB</span>
+                   </div>
+                 )}
+                 {video.duration_seconds && (
+                   <div className="metadata-item">
+                     <span className="metadata-label">Duration:</span>
+                     <span className="metadata-value">{Math.round(video.duration_seconds)} seconds</span>
+                   </div>
+                 )}
+               </div>
+             )}
+           </div>
+         ))}
+       </div>
       )}
     </div>
   );
