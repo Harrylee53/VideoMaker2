@@ -3,7 +3,7 @@ import { NavLink } from 'react-router-dom';
 import classNames from 'classnames';
 
 const navItems = [
-  { to: '/generate', label: 'Video Generation' },
+  { to: '/generate', label: 'Video Generator' },
   { to: '/upload', label: 'Upload Videos' },
   { to: '/queue', label: 'Upload Queue' },
   { to: '/config', label: 'Configuration' },

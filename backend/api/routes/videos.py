@@ -1,9 +1,11 @@
 """Video CRUD endpoints."""
 
 from datetime import datetime
-from typing import List
+import uuid
+from typing import List, Optional
 
-from fastapi import APIRouter, HTTPException, Request
+from fastapi import APIRouter, HTTPException, Request, Query
+from pydantic import BaseModel
 
 from backend.api.models.video import (
     VideoCreateRequest,
@@ -42,6 +44,65 @@ async def list_videos(request: Request):
         )
 
     return videos
+
+
+class GenerateVideosRequest(BaseModel):
+    subreddit: Optional[str] = None
+    post_id: Optional[str] = None
+
+
+@router.post("/generate", response_model=dict)
+async def generate_videos(payload: GenerateVideosRequest, request: Request):
+    service = request.app.state.video_service
+
+    subreddit = payload.subreddit
+    post_id = payload.post_id
+
+    if not subreddit:
+        config_thread = await service.get_config("reddit.thread")
+        subreddit = (
+            config_thread.get("subreddit") if isinstance(config_thread, dict) else None
+        )
+        if not post_id:
+            post_id = config_thread.get("post_id") if isinstance(config_thread, dict) else None
+
+    if not subreddit:
+        raise HTTPException(status_code=400, detail="Subreddit is not configured")
+
+    app_cfg = await service.get_config("app")
+    times_to_run = 1
+    if isinstance(app_cfg, dict):
+        try:
+            times_to_run = int(app_cfg.get("times_to_run") or 1)
+        except Exception:
+            times_to_run = 1
+
+    video_id = f"gen_{uuid.uuid4().hex}"
+    return await service.generate_video(
+        video_id=video_id,
+        subreddit=subreddit,
+        post_id=post_id,
+        times_to_run=times_to_run,
+    )
+
+
+@router.get("/history", response_model=dict)
+async def get_generation_history(
+    request: Request,
+    limit: int = Query(10, ge=1, le=50),
+    offset: int = Query(0, ge=0),
+):
+    service = request.app.state.video_service
+    return await service.get_generation_history(limit=limit, offset=offset)
+
+
+@router.post("/generation/{job_id}/cancel", response_model=dict)
+async def cancel_generation(job_id: str, request: Request):
+    service = request.app.state.video_service
+    ok = await service.cancel_generation(job_id)
+    if not ok:
+        raise HTTPException(status_code=404, detail="Generation job not found")
+    return {"success": True, "job_id": job_id}
 
 
 @router.get("/{video_id}", response_model=VideoMetadata)

@@ -30,13 +30,26 @@ def _configure_runtime_environment() -> None:
     except Exception:
         return
 
+    def _looks_like_frontend_build(path: Path) -> bool:
+        if not (path / "index.html").exists():
+            return False
+        return (path / "static").exists() or (path / "js").exists() or (path / "css").exists()
+
     if is_frozen():
         frontend_dir = resource_path("frontend_build")
     else:
         frontend_dir = resource_path("frontend", "build")
 
-    if (frontend_dir / "index.html").exists():
+    if _looks_like_frontend_build(frontend_dir):
         os.environ.setdefault("VIDEOMAKER2_FRONTEND_DIR", str(frontend_dir))
+    elif not is_frozen():
+        # In source checkouts the build output may not exist. Fall back to a
+        # minimal placeholder page instead of serving a broken build.
+        print(
+            "Warning: React build not found (frontend/build). "
+            "Run: cd frontend && npm install && npm run build\n"
+            "Or for development: cd frontend && npm start\n"
+        )
 
     ffmpeg_exe = resolve_bundled_ffmpeg()
     if ffmpeg_exe is not None:

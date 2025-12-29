@@ -35,3 +35,16 @@ export const updateVideo = (id, data) => client.patch(`/videos/${id}`, data);
 export const deleteVideo = (id) => client.delete(`/videos/${id}`);
 
 export const generateVideo = (id, options) => client.post(`/videos/${id}/generate`, options);
+
+export const startVideoGeneration = ({ subreddit, post_id } = {}) => {
+  return client.post('/videos/generate', {
+    subreddit,
+    post_id: post_id || null,
+  });
+};
+
+export const cancelVideoGeneration = (jobId) => client.post(`/videos/generation/${jobId}/cancel`);
+
+export const getVideoGenerationHistory = ({ limit = 10, offset = 0 } = {}) => {
+  return client.get('/videos/history', { params: { limit, offset } });
+};
