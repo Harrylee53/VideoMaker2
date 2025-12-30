@@ -107,15 +107,32 @@ async def get_generation_history(
     return await service.get_generation_history(limit=limit, offset=offset)
 
 
+@router.delete("/history", response_model=dict)
+async def clear_generation_history(request: Request):
+    """Clear all generation history."""
+    logger.info("[API] [INFO] Clearing generation history")
+    service = request.app.state.video_service
+    result = await service.clear_generation_history()
+    logger.info(f"[API] [INFO] Cleared generation history: {result}")
+    return result
+
+
 @router.post("/generation/{job_id}/cancel", response_model=dict)
 async def cancel_generation(job_id: str, request: Request):
-    logger.info(f"POST /api/v1/videos/generation/{job_id}/cancel called")
+    logger.info(f"[cancel_generation] Endpoint called with job_id={job_id}")
     service = request.app.state.video_service
+    
+    # Check if job exists
+    if job_id not in service._jobs:
+        logger.warning(f"[cancel_generation] Job {job_id} not found")
+        raise HTTPException(status_code=404, detail="Generation job not found")
+    
+    logger.info(f"[cancel_generation] Found job {job_id} in service")
     ok = await service.cancel_generation(job_id)
     if not ok:
-        logger.warning(f"Cancel failed: Job {job_id} not found")
+        logger.warning(f"[cancel_generation] Cancel failed for job {job_id}")
         raise HTTPException(status_code=404, detail="Generation job not found")
-    logger.info(f"Cancel successful for job {job_id}")
+    logger.info(f"[cancel_generation] Cancel successful for job {job_id}")
     return {"success": True, "job_id": job_id}
 
 

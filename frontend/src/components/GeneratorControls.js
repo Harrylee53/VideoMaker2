@@ -1,13 +1,13 @@
 import React from 'react';
 
-const GeneratorControls = ({ isGenerating, isConfigured, onGenerate, onStop, onOpenResults }) => {
+const GeneratorControls = ({ isRunning, isConfigured, onGenerate, onStop, onOpenResults }) => {
   return (
     <div className="generator-controls">
       <button
         className="btn btn-primary btn-lg"
         type="button"
         onClick={onGenerate}
-        disabled={!isConfigured || isGenerating}
+        disabled={!isConfigured || isRunning}
       >
         GENERATE VIDEOS
       </button>
@@ -16,7 +16,7 @@ const GeneratorControls = ({ isGenerating, isConfigured, onGenerate, onStop, onO
         className="btn btn-danger btn-lg"
         type="button"
         onClick={onStop}
-        disabled={!isGenerating}
+        disabled={!isRunning}
       >
         STOP
       </button>

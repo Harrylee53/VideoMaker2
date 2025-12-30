@@ -25,6 +25,7 @@ const VideoGenerator = () => {
     loadHistory,
     startGeneration,
     stopGeneration,
+    clearHistory,
     openResultsFolder,
     handleGenerationEvent,
   } = useVideoGeneration();
@@ -107,6 +108,18 @@ const VideoGenerator = () => {
     }
   };
 
+  const handleClearHistory = async () => {
+    if (history.length === 0) return;
+    if (!window.confirm('Clear all generation history?')) return;
+    
+    try {
+      await clearHistory();
+      showToast('History Cleared', 'All generation history has been cleared', 'success');
+    } catch (err) {
+      showToast('Clear Failed', err.message || 'Failed to clear history', 'error');
+    }
+  };
+
   if (configLoading) {
     return <Loading message="Loading configuration…" />;
   }
@@ -157,12 +170,24 @@ const VideoGenerator = () => {
         </div>
 
         <GeneratorControls
-          isGenerating={generationState.isRunning}
+          isRunning={generationState.isRunning}
           isConfigured={isConfigured}
           onGenerate={handleGenerate}
           onStop={handleStop}
           onOpenResults={handleOpenResults}
         />
+
+        {history.length > 0 && (
+          <div style={{ marginTop: '12px' }}>
+            <button
+              className="btn btn-secondary"
+              type="button"
+              onClick={handleClearHistory}
+            >
+              Clear History
+            </button>
+          </div>
+        )}
 
         <div className="config-summary">
           <div className="config-summary-item">

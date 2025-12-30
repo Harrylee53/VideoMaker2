@@ -50,7 +50,6 @@ export const deleteVideo = (id) => client.delete(`/videos/${id}`).catch(err => {
 export const generateVideo = (id, options) => client.post(`/videos/${id}/generate`, options).catch(err => { logError('generateVideo', err); throw err; });
 
 export const startVideoGeneration = ({ subreddit, post_id } = {}) => {
-  console.log('[API] [Videos] Calling startVideoGeneration', { subreddit, post_id });
   return client.post('/videos/generate', {
     subreddit,
     post_id: post_id || null,
@@ -58,8 +57,23 @@ export const startVideoGeneration = ({ subreddit, post_id } = {}) => {
 };
 
 export const cancelVideoGeneration = (jobId) => {
-  console.log('[API] [Videos] Calling cancelVideoGeneration', { jobId });
-  return client.post(`/videos/generation/${jobId}/cancel`).catch(err => { logError('cancelVideoGeneration', err); throw err; });
+  console.log('[API] [DEBUG] Calling cancelVideoGeneration with job_id=' + jobId);
+  return client.post(`/videos/generation/${jobId}/cancel`)
+    .then(response => {
+      console.log('[API] [DEBUG] cancelVideoGeneration response:', response.data);
+      return response;
+    })
+    .catch(err => { logError('cancelVideoGeneration', err); throw err; });
+};
+
+export const clearVideoGenerationHistory = () => {
+  console.log('[API] [DEBUG] Calling clearVideoGenerationHistory');
+  return client.delete('/videos/history')
+    .then(response => {
+      console.log('[API] [DEBUG] clearVideoGenerationHistory response:', response.data);
+      return response;
+    })
+    .catch(err => { logError('clearVideoGenerationHistory', err); throw err; });
 };
 
 export const getVideoGenerationHistory = ({ limit = 10, offset = 0 } = {}) => {

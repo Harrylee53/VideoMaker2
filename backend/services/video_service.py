@@ -233,85 +233,12 @@ class VideoService(BaseService):
             # Ensure task is removed from jobs dict regardless of outcome
             self._jobs.pop(job_id, None)
 
-    async def _run_mock_generation(
-        self,
-        job_id: str,
-        video_id: str,
-        times_to_run: int,
-    ) -> None:
-        start = time.perf_counter()
-
-        try:
-            for i in range(1, times_to_run + 1):
-                for p in range(0, 101, 20):
-                    await asyncio.sleep(0.5)
-
-                    status = "completed" if p >= 100 else "processing"
-                    message = f"Generating video {i}/{times_to_run}…"
-
-                    self._update_generation_video(
-                        job_id=job_id,
-                        current=i,
-                        total=times_to_run,
-                        percentage=p,
-                        message=message,
-                        status=status,
-                    )
-
-                    await self.emit_event(
-                        "generation:progress",
-                        {
-                            "job_id": job_id,
-                            "current": i,
-                            "total": times_to_run,
-                            "percentage": p,
-                            "message": message,
-                        },
-                    )
-
-            duration_ms = int((time.perf_counter() - start) * 1000)
-            record = self._find_generation(job_id)
-            if record is not None:
-                record["status"] = "success"
-                record["duration_ms"] = duration_ms
-                record["completed_count"] = record.get("video_count")
-
-            await self.emit_event(
-                "generation:completed",
-                {
-                    "job_id": job_id,
-                    "success": True,
-                    "total_time_ms": duration_ms,
-                    "video_id": video_id,
-                    "path": "results/subreddit/video.mp4",
-                },
-            )
-        except asyncio.CancelledError:
-            duration_ms = int((time.perf_counter() - start) * 1000)
-            record = self._find_generation(job_id)
-            if record is not None:
-                record["status"] = "cancelled"
-                record["duration_ms"] = duration_ms
-
-            await self.emit_event(
-                "generation:cancelled",
-                {"job_id": job_id, "total_time_ms": duration_ms},
-            )
-            raise
-        except Exception as exc:
-            duration_ms = int((time.perf_counter() - start) * 1000)
-            record = self._find_generation(job_id)
-            if record is not None:
-                record["status"] = "failed"
-                record["duration_ms"] = duration_ms
-
-            await self.emit_event(
-                "generation:error",
-                {"job_id": job_id, "error_message": str(exc)},
-            )
-            raise
-        finally:
-            self._jobs.pop(job_id, None)
+    async def clear_generation_history(self) -> Dict[str, Any]:
+        """Clear all generation history."""
+        logger.info("[VideoService] Clearing generation history")
+        count = len(self._generation_history)
+        self._generation_history = []
+        return {"success": True, "message": f"Cleared {count} history entries"}
 
     async def _run_real_generation(
         self,
@@ -409,6 +336,7 @@ class VideoService(BaseService):
                                     break
                         except Exception:
                             pass
+                        logger.debug(f"[VideoService] [_run_real_generation:{job_id}] Generating video {current_video}/{total_videos}")
                         message = f"Generating video {current_video}/{total_videos}"
                     elif "VIDEO_COMPLETE:" in line_str:
                         try:
@@ -417,6 +345,7 @@ class VideoService(BaseService):
                             current_video = 1
                         percentage = 100
                         message = f"Video {current_video} completed"
+                        logger.info(f"[VideoService] [_run_real_generation:{job_id}] Video {current_video} completed of {total_videos}")
                     
                     # Update progress for current video
                     status = "completed" if percentage >= 100 else "processing"
@@ -537,6 +466,7 @@ class VideoService(BaseService):
             )
             raise
         finally:
+            logger.debug(f"[VideoService] [cleanup] Removing job {job_id} from _jobs dict")
             self._jobs.pop(job_id, None)
 
     async def _check_for_completed_videos(
@@ -616,7 +546,6 @@ class VideoService(BaseService):
             {"job_id": job_id, "video_count": int(times_to_run)},
         )
 
-        # Use real generation instead of mock
         logger.debug(f"[VideoService] Starting _run_real_generation() task for job_id={job_id}")
         task = asyncio.create_task(
             self._run_real_generation(

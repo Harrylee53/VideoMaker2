@@ -127,6 +127,15 @@ def create_app() -> Any:
     app.include_router(api_v1)
     app.include_router(ws_router)
 
+    # Log all registered routes at startup
+    logger.info("=" * 60)
+    logger.info("Registered API Routes:")
+    for route in app.routes:
+        if hasattr(route, 'path') and hasattr(route, 'methods'):
+            methods = ','.join(sorted(route.methods)) if route.methods else ''
+            logger.info(f"  {methods:10} {route.path}")
+    logger.info("=" * 60)
+
     @app.get("/api/{path:path}", include_in_schema=False)
     async def _api_not_found(_: str):
         raise HTTPException(status_code=404, detail="Not Found")
