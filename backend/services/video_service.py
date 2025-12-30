@@ -190,8 +190,8 @@ class VideoService(BaseService):
 
         record["completed_count"] = sum(1 for v in videos if v.get("status") == "completed")
         if status == "completed" and int(current) == int(total) and percentage >= 100:
-             logger.info(f"[VideoService] Job {job_id} marked as completed in history")
-             record["status"] = "success"
+            logger.info(f"[VideoService] Job {job_id} marked as completed in history")
+            record["status"] = "success"
 
     async def get_generation_history(self, limit: int = 10, offset: int = 0) -> Dict[str, Any]:
         total = len(self._generation_history)
@@ -211,7 +211,27 @@ class VideoService(BaseService):
 
         logger.info(f"[VideoService] Found job in _jobs dict, cancelling task...")
         task.cancel()
-        return True
+
+        try:
+            # Wait for task cancellation to propagate with timeout
+            await asyncio.wait_for(task, timeout=30.0)
+            logger.info(f"[VideoService] Task {job_id} cancelled successfully")
+            return True
+        except asyncio.CancelledError:
+            # Expected outcome - task was successfully cancelled
+            logger.info(f"[VideoService] Task {job_id} cancellation confirmed via CancelledError")
+            return True
+        except asyncio.TimeoutError:
+            # Task didn't complete cancellation within timeout
+            logger.warning(f"[VideoService] Task {job_id} cancellation timed out after 30 seconds")
+            return False
+        except Exception as exc:
+            # Log any other unexpected errors during cancellation
+            logger.error(f"[VideoService] Error during task {job_id} cancellation: {exc}", exc_info=True)
+            return False
+        finally:
+            # Ensure task is removed from jobs dict regardless of outcome
+            self._jobs.pop(job_id, None)
 
     async def _run_mock_generation(
         self,

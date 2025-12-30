@@ -15,14 +15,14 @@ import logging
 import os
 import time
 from pathlib import Path
-from typing import Any, Callable, Dict
+from typing import Any, Awaitable, Callable, Dict
 
 logger = logging.getLogger("backend.app")
 
 try:
     from fastapi import APIRouter, FastAPI, HTTPException, Request
     from fastapi.middleware.cors import CORSMiddleware
-    from fastapi.responses import JSONResponse
+    from fastapi.responses import JSONResponse, Response
     from fastapi.staticfiles import StaticFiles
 
     _FASTAPI_AVAILABLE = True
@@ -64,7 +64,7 @@ def create_app() -> Any:
     )
 
     @app.middleware("http")
-    async def request_logging_middleware(request: Request, call_next: Callable):
+    async def request_logging_middleware(request: Request, call_next: Callable[[Request], Awaitable[Response]]):
         start = time.perf_counter()
         response = None
         try:
@@ -72,10 +72,15 @@ def create_app() -> Any:
             return response
         finally:
             duration_ms = (time.perf_counter() - start) * 1000
-            status_code = getattr(response, "status_code", None)
-            logger.info(
-                f"Request: {request.method} {request.url.path} - Status: {status_code} - Duration: {duration_ms:.2f}ms"
-            )
+            if response is not None:
+                status_code = response.status_code
+                logger.info(
+                    f"Request: {request.method} {request.url.path} - Status: {status_code} - Duration: {duration_ms:.2f}ms"
+                )
+            else:
+                logger.info(
+                    f"Request: {request.method} {request.url.path} - Status: error - Duration: {duration_ms:.2f}ms"
+                )
 
     @app.exception_handler(Exception)
     async def unhandled_exception_handler(request: Request, exc: Exception):
