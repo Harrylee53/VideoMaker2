@@ -28,6 +28,13 @@ sys.path.insert(0, str(project_root))
 
 logger = logging.getLogger("backend.config_service")
 
+# Import services for background options
+from backend.services.background_service import BackgroundService
+from backend.services.music_service import MusicService
+
+_background_service = BackgroundService()
+_music_service = MusicService()
+
 
 UPLOAD_PLATFORM_DEFAULTS: Dict[str, Dict[str, Any]] = {
     "youtube": {
@@ -278,6 +285,40 @@ class ConfigService:
                 has_creds = bool(platform_config.get("credentials"))
                 credentials_status[platform] = enabled and has_creds
 
+            # Get background video and audio options
+            try:
+                background_videos = await _background_service.list_backgrounds()
+                background_video_options = [
+                    {
+                        "key": video.key,
+                        "label": video.key.replace("-", " ").title(),
+                        "filename": video.filename,
+                        "credit": video.citation,
+                        "downloaded": video.downloaded
+                    }
+                    for video in background_videos
+                ]
+            except Exception as e:
+                logger.warning(f"Failed to load background video options: {e}")
+                background_video_options = []
+
+            try:
+                background_audios = await _music_service.list_background_audios()
+                background_audio_options = [
+                    {
+                        "key": audio.key,
+                        "label": audio.key.replace("-", " ").title(),
+                        "filename": audio.filename,
+                        "credit": audio.credit,
+                        "downloaded": audio.downloaded,
+                        "duration": audio.duration
+                    }
+                    for audio in background_audios
+                ]
+            except Exception as e:
+                logger.warning(f"Failed to load background audio options: {e}")
+                background_audio_options = []
+
             logger.info(
                 f"[ConfigService] [INFO] Returning config with sections: {list(config_data.keys())}"
             )
@@ -286,6 +327,8 @@ class ConfigService:
                 "version": "3.3.0",
                 "settings": config_data,
                 "credentials_configured": credentials_status,
+                "background_video_options": background_video_options,
+                "background_audio_options": background_audio_options
             }
 
         except Exception as e:

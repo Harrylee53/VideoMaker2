@@ -1,15 +1,50 @@
-from typing import Optional, List
-from pydantic import BaseModel
+"""Music/Background Audio API models."""
 
-class MusicTrack(BaseModel):
-    id: str
-    name: str
-    duration: Optional[float] = None
-    source: str = "youtube"
-    url: Optional[str] = None
+from datetime import datetime
+from typing import Optional
+from pydantic import BaseModel, Field
+
+class BackgroundAudio(BaseModel):
+    """Background audio track model."""
+    key: str
+    youtube_url: str = Field(..., alias="youtube_url")
+    filename: str
+    credit: str = ""
+    downloaded: bool = False
+    file_size: Optional[int] = None
+    duration: Optional[str] = None
+    created_at: datetime = Field(default_factory=datetime.utcnow)
+    updated_at: datetime = Field(default_factory=datetime.utcnow)
+
+    class Config:
+        populate_by_name = True
+
+class BackgroundAudioCreate(BaseModel):
+    """Create new background audio track."""
+    key: str
+    youtube_url: str
     filename: Optional[str] = None
-    citation: Optional[str] = None
+    credit: str = ""
 
-class AudioConfig(BaseModel):
-    background_audio: str = "lofi"
-    background_audio_volume: float = 0.5
+class BackgroundAudioUpdate(BaseModel):
+    """Update existing background audio track."""
+    youtube_url: Optional[str] = None
+    filename: Optional[str] = None
+    credit: Optional[str] = None
+
+class AudioDownloadedCheckRequest(BaseModel):
+    """Request to check download status of audio files."""
+    keys: list[str]
+
+class AudioDownloadedCheckResponse(BaseModel):
+    """Response with download status of audio files."""
+    results: dict[str, bool]
+
+class BackgroundOption(BaseModel):
+    """Background option for dropdowns."""
+    key: str
+    label: str
+    filename: str
+    credit: str
+    downloaded: bool
+    duration: Optional[str] = None
