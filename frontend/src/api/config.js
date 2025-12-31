@@ -16,7 +16,13 @@ export const getConfig = async () => {
 export const updateConfig = async (section, data) => {
   apiLogger.debug('PATCH /config', { section, data });
   const response = await client.patch('/config', { section, data });
-  apiLogger.debug('Config update response:', response.data);
+  apiLogger.debug('Config save response:', response.data);
+
+  if (response?.data?.success === false) {
+    apiLogger.error('Config save failed:', response.data);
+    throw new Error(response.data?.message || 'Config save failed');
+  }
+
   return response;
 };
 
@@ -28,7 +34,13 @@ export const getConfigSection = (section) => {
 export const updateConfigSection = async (section, data) => {
   apiLogger.debug(`POST /config/${section}`, data);
   const response = await client.post(`/config/${section}`, data);
-  apiLogger.debug(`Section update response:`, response.data);
+  apiLogger.debug('Config save response:', response.data);
+
+  if (response?.data?.success === false) {
+    apiLogger.error('Config save failed:', response.data);
+    throw new Error(response.data?.message || `Config save failed for section: ${section}`);
+  }
+
   return response;
 };
 

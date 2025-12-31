@@ -3,6 +3,20 @@ import React, { useState } from 'react';
 const ConfigSection = ({ title, children, onSave, isModified, isValid }) => {
   const [isCollapsed, setIsCollapsed] = useState(false);
 
+  const handleSave = async () => {
+    if (!onSave) return;
+
+    try {
+      const result = await onSave();
+      if (result && result.success === false) {
+        const message = result.error?.message || 'Failed to save section.';
+        alert(message);
+      }
+    } catch (error) {
+      alert(error?.message || 'Failed to save section.');
+    }
+  };
+
   return (
     <div className={`card mb-4 config-section ${isModified ? 'border-primary' : ''}`}>
       <div 
@@ -17,7 +31,7 @@ const ConfigSection = ({ title, children, onSave, isModified, isValid }) => {
         <div onClick={(e) => e.stopPropagation()}>
           <button 
             className="btn btn-sm btn-outline-primary"
-            onClick={onSave}
+            onClick={handleSave}
             disabled={!isModified || !isValid}
           >
             Save Section

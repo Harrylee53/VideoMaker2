@@ -66,7 +66,7 @@ export const useVideoGeneration = () => {
 
   const loadConfig = useCallback(async () => {
     try {
-      logger.info('[loadConfig] Loading fresh config from backend');
+      logger.debug('[Hook] [DEBUG] Fetching fresh config from backend');
       setConfigLoading(true);
       setConfigError(null);
 

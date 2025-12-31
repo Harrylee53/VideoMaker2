@@ -1,5 +1,5 @@
 import { useState, useEffect, useCallback } from 'react';
-import { getConfig, updateConfig, updateConfigSection, reloadConfig } from '../api/config';
+import { getConfig, updateConfigSection } from '../api/config';
 import logger from '../utils/logger';
 
 export const useConfigForm = () => {
@@ -61,102 +61,27 @@ export const useConfigForm = () => {
 
   const saveConfig = async (section = null) => {
     try {
-      logger.info(`[saveConfig] Saving section: ${section || 'all'}`);
+      logger.info(`[Hook] [INFO] Saving section: ${section || 'all'}`);
 
-      // CRITICAL: Capture both modified flags AND actual unsaved values BEFORE any clearing or save action
-      const preservedModified = { ...modified };
-      const preservedValues = {};
+      const sectionsToSave = section ? [section] : Object.keys(modified);
 
-      // Extract the actual unsaved values for all modified sections
-      for (const sec in preservedModified) {
-        if (preservedModified[sec] === true) {
-          // For section-level modifications, preserve the entire section
-          preservedValues[sec] = { ...config[sec] };
-        } else {
-          // For field-level modifications, preserve only the modified fields
-          preservedValues[sec] = {};
-          for (const field in preservedModified[sec]) {
-            if (preservedModified[sec][field]) {
-              preservedValues[sec][field] = config[sec][field];
-            }
-          }
-        }
+      if (sectionsToSave.length === 0) {
+        logger.info('[Hook] [INFO] No config changes to save');
+        return { success: true };
       }
 
-      logger.info(`[saveConfig] Captured modified state and values before save:`, {
-        preservedModified,
-        preservedValues
-      });
-
-      if (section) {
-        await updateConfigSection(section, config[section]);
-        logger.debug(`[saveConfig] Section ${section} saved to backend`);
-        setModified((prev) => {
-          const newModified = { ...prev };
-          delete newModified[section];
-          return newModified;
-        });
-      } else {
-        // Save all modified sections
-        for (const sec in modified) {
-          await updateConfigSection(sec, config[sec]);
-          logger.debug(`[saveConfig] Section ${sec} saved`);
-        }
-        setModified({});
+      for (const sec of sectionsToSave) {
+        logger.debug(`[Hook] [DEBUG] Saving section: ${sec}`);
+        await updateConfigSection(sec, config?.[sec] || {});
       }
 
-      // Reload from backend to ensure we have the persisted values
-      logger.info(`[saveConfig] Reloading config from backend after save`);
+      logger.info('[Hook] [INFO] Config saved, reloading from backend');
       await fetchConfig();
 
-      // Merge back the preserved values into config state using functional update
-      if (Object.keys(preservedValues).length > 0) {
-        logger.info(`[saveConfig] Merging back preserved values:`, preservedValues);
-        setConfig((prev) => {
-          const mergedConfig = { ...prev };
-          for (const sec in preservedValues) {
-            if (preservedValues[sec]) {
-              mergedConfig[sec] = { ...mergedConfig[sec], ...preservedValues[sec] };
-            }
-          }
-          return mergedConfig;
-        });
-      }
-
-      // Restore the preserved modified flags using functional update
-      if (Object.keys(preservedModified).length > 0) {
-        logger.info(`[saveConfig] Restoring preserved modified flags:`, preservedModified);
-        setModified((prev) => {
-          // Only restore modifications that weren't just saved
-          const restoredModified = { ...prev };
-          for (const sec in preservedModified) {
-            if (section === null || sec !== section) {
-              // For section-level modifications
-              if (preservedModified[sec] === true) {
-                restoredModified[sec] = true;
-              }
-              // For field-level modifications
-              else if (typeof preservedModified[sec] === 'object') {
-                if (!restoredModified[sec]) {
-                  restoredModified[sec] = {};
-                }
-                for (const field in preservedModified[sec]) {
-                  if (preservedModified[sec][field]) {
-                    restoredModified[sec][field] = true;
-                  }
-                }
-              }
-            }
-          }
-          return restoredModified;
-        });
-      }
-
       setLastSaved(new Date());
-      logger.info(`[saveConfig] Config saved and reloaded from backend with concurrent edits preserved`);
       return { success: true };
     } catch (error) {
-      logger.error(`[saveConfig] Failed:`, error);
+      logger.error('[Hook] [ERROR] Save failed:', error);
       return { success: false, error };
     }
   };

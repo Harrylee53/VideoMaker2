@@ -5,14 +5,21 @@ folder (sys._MEIPASS). User-editable configuration should *not* be stored there.
 
 This service therefore reads/writes config relative to the current working
 directory by default, with an override via `VIDEOMAKER2_CONFIG_PATH`.
+
+Important: The frontend configuration UI uses simplified top-level section names
+(app, tts, background, reddit, upload, etc). Those must be mapped back to the
+actual config.toml structure (e.g. settings.tts) when persisting updates.
 """
+
+from __future__ import annotations
 
 import logging
 import os
 import sys
-from pathlib import Path
 from datetime import datetime
+from pathlib import Path
 from typing import Any, Dict, List
+
 from backend.utils.runtime import app_root
 from backend.utils.websocket_manager import manager
 
@@ -20,6 +27,108 @@ project_root = app_root()
 sys.path.insert(0, str(project_root))
 
 logger = logging.getLogger("backend.config_service")
+
+
+UPLOAD_PLATFORM_DEFAULTS: Dict[str, Dict[str, Any]] = {
+    "youtube": {
+        "enabled": False,
+        "api_key_path": "secrets/youtube_api_key.txt",
+        "client_id": "",
+        "client_secret": "",
+        "refresh_token_path": "secrets/youtube_refresh_token.txt",
+        "channel_id": "",
+        "channel_title": "",
+        "output_profile": "youtube_1080p",
+        "visibility": "private",
+        "schedule_offset_minutes": 0,
+        "schedule_datetime": "",
+        "retry_limit": 3,
+        "playlist_id": "",
+        "tags": ["reddit", "stories"],
+        "category": "Entertainment",
+    },
+    "tiktok": {
+        "enabled": False,
+        "session_id_path": "secrets/tiktok_session.txt",
+        "username": "",
+        "password": "",
+        "profile_dir": "profiles/tiktok",
+        "output_profile": "tiktok_1080x1920",
+        "visibility": "public",
+        "schedule_offset_minutes": 0,
+        "schedule_datetime": "",
+        "retry_limit": 3,
+        "max_hashtags": 8,
+        "default_hashtags": ["reddit", "redditstories", "fyp"],
+        "auto_captions": True,
+        "duet_enabled": False,
+        "stitch_enabled": False,
+    },
+    "instagram": {
+        "enabled": False,
+        "business_account_id": "",
+        "username": "",
+        "password": "",
+        "auth_token_path": "secrets/instagram_auth_token.txt",
+        "auth_token_updated_at": "",
+        "output_profile": "instagram_1080x1350",
+        "visibility": "public",
+        "schedule_offset_minutes": 0,
+        "schedule_datetime": "",
+        "retry_limit": 3,
+        "caption_hashtags": ["reddit", "stories", "redditstories"],
+        "use_stories": False,
+        "carousel_enabled": False,
+        "enable_comments": True,
+        "enable_likes": True,
+    },
+    "facebook": {
+        "enabled": False,
+        "app_id": "",
+        "app_secret": "",
+        "app_secret_path": "secrets/facebook_app_secret.txt",
+        "access_token_path": "secrets/facebook_access_token.txt",
+        "user_access_token_path": "secrets/facebook_user_access_token.txt",
+        "page_id": "",
+        "page_name": "",
+        "access_token_updated_at": "",
+        "output_profile": "facebook_1080x1920",
+        "visibility": "EVERYONE",
+        "schedule_offset_minutes": 0,
+        "schedule_datetime": "",
+        "retry_limit": 3,
+        "post_type": "video",
+        "enable_comments": True,
+        "enable_shares": True,
+        "allow_unknown_users": True,
+    },
+}
+
+
+def _deep_merge(base: Dict[str, Any], updates: Dict[str, Any]) -> Dict[str, Any]:
+    merged: Dict[str, Any] = dict(base)
+    for key, value in (updates or {}).items():
+        if isinstance(value, dict) and isinstance(merged.get(key), dict):
+            merged[key] = _deep_merge(merged[key], value)  # type: ignore[arg-type]
+        else:
+            merged[key] = value
+    return merged
+
+
+def _merge_upload_defaults(upload_config: Any) -> Dict[str, Dict[str, Any]]:
+    raw_uploads = upload_config if isinstance(upload_config, dict) else {}
+    merged: Dict[str, Dict[str, Any]] = {}
+
+    for platform, defaults in UPLOAD_PLATFORM_DEFAULTS.items():
+        merged[platform] = dict(defaults)
+        if isinstance(raw_uploads.get(platform), dict):
+            merged[platform].update(raw_uploads[platform])
+
+    for platform, cfg in raw_uploads.items():
+        if platform not in merged and isinstance(cfg, dict):
+            merged[platform] = dict(cfg)
+
+    return merged
 
 
 class ConfigService:
@@ -32,67 +141,146 @@ class ConfigService:
         else:
             self.config_path = (Path.cwd() / "config.toml").resolve()
 
-    async def get_config(self) -> Dict[str, Any]:
-        """Get current configuration."""
-        try:
-            from utils import settings
-            import toml
+    def _load_raw_config(self) -> Dict[str, Any]:
+        import toml
 
+        if not self.config_path.exists():
+            return {}
+
+        with open(self.config_path, "r", encoding="utf-8") as f:
+            return toml.load(f)
+
+    def _write_raw_config(self, config: Dict[str, Any]) -> None:
+        import toml
+
+        self.config_path.parent.mkdir(parents=True, exist_ok=True)
+        tmp_path = self.config_path.with_suffix(self.config_path.suffix + ".tmp")
+
+        with open(tmp_path, "w", encoding="utf-8") as f:
+            toml.dump(config, f)
+
+        os.replace(tmp_path, self.config_path)
+
+    def _normalize_section_path(self, section: str) -> str:
+        cleaned = (section or "").strip().strip(".")
+        if not cleaned:
+            return ""
+
+        if cleaned == "upload":
+            return "uploads"
+        if cleaned.startswith("upload."):
+            return f"uploads.{cleaned[len('upload.'):]}"
+
+        if cleaned in {"tts", "background", "playwright", "gpu"}:
+            return f"settings.{cleaned}"
+
+        if cleaned == "app":
+            return "settings"
+
+        return cleaned
+
+    def _log_section_label(self, requested_section: str, normalized_section: str) -> str:
+        cleaned = (requested_section or "").strip().strip(".")
+        if cleaned in {
+            "app",
+            "tts",
+            "background",
+            "reddit",
+            "paths",
+            "compilations",
+            "upload",
+            "playwright",
+            "gpu",
+            "ai",
+        }:
+            return cleaned
+
+        if cleaned.startswith("upload."):
+            return cleaned
+
+        return normalized_section
+
+    async def get_config(self) -> Dict[str, Any]:
+        """Get current configuration from disk (never cached)."""
+
+        try:
             logger.info(f"[ConfigService] [INFO] Loading config from disk: {self.config_path}")
 
-            # Read full config.toml for comprehensive settings
-            if not self.config_path.exists():
-                logger.warning(f"Config file not found: {self.config_path}")
+            full_config = self._load_raw_config()
+
+            if not full_config:
+                logger.warning(f"Config file not found or empty: {self.config_path}")
                 return {
                     "version": "3.3.0",
                     "settings": {},
                     "credentials_configured": {},
                 }
 
-            with open(self.config_path, "r") as f:
-                full_config = toml.load(f)
+            settings_section = full_config.get("settings", {}) if isinstance(full_config.get("settings"), dict) else {}
 
-            logger.debug(f"[ConfigService] [DEBUG] Config loaded from disk successfully")
+            tts_section = settings_section.get("tts")
+            if not isinstance(tts_section, dict) or not tts_section:
+                legacy_tts = full_config.get("tts")
+                tts_section = legacy_tts if isinstance(legacy_tts, dict) else {}
 
-            # Extract all major sections with defaults
+            upload_section = _merge_upload_defaults(full_config.get("uploads"))
+
+            ai_section: Dict[str, Any] = {}
+            if isinstance(full_config.get("ai"), dict):
+                ai_section.update(full_config.get("ai", {}))
+            for key in ("ai_similarity_enabled", "ai_similarity_keywords"):
+                if key in full_config:
+                    ai_section[key] = full_config.get(key)
+
             config_data = {
                 "app": {
-                    "allow_nsfw": full_config.get("settings", {}).get("allow_nsfw", False),
-                    "theme": full_config.get("settings", {}).get("theme", "transparent"),
-                    "opacity": full_config.get("settings", {}).get("opacity", 1.0),
-                    "channel_name": full_config.get("settings", {}).get("channel_name", ""),
-                    "times_to_run": full_config.get("settings", {}).get("times_to_run", 1),
-                    "storymode": full_config.get("settings", {}).get("storymode", True),
-                    "storymodemethod": full_config.get("settings", {}).get("storymodemethod", 1),
-                    "storymode_max_length": full_config.get("settings", {}).get("storymode_max_length", 5000),
-                    "resolution_w": full_config.get("settings", {}).get("resolution_w", 1080),
-                    "resolution_h": full_config.get("settings", {}).get("resolution_h", 1920),
-                    "zoom": full_config.get("settings", {}).get("zoom", 1.0),
+                    "allow_nsfw": settings_section.get("allow_nsfw", False),
+                    "theme": settings_section.get("theme", "transparent"),
+                    "opacity": settings_section.get("opacity", 1.0),
+                    "channel_name": settings_section.get("channel_name", ""),
+                    "times_to_run": settings_section.get("times_to_run", 1),
+                    "storymode": settings_section.get("storymode", True),
+                    "storymodemethod": settings_section.get("storymodemethod", 1),
+                    "storymode_max_length": settings_section.get("storymode_max_length", 5000),
+                    "resolution_w": settings_section.get("resolution_w", 1080),
+                    "resolution_h": settings_section.get("resolution_h", 1920),
+                    "zoom": settings_section.get("zoom", 1.0),
                 },
+                "paths": full_config.get("paths", {}) if isinstance(full_config.get("paths"), dict) else {},
                 "reddit": {
-                    "creds": full_config.get("reddit", {}).get("creds", {}),
-                    "thread": full_config.get("reddit", {}).get("thread", {}),
+                    "creds": full_config.get("reddit", {}).get("creds", {})
+                    if isinstance(full_config.get("reddit"), dict)
+                    else {},
+                    "thread": full_config.get("reddit", {}).get("thread", {})
+                    if isinstance(full_config.get("reddit"), dict)
+                    else {},
                 },
-                "tts": full_config.get("settings", {}).get("tts", {}),
-                "background": full_config.get("settings", {}).get("background", {}),
-                "compilations": full_config.get("compilations", {}),
-                "playwright": full_config.get("settings", {}).get("playwright", {}),
-                "gpu": full_config.get("settings", {}).get("gpu", {}),
-                "upload": settings.get_upload_settings(),
-                "ai": full_config.get("ai", {}),
+                "tts": tts_section,
+                "background": settings_section.get("background", {})
+                if isinstance(settings_section.get("background"), dict)
+                else {},
+                "compilations": full_config.get("compilations", {})
+                if isinstance(full_config.get("compilations"), dict)
+                else {},
+                "playwright": settings_section.get("playwright", {})
+                if isinstance(settings_section.get("playwright"), dict)
+                else {},
+                "gpu": settings_section.get("gpu", {}) if isinstance(settings_section.get("gpu"), dict) else {},
+                "upload": upload_section,
+                "ai": ai_section,
             }
 
-            # Check which credentials are configured
-            credentials_status = {}
-            upload_settings = config_data.get("upload", {})
-            for platform, platform_config in upload_settings.items():
-                if isinstance(platform_config, dict):
-                    enabled = platform_config.get("enabled", False)
-                    has_creds = bool(platform_config.get("credentials"))
-                    credentials_status[platform] = enabled and has_creds
+            credentials_status: Dict[str, bool] = {}
+            for platform, platform_config in (upload_section or {}).items():
+                if not isinstance(platform_config, dict):
+                    continue
+                enabled = bool(platform_config.get("enabled", False))
+                has_creds = bool(platform_config.get("credentials"))
+                credentials_status[platform] = enabled and has_creds
 
-            logger.info(f"[ConfigService] [INFO] Returning config with sections: {list(config_data.keys())}")
-            logger.debug(f"[ConfigService] [DEBUG] Credentials status: {credentials_status}")
+            logger.info(
+                f"[ConfigService] [INFO] Returning config with sections: {list(config_data.keys())}"
+            )
 
             return {
                 "version": "3.3.0",
@@ -109,68 +297,80 @@ class ConfigService:
             }
 
     async def update_config(self, section: str, data: Dict[str, Any]) -> Dict[str, Any]:
-        """Update configuration section.
+        """Update a configuration section and persist the full config back to disk.
 
-        Supports dot-notation section paths (e.g., "settings.background", "reddit.thread",
-        "uploads.tiktok").
+        Supports:
+        - UI section names (app, tts, background, reddit, upload, etc)
+        - dot-notation paths for advanced callers (settings.tts, reddit.thread, uploads.youtube)
+
+        This method always:
+        1) Loads full config from disk
+        2) Updates only the specified section/path
+        3) Writes the full config back to disk atomically
         """
+
         try:
-            import toml
-
-            logger.info(f"[ConfigService] [INFO] Updating section: {section}")
-            logger.debug(f"[ConfigService] [DEBUG] Section data: {data}")
-
-            if not self.config_path.exists():
-                logger.error(f"[ConfigService] [ERROR] Config file not found: {self.config_path}")
-                return {"success": False, "message": "Config file not found"}
-
-            logger.debug(f"[ConfigService] [DEBUG] Loading current config from disk")
-            with open(self.config_path, "r") as f:
-                config: Dict[str, Any] = toml.load(f)
-
-            # Navigate/create nested sections using dot notation
-            parts = [p for p in section.split(".") if p]
-            if not parts:
+            normalized_section = self._normalize_section_path(section)
+            if not normalized_section:
                 logger.error(f"[ConfigService] [ERROR] Invalid section: {section}")
                 return {"success": False, "message": "Invalid section"}
 
-            cursor: Dict[str, Any] = config
+            section_label = self._log_section_label(section, normalized_section)
+            logger.info(f"[ConfigService] [INFO] Updating section: {section_label}")
+            logger.debug(f"[ConfigService] [DEBUG] Section data: {data}")
+
+            full_config = self._load_raw_config()
+
+            parts = [p for p in normalized_section.split(".") if p]
+            cursor: Dict[str, Any] = full_config
             for key in parts[:-1]:
                 if key not in cursor or not isinstance(cursor[key], dict):
                     cursor[key] = {}
                 cursor = cursor[key]
 
             leaf = parts[-1]
-            if leaf not in cursor or not isinstance(cursor[leaf], dict):
-                cursor[leaf] = {}
-
-            if isinstance(cursor[leaf], dict):
-                cursor[leaf].update(data)
+            existing = cursor.get(leaf)
+            if isinstance(existing, dict) and isinstance(data, dict):
+                cursor[leaf] = _deep_merge(existing, data)
             else:
                 cursor[leaf] = data
 
-            logger.info(f"[ConfigService] [INFO] Persisting {section} to config.toml")
+            # Backward-compatible mirroring for legacy root-level sections.
+            if normalized_section == "settings.tts" and isinstance(data, dict):
+                legacy_tts = full_config.get("tts")
+                if isinstance(legacy_tts, dict):
+                    full_config["tts"] = _deep_merge(legacy_tts, data)
+                else:
+                    full_config["tts"] = dict(data)
+
+            logger.info(f"[ConfigService] [INFO] Persisting {section_label} section to config.toml")
             logger.debug(f"[ConfigService] [DEBUG] Writing config to: {self.config_path}")
-            with open(self.config_path, "w") as f:
-                toml.dump(config, f)
 
-            logger.info(f"[ConfigService] [INFO] Successfully persisted {section} to config.toml")
+            self._write_raw_config(full_config)
 
-            # Emit WebSocket event for config update
+            if not self.config_path.exists():
+                logger.error(
+                    f"[ConfigService] [ERROR] Config write reported success but file not found: {self.config_path}"
+                )
+                return {"success": False, "message": "Failed to persist config"}
+
+            logger.info(
+                f"[ConfigService] [INFO] Successfully persisted {section_label} to config.toml"
+            )
+
+            # Emit WebSocket event for config update.
             import asyncio
-            payload = {
-                "type": "config_updated",
-                "data": {"section": section}
-            }
+
+            payload = {"type": "config_updated", "data": {"section": section_label}}
             try:
                 loop = asyncio.get_running_loop()
                 if loop.is_running():
                     asyncio.create_task(manager.broadcast(payload, "status"))
-                    logger.debug(f"[ConfigService] [DEBUG] Broadcasted config_updated event")
+                    logger.debug("[ConfigService] [DEBUG] Broadcasted config_updated event")
             except RuntimeError:
-                logger.debug(f"[ConfigService] [DEBUG] Could not broadcast WebSocket event")
+                logger.debug("[ConfigService] [DEBUG] Could not broadcast WebSocket event")
 
-            return {"success": True, "message": f"Section '{section}' updated"}
+            return {"success": True, "message": f"Section '{section_label}' updated", "section": section_label}
 
         except Exception as e:
             logger.error(f"[ConfigService] [ERROR] Error updating config: {e}", exc_info=True)
@@ -178,19 +378,19 @@ class ConfigService:
 
     async def set_credentials(self, platform: str, credentials: Dict[str, str]) -> Dict[str, Any]:
         """Set platform credentials."""
+
         try:
-            # Delegate to update_config
             section = f"upload.{platform}"
             res = await self.update_config(section, {"credentials": credentials})
-            
+
             if res.get("success"):
                 payload = {
                     "type": "credentials:status:updated",
                     "data": {
                         "platform": platform,
                         "connected": True,
-                        "last_updated": datetime.now().isoformat()
-                    }
+                        "last_updated": datetime.now().isoformat(),
+                    },
                 }
                 await manager.broadcast(payload, "status")
             return res
@@ -201,40 +401,41 @@ class ConfigService:
 
     async def get_config_section(self, section: str) -> Dict[str, Any]:
         """Get a specific configuration section."""
+
         config = await self.get_config()
-        # Full config is in config["settings"] based on get_config implementation
         settings = config.get("settings", {})
-        
+
         parts = section.split(".")
-        cursor = settings
+        cursor: Any = settings
         for part in parts:
             if isinstance(cursor, dict):
                 cursor = cursor.get(part, {})
             else:
                 return {}
-        return cursor
+        return cursor if isinstance(cursor, dict) else {}
 
     async def validate_config(self) -> Dict[str, Any]:
         """Validate current configuration."""
-        # Simple validation for now
+
         return {"valid": True, "errors": []}
 
     async def backup_config(self) -> Dict[str, Any]:
         """Create a backup of the current config.toml."""
+
         import shutil
-        from datetime import datetime
-        
+
         if not self.config_path.exists():
             return {"success": False, "message": "Config file not found"}
-            
+
         timestamp = datetime.now().strftime("%Y%m%d_%H%M%S")
         backup_path = self.config_path.with_suffix(f".{timestamp}.bak")
         shutil.copy2(self.config_path, backup_path)
-        
+
         return {"success": True, "backup_file": str(backup_path)}
 
     async def list_profiles(self) -> List[str]:
         """List all saved config profiles."""
+
         profiles_dir = self.config_path.parent / "profiles"
         if not profiles_dir.exists():
             return []
@@ -242,7 +443,9 @@ class ConfigService:
 
     async def save_profile(self, name: str) -> Dict[str, Any]:
         """Save current config as a profile."""
+
         import shutil
+
         profiles_dir = self.config_path.parent / "profiles"
         profiles_dir.mkdir(parents=True, exist_ok=True)
         profile_path = profiles_dir / f"{name}.toml"
@@ -251,22 +454,24 @@ class ConfigService:
 
     async def load_profile(self, name: str) -> Dict[str, Any]:
         """Load a config profile."""
+
         import shutil
+
         profile_path = self.config_path.parent / "profiles" / f"{name}.toml"
         if not profile_path.exists():
             return {"success": False, "message": f"Profile '{name}' not found"}
-        
-        # Backup current first
+
         await self.backup_config()
         shutil.copy2(profile_path, self.config_path)
         return {"success": True, "profile": name}
 
     async def delete_profile(self, name: str) -> Dict[str, Any]:
         """Delete a config profile."""
+
         profile_path = self.config_path.parent / "profiles" / f"{name}.toml"
         if not profile_path.exists():
             return {"success": False, "message": f"Profile '{name}' not found"}
-        
+
         try:
             profile_path.unlink()
             return {"success": True, "profile": name}
@@ -275,18 +480,20 @@ class ConfigService:
 
     async def export_config(self) -> str:
         """Return the raw config.toml content for export."""
+
         if not self.config_path.exists():
             return ""
-        with open(self.config_path, "r") as f:
+        with open(self.config_path, "r", encoding="utf-8") as f:
             return f.read()
 
     async def import_config(self, content: str) -> Dict[str, Any]:
         """Import config.toml content."""
-        # Validate TOML first
+
         import toml
+
         try:
             toml.loads(content)
-            with open(self.config_path, "w") as f:
+            with open(self.config_path, "w", encoding="utf-8") as f:
                 f.write(content)
             return {"success": True}
         except Exception as e:

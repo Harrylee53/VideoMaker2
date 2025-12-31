@@ -1,5 +1,6 @@
 import React, { useCallback, useEffect, useState } from 'react';
 import { Link } from 'react-router-dom';
+import logger from '../utils/logger';
 import GeneratorControls from '../components/GeneratorControls';
 import VideoQueue from '../components/VideoQueue';
 import GenerationHistory from '../components/GenerationHistory';
@@ -66,21 +67,9 @@ const VideoGenerator = () => {
   });
 
   useEffect(() => {
-    loadConfig();
+    logger.info('[Page] [INFO] VideoGenerator mounted, loading config');
     loadHistory({ reset: true });
-  }, [loadConfig, loadHistory]);
-
-  // Reload config when page becomes visible (user navigates back)
-  useEffect(() => {
-    const handleVisibilityChange = () => {
-      if (!document.hidden) {
-        loadConfig();
-      }
-    };
-
-    document.addEventListener('visibilitychange', handleVisibilityChange);
-    return () => document.removeEventListener('visibilitychange', handleVisibilityChange);
-  }, [loadConfig]);
+  }, [loadHistory]);
 
   useEffect(() => {
     if (!generationState.isRunning || wsConnected) return undefined;
