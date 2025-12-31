@@ -130,7 +130,6 @@ export const useVideoGeneration = () => {
     },
     [generationState.jobId, historyOffset]
   );
-
   const startGeneration = useCallback(async () => {
     console.log('[Hook] [INFO] Starting generation with subreddit=' + config.subreddit + ', times_to_run=' + config.videoCount);
     if (!config?.subreddit) {
@@ -185,11 +184,12 @@ export const useVideoGeneration = () => {
       console.log('[Hook] [DEBUG] clearHistory successful');
       setHistory([]);
       setHistoryTotal(0);
+      setHistoryOffset(0);
     } catch (err) {
       console.error('[Hook] [ERROR] clearHistory failed:', err);
       throw err;
     }
-  }, []);
+  }, [setHistoryOffset]);
 
   const openResultsFolder = useCallback(async () => {
     const response = await getSystemPaths();

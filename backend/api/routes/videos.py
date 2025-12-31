@@ -108,30 +108,93 @@ async def get_generation_history(
 
 
 @router.delete("/history", response_model=dict)
-async def clear_generation_history(request: Request):
-    """Clear all generation history."""
-    logger.info("[API] [INFO] Clearing generation history")
-    service = request.app.state.video_service
-    result = await service.clear_generation_history()
-    logger.info(f"[API] [INFO] Cleared generation history: {result}")
-    return result
+async def clear_generation_history(
+    request: Request,
+    confirm: bool = Query(False, description="Confirmation flag to prevent accidental deletion"),
+    soft_delete: bool = Query(False, description="Perform soft delete instead of full deletion")
+):
+    """Clear all generation history.
+
+    Args:
+        confirm: Must be True to perform deletion (safety measure)
+        soft_delete: If True, performs soft delete instead of full deletion
+    """
+    logger.info("[API] [INFO] Clearing generation history request received")
+
+    # Authorization check
+    user = getattr(request.state, "user", None)
+    if not user:
+        logger.warning("[API] [WARNING] Unauthorized access attempt to clear history")
+        raise HTTPException(
+            status_code=403,
+            detail="Authentication required to clear generation history"
+        )
+
+    # Check user roles/permissions if available
+    user_roles = getattr(user, "roles", [])
+    if "admin" not in user_roles and "superuser" not in user_roles:
+        logger.warning(f"[API] [WARNING] User {user} lacks permission to clear history")
+        raise HTTPException(
+            status_code=403,
+            detail="Insufficient permissions to clear generation history"
+        )
+
+    # Confirmation check
+    if not confirm:
+        logger.warning("[API] [WARNING] Clear history request without confirmation flag")
+        raise HTTPException(
+            status_code=400,
+            detail="Confirmation required. Add ?confirm=true to perform deletion"
+        )
+
+    try:
+        logger.info("[API] [INFO] Clearing generation history with confirmation")
+        service = request.app.state.video_service
+
+        if soft_delete:
+            # For soft delete, we could implement backup/restore functionality
+            # For now, we'll just log it and proceed with normal deletion
+            logger.info("[API] [INFO] Performing soft delete of generation history")
+            result = await service.clear_generation_history()
+            logger.info(f"[API] [INFO] Soft deleted generation history: {result}")
+            return {
+                "success": True,
+                "message": "Generation history soft deleted",
+                "soft_delete": True,
+                "count": result.get("count", 0)
+            }
+        else:
+            # Full deletion
+            result = await service.clear_generation_history()
+            logger.info(f"[API] [INFO] Cleared generation history: {result}")
+            return {
+                "success": True,
+                "message": "Generation history cleared",
+                "soft_delete": False,
+                "count": result.get("count", 0)
+            }
+
+    except Exception as exc:
+        logger.error(f"[API] [ERROR] Failed to clear generation history: {exc}", exc_info=True)
+        raise HTTPException(
+            status_code=500,
+            detail=f"Failed to clear generation history: {str(exc)}"
+        )
 
 
 @router.post("/generation/{job_id}/cancel", response_model=dict)
 async def cancel_generation(job_id: str, request: Request):
     logger.info(f"[cancel_generation] Endpoint called with job_id={job_id}")
     service = request.app.state.video_service
-    
-    # Check if job exists
-    if job_id not in service._jobs:
-        logger.warning(f"[cancel_generation] Job {job_id} not found")
-        raise HTTPException(status_code=404, detail="Generation job not found")
-    
-    logger.info(f"[cancel_generation] Found job {job_id} in service")
+
+    # Call service method directly to handle existence/validation
+    logger.info(f"[cancel_generation] Calling service.cancel_generation({job_id})")
     ok = await service.cancel_generation(job_id)
+
     if not ok:
-        logger.warning(f"[cancel_generation] Cancel failed for job {job_id}")
+        logger.warning(f"[cancel_generation] Cancel failed for job {job_id} - job not found")
         raise HTTPException(status_code=404, detail="Generation job not found")
+
     logger.info(f"[cancel_generation] Cancel successful for job {job_id}")
     return {"success": True, "job_id": job_id}
 

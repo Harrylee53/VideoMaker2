@@ -59,6 +59,25 @@ tv_transition_duration = 0.5
 [paths]
 uploaded_dir = "uploaded"
 
+[tts]
+voice_choice = "googletranslate"
+random_voice = false
+elevenlabs_voice_name = "Adam"
+elevenlabs_api_key = ""
+aws_polly_voice = "Joey"
+streamlabs_polly_voice = "Matthew"
+tiktok_voice = "en_us_ghostface"
+tiktok_sessionid = "e48d90e31b40fb694f495ed117db9b3d"
+python_voice = 1
+py_voice_num = 2
+piper_model = "en_US-ryan-high.onnx"
+piper_executable = "piper"
+parallel_synthesis = false
+max_workers = 4
+retry_attempts = 3
+no_emojis = true
+silence_duration = 0.5
+
 [settings.background]
 background_video = "coffe-booth"
 background_audio = "lofi-2"
