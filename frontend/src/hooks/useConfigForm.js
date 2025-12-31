@@ -1,6 +1,12 @@
 import { useState, useEffect, useCallback } from 'react';
 import { getConfig, updateConfig, updateConfigSection, reloadConfig } from '../api/config';
 
+const logger = {
+  info: (...args) => console.log('[Hook] [INFO]', ...args),
+  debug: (...args) => console.debug('[Hook] [DEBUG]', ...args),
+  error: (...args) => console.error('[Hook] [ERROR]', ...args),
+};
+
 export const useConfigForm = () => {
   const [config, setConfig] = useState({});
   const [originalConfig, setOriginalConfig] = useState({});
@@ -10,16 +16,19 @@ export const useConfigForm = () => {
   const [lastSaved, setLastSaved] = useState(null);
 
   const fetchConfig = useCallback(async () => {
+    logger.info('[useConfigForm] Fetching config from backend');
     setLoading(true);
     try {
       const response = await getConfig();
       const settings = response.data.settings || {};
+      logger.debug('[useConfigForm] Config loaded:', settings);
       setConfig(settings);
       setOriginalConfig(JSON.parse(JSON.stringify(settings)));
       setModified({});
       setErrors({});
+      logger.info('[useConfigForm] Config loaded successfully');
     } catch (error) {
-      console.error('Failed to fetch config:', error);
+      logger.error('[useConfigForm] Failed to fetch config:', error);
     } finally {
       setLoading(false);
     }
@@ -57,8 +66,11 @@ export const useConfigForm = () => {
 
   const saveConfig = async (section = null) => {
     try {
+      logger.info(`[saveConfig] Saving section: ${section || 'all'}`);
+
       if (section) {
         await updateConfigSection(section, config[section]);
+        logger.debug(`[saveConfig] Section ${section} saved to backend`);
         setModified((prev) => {
           const newModified = { ...prev };
           delete newModified[section];
@@ -68,14 +80,20 @@ export const useConfigForm = () => {
         // Save all modified sections
         for (const sec in modified) {
           await updateConfigSection(sec, config[sec]);
+          logger.debug(`[saveConfig] Section ${sec} saved`);
         }
         setModified({});
       }
+
+      // CRITICAL: Reload from backend to ensure we have the persisted values
+      logger.info(`[saveConfig] Reloading config from backend after save`);
+      await fetchConfig();
+
       setLastSaved(new Date());
-      setOriginalConfig(JSON.parse(JSON.stringify(config)));
+      logger.info(`[saveConfig] Config saved and reloaded from backend`);
       return { success: true };
     } catch (error) {
-      console.error('Failed to save config:', error);
+      logger.error(`[saveConfig] Failed:`, error);
       return { success: false, error };
     }
   };

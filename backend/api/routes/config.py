@@ -1,23 +1,33 @@
 """Configuration endpoints."""
 
+import logging
 from fastapi import APIRouter, Request
 
 from backend.api.models.config import ConfigResponse, ConfigUpdateRequest, CredentialSetRequest
 
 router = APIRouter(tags=["config"])
+logger = logging.getLogger("backend.api.config")
 
 
 @router.get("/config", response_model=ConfigResponse)
 async def get_config(request: Request):
+    logger.info(f"[API] [INFO] GET /config - Fetching current config")
     service = request.app.state.config_service
     data = await service.get_config()
+    logger.info(f"[API] [INFO] Returning current config from disk")
     return ConfigResponse(**data)
 
 
 @router.patch("/config", response_model=dict)
 async def update_config(payload: ConfigUpdateRequest, request: Request):
+    logger.info(f"[API] [INFO] PATCH /config - Updating config section: {payload.section}")
     service = request.app.state.config_service
-    return await service.update_config(payload.section, payload.data)
+    result = await service.update_config(payload.section, payload.data)
+    if result.get("success"):
+        logger.info(f"[API] [INFO] Config updated and persisted successfully")
+    else:
+        logger.error(f"[API] [ERROR] Config update failed: {result.get('message')}")
+    return result
 
 
 @router.post("/credentials/{platform}", response_model=dict)
@@ -43,14 +53,21 @@ async def list_config_sections(request: Request):
 
 @router.get("/config/{section}")
 async def get_config_section(section: str, request: Request):
+    logger.info(f"[API] [INFO] GET /config/{section} - Fetching section")
     service = request.app.state.config_service
     return await service.get_config_section(section)
 
 
 @router.post("/config/{section}")
 async def update_config_section(section: str, data: dict, request: Request):
+    logger.info(f"[API] [INFO] POST /config/{section} - Updating section")
     service = request.app.state.config_service
-    return await service.update_config(section, data)
+    result = await service.update_config(section, data)
+    if result.get("success"):
+        logger.info(f"[API] [INFO] Section '{section}' updated and persisted")
+    else:
+        logger.error(f"[API] [ERROR] Section update failed: {result.get('message')}")
+    return result
 
 
 @router.post("/config/validate")

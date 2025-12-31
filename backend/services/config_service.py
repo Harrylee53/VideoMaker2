@@ -38,6 +38,8 @@ class ConfigService:
             from utils import settings
             import toml
 
+            logger.info(f"[ConfigService] [INFO] Loading config from disk: {self.config_path}")
+
             # Read full config.toml for comprehensive settings
             if not self.config_path.exists():
                 logger.warning(f"Config file not found: {self.config_path}")
@@ -49,6 +51,8 @@ class ConfigService:
 
             with open(self.config_path, "r") as f:
                 full_config = toml.load(f)
+
+            logger.debug(f"[ConfigService] [DEBUG] Config loaded from disk successfully")
 
             # Extract all major sections with defaults
             config_data = {
@@ -87,6 +91,9 @@ class ConfigService:
                     has_creds = bool(platform_config.get("credentials"))
                     credentials_status[platform] = enabled and has_creds
 
+            logger.info(f"[ConfigService] [INFO] Returning config with sections: {list(config_data.keys())}")
+            logger.debug(f"[ConfigService] [DEBUG] Credentials status: {credentials_status}")
+
             return {
                 "version": "3.3.0",
                 "settings": config_data,
@@ -94,7 +101,7 @@ class ConfigService:
             }
 
         except Exception as e:
-            logger.error(f"Error getting config: {e}", exc_info=True)
+            logger.error(f"[ConfigService] [ERROR] Error getting config: {e}", exc_info=True)
             return {
                 "version": "unknown",
                 "settings": {},
@@ -110,15 +117,21 @@ class ConfigService:
         try:
             import toml
 
+            logger.info(f"[ConfigService] [INFO] Updating section: {section}")
+            logger.debug(f"[ConfigService] [DEBUG] Section data: {data}")
+
             if not self.config_path.exists():
+                logger.error(f"[ConfigService] [ERROR] Config file not found: {self.config_path}")
                 return {"success": False, "message": "Config file not found"}
 
+            logger.debug(f"[ConfigService] [DEBUG] Loading current config from disk")
             with open(self.config_path, "r") as f:
                 config: Dict[str, Any] = toml.load(f)
 
             # Navigate/create nested sections using dot notation
             parts = [p for p in section.split(".") if p]
             if not parts:
+                logger.error(f"[ConfigService] [ERROR] Invalid section: {section}")
                 return {"success": False, "message": "Invalid section"}
 
             cursor: Dict[str, Any] = config
@@ -136,8 +149,12 @@ class ConfigService:
             else:
                 cursor[leaf] = data
 
+            logger.info(f"[ConfigService] [INFO] Persisting {section} to config.toml")
+            logger.debug(f"[ConfigService] [DEBUG] Writing config to: {self.config_path}")
             with open(self.config_path, "w") as f:
                 toml.dump(config, f)
+
+            logger.info(f"[ConfigService] [INFO] Successfully persisted {section} to config.toml")
 
             # Emit WebSocket event for config update
             import asyncio
@@ -149,13 +166,14 @@ class ConfigService:
                 loop = asyncio.get_running_loop()
                 if loop.is_running():
                     asyncio.create_task(manager.broadcast(payload, "status"))
+                    logger.debug(f"[ConfigService] [DEBUG] Broadcasted config_updated event")
             except RuntimeError:
-                pass
+                logger.debug(f"[ConfigService] [DEBUG] Could not broadcast WebSocket event")
 
             return {"success": True, "message": f"Section '{section}' updated"}
 
         except Exception as e:
-            logger.error(f"Error updating config: {e}", exc_info=True)
+            logger.error(f"[ConfigService] [ERROR] Error updating config: {e}", exc_info=True)
             return {"success": False, "message": str(e)}
 
     async def set_credentials(self, platform: str, credentials: Dict[str, str]) -> Dict[str, Any]:

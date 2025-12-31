@@ -70,6 +70,18 @@ const VideoGenerator = () => {
     loadHistory({ reset: true });
   }, [loadConfig, loadHistory]);
 
+  // Reload config when page becomes visible (user navigates back)
+  useEffect(() => {
+    const handleVisibilityChange = () => {
+      if (!document.hidden) {
+        loadConfig();
+      }
+    };
+
+    document.addEventListener('visibilitychange', handleVisibilityChange);
+    return () => document.removeEventListener('visibilitychange', handleVisibilityChange);
+  }, [loadConfig]);
+
   useEffect(() => {
     if (!generationState.isRunning || wsConnected) return undefined;
 

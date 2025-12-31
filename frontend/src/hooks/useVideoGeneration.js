@@ -39,6 +39,13 @@ const deriveConfig = (configData) => {
   };
 };
 
+const logger = {
+  info: (...args) => console.log('[Hook] [INFO]', ...args),
+  debug: (...args) => console.debug('[Hook] [DEBUG]', ...args),
+  error: (...args) => console.error('[Hook] [ERROR]', ...args),
+  warn: (...args) => console.warn('[Hook] [WARN]', ...args),
+};
+
 export const useVideoGeneration = () => {
   const [config, setConfig] = useState(null);
   const [configIssues, setConfigIssues] = useState([]);
@@ -65,10 +72,13 @@ export const useVideoGeneration = () => {
 
   const loadConfig = useCallback(async () => {
     try {
+      logger.info('[loadConfig] Loading fresh config from backend');
       setConfigLoading(true);
       setConfigError(null);
 
       const response = await getConfig();
+      logger.debug('[loadConfig] Config loaded:', response.data);
+
       const derived = deriveConfig(response.data);
       setConfig(derived);
 
@@ -77,7 +87,11 @@ export const useVideoGeneration = () => {
       if (!derived.backgroundVideo) issues.push('Background video not set.');
       if (!derived.ttsProvider) issues.push('TTS provider not set.');
       setConfigIssues(issues);
+
+      logger.info(`[loadConfig] Config loaded, issues: ${issues.length}`);
+      logger.debug(`[loadConfig] TTS Provider: ${derived.ttsProvider}, Background: ${derived.backgroundVideo}`);
     } catch (err) {
+      logger.error('[loadConfig] Failed:', err);
       setConfigError(err.response?.data?.message || err.message || 'Failed to load configuration');
     } finally {
       setConfigLoading(false);
@@ -361,6 +375,25 @@ export const useVideoGeneration = () => {
       return prev;
     });
   }, []);
+
+  // Load config on mount
+  useEffect(() => {
+    logger.info('[useVideoGeneration] Component mounted, loading config');
+    loadConfig();
+  }, [loadConfig]);
+
+  // Reload config when page becomes visible (user navigates back to tab)
+  useEffect(() => {
+    const handleVisibilityChange = () => {
+      if (!document.hidden) {
+        logger.info('[useVideoGeneration] Page became visible, reloading config');
+        loadConfig();
+      }
+    };
+
+    document.addEventListener('visibilitychange', handleVisibilityChange);
+    return () => document.removeEventListener('visibilitychange', handleVisibilityChange);
+  }, [loadConfig]);
 
   useEffect(() => {
     if (!generationState.isRunning || !generationState.startTimeMs) return undefined;

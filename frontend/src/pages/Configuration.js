@@ -141,7 +141,7 @@ const Configuration = () => {
         <p className="page-description text-muted">Manage your application settings and profiles</p>
       </div>
 
-      <ConfigurationButtons 
+      <ConfigurationButtons
         onReload={handleReload}
         onSave={handleSaveAll}
         onImport={handleImport}
@@ -151,24 +151,32 @@ const Configuration = () => {
         isModified={Object.keys(modified).length > 0}
       />
 
-      <div className="credential-status-section mb-4 p-3 bg-light rounded border">
-        {Object.keys(credStatus).length === 0 ? (
-          <span className="text-muted">No credentials configured.</span>
-        ) : (
-          Object.entries(credStatus).map(([platform, connected]) => (
-            <CredentialStatusBadge 
-              key={platform}
-              platform={platform}
-              connected={connected}
-            />
-          ))
-        )}
-        <button className="btn btn-sm btn-outline-secondary float-end" onClick={refreshStatus}>
-          Refresh Status
-        </button>
+      {/* Separate Upload Status Card */}
+      <div className="card mb-4">
+        <div className="card-header d-flex justify-content-between align-items-center">
+          <h3 className="card-title mb-0">📤 Upload Status</h3>
+        </div>
+        <div className="card-body">
+          {Object.keys(credStatus).length === 0 ? (
+            <span className="text-muted">No platforms configured.</span>
+          ) : (
+            <div className="d-flex flex-wrap gap-3">
+              {Object.entries(credStatus).map(([platform, connected]) => (
+                <CredentialStatusBadge
+                  key={platform}
+                  platform={platform}
+                  connected={connected}
+                />
+              ))}
+            </div>
+          )}
+          <button className="btn btn-sm btn-outline-secondary mt-3" onClick={refreshStatus}>
+            Refresh Status
+          </button>
+        </div>
       </div>
 
-      <ConfigForm 
+      <ConfigForm
         config={config}
         updateField={updateField}
         saveConfig={saveConfig}

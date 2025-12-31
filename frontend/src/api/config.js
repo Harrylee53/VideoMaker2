@@ -1,12 +1,36 @@
 import client from './client';
 
-export const getConfig = () => client.get('/config');
+const apiLogger = {
+  info: (...args) => console.log('[API] [INFO]', ...args),
+  debug: (...args) => console.log('[API] [DEBUG]', ...args),
+  error: (...args) => console.error('[API] [ERROR]', ...args),
+};
 
-export const updateConfig = (section, data) => client.patch('/config', { section, data });
+export const getConfig = async () => {
+  apiLogger.debug('GET /config');
+  const response = await client.get('/config');
+  apiLogger.debug('Config response:', response.data);
+  return response;
+};
 
-export const getConfigSection = (section) => client.get(`/config/${section}`);
+export const updateConfig = async (section, data) => {
+  apiLogger.debug('PATCH /config', { section, data });
+  const response = await client.patch('/config', { section, data });
+  apiLogger.debug('Config update response:', response.data);
+  return response;
+};
 
-export const updateConfigSection = (section, data) => client.post(`/config/${section}`, data);
+export const getConfigSection = (section) => {
+  apiLogger.debug(`GET /config/${section}`);
+  return client.get(`/config/${section}`);
+};
+
+export const updateConfigSection = async (section, data) => {
+  apiLogger.debug(`POST /config/${section}`, data);
+  const response = await client.post(`/config/${section}`, data);
+  apiLogger.debug(`Section update response:`, response.data);
+  return response;
+};
 
 export const getProfiles = () => client.get('/config/profiles');
 
@@ -32,4 +56,9 @@ export const exportConfig = () => client.post('/config/export');
 
 export const validateConfig = () => client.post('/config/validate');
 
-export const reloadConfig = () => client.get('/config'); // Same as getConfig but semantically different in UI
+export const reloadConfig = async () => {
+  apiLogger.debug('GET /config (reload)');
+  const response = await client.get('/config');
+  apiLogger.debug('Config reload response:', response.data);
+  return response;
+};
