@@ -1,5 +1,6 @@
 import { useState, useEffect, useCallback } from 'react';
 import { getCredentialStatus } from '../api/config';
+import logger from '../utils/logger';
 
 export const useCredentialStatus = (pollInterval = 30000) => {
   const [status, setStatus] = useState({});
@@ -12,7 +13,7 @@ export const useCredentialStatus = (pollInterval = 30000) => {
       setStatus(response.data.credentials_configured || {});
       setLastUpdated(new Date());
     } catch (error) {
-      console.error('Failed to fetch credential status:', error);
+      logger.error('[useCredentialStatus] Failed to fetch credential status:', error);
     } finally {
       setLoading(false);
     }

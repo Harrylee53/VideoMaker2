@@ -1,4 +1,5 @@
 import { useState, useEffect } from 'react';
+import logger from '../utils/logger';
 
 export const useLocalStorage = (key, initialValue) => {
   const [value, setValue] = useState(() => {
@@ -14,7 +15,7 @@ export const useLocalStorage = (key, initialValue) => {
     try {
       window.localStorage.setItem(key, JSON.stringify(value));
     } catch (error) {
-      console.error('Error saving to localStorage:', error);
+      logger.error(`[useLocalStorage] Error saving to localStorage: ${error}`);
     }
   }, [key, value]);
 

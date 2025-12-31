@@ -157,7 +157,7 @@ const Configuration = () => {
           <h3 className="card-title mb-0">📤 Upload Status</h3>
         </div>
         <div className="card-body">
-          {Object.keys(credStatus).length === 0 ? (
+          {!credStatus || Object.keys(credStatus).length === 0 ? (
             <span className="text-muted">No platforms configured.</span>
           ) : (
             <div className="d-flex flex-wrap gap-3">
