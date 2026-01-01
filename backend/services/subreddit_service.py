@@ -1,9 +1,9 @@
-from typing import List, Dict, Any
+from typing import List, Dict, Any, Optional
 from backend.services.base_service import BaseService
 
 class SubredditService(BaseService):
-    def __init__(self):
-        super().__init__()
+    def __init__(self, config_service: Optional[Any] = None):
+        super().__init__(config_service=config_service)
 
     async def list_favorites(self) -> List[str]:
         reddit_config = await self.get_config("reddit")

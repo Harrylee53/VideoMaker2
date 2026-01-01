@@ -5,8 +5,8 @@ from backend.api.models.tts import Voice, VoiceProgress
 from piper_voice_manager import PiperVoiceManager
 
 class TTSService(BaseService):
-    def __init__(self):
-        super().__init__()
+    def __init__(self, config_service: Optional[Any] = None):
+        super().__init__(config_service=config_service)
         self.voice_manager = PiperVoiceManager()
 
     async def list_voices(self, language: str = "", quality: str = "") -> List[Voice]:

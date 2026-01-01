@@ -9,8 +9,8 @@ from backend.utils.runtime import app_root
 from utils.background_downloader import download_background_asset
 
 class BackgroundService(BaseService):
-    def __init__(self):
-        super().__init__()
+    def __init__(self, config_service: Optional[Any] = None):
+        super().__init__(config_service=config_service)
         self.background_videos_path = app_root() / "utils" / "background_videos.json"
         # The GUI seems to use assets/backgrounds or similar. 
         # Looking at GUInew_optimized.py, it might use a different path.
