@@ -36,9 +36,9 @@ async def check_downloaded(request: AudioDownloadedCheckRequest):
 @router.post("/{audio_key}/download")
 async def download_audio(audio_key: str, background_tasks: BackgroundTasks):
     """Start downloading a background audio track."""
-    # Check if exists
-    audios = await service.list_background_audios()
-    if not any(audio.key == audio_key for audio in audios):
+    # Check if exists using direct lookup
+    audio = await service.get_audio_details(audio_key)
+    if not audio:
         raise HTTPException(status_code=404, detail="Background audio not found")
     
     background_tasks.add_task(service.download_audio, audio_key)

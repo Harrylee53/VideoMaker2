@@ -24,8 +24,7 @@ async def list_background_videos():
 @router.get("/{video_key}/details", response_model=Background)
 async def get_video_details(video_key: str):
     """Get detailed information about a specific background video."""
-    videos = await service.list_backgrounds()
-    video = next((v for v in videos if v.key == video_key), None)
+    video = await service.get_background(video_key)
     if not video:
         raise HTTPException(status_code=404, detail="Background video not found")
     
@@ -40,8 +39,7 @@ async def get_video_details(video_key: str):
 @router.post("/{video_key}/check-downloaded")
 async def check_video_downloaded(video_key: str):
     """Check if a specific video is downloaded locally."""
-    videos = await service.list_backgrounds()
-    video = next((v for v in videos if v.key == video_key), None)
+    video = await service.get_background(video_key)
     if not video:
         raise HTTPException(status_code=404, detail="Background video not found")
     
@@ -55,9 +53,9 @@ async def check_video_downloaded(video_key: str):
 @router.post("/{video_key}/download")
 async def download_background_video(video_key: str, background_tasks: BackgroundTasks):
     """Start downloading a background video."""
-    # Check if exists
-    videos = await service.list_backgrounds()
-    if not any(video.key == video_key for video in videos):
+    # Check if exists using optimized lookup
+    video = await service.get_background(video_key)
+    if not video:
         raise HTTPException(status_code=404, detail="Background video not found")
     
     background_tasks.add_task(service.download_background, video_key)

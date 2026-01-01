@@ -30,9 +30,9 @@ async def delete_background(key: str):
 
 @router.post("/{key}/download")
 async def download_background(key: str, background_tasks: BackgroundTasks):
-    # Check if exists
-    backgrounds = await service.list_backgrounds()
-    if not any(bg.key == key for bg in backgrounds):
+    # Check if exists using direct lookup
+    background = await service.get_background(key)
+    if not background:
         raise HTTPException(status_code=404, detail="Background not found")
     
     background_tasks.add_task(service.download_background, key)
@@ -40,9 +40,21 @@ async def download_background(key: str, background_tasks: BackgroundTasks):
 
 @router.get("/registry/status")
 async def get_registry_status():
-    backgrounds = await service.list_backgrounds()
-    total = len(backgrounds)
-    downloaded = sum(1 for bg in backgrounds if bg.downloaded)
+    # Use direct lookup to count efficiently without loading all data
+    raw_backgrounds = service._load_backgrounds_raw()
+    total = len([k for k in raw_backgrounds.keys() if k != "__comment"])
+    
+    # Count downloaded by checking file existence directly
+    downloaded = 0
+    for key, data in raw_backgrounds.items():
+        if key == "__comment":
+            continue
+        if isinstance(data, list) and len(data) >= 2:
+            filename = data[1]
+            file_path = service.assets_dir / filename
+            if file_path.exists():
+                downloaded += 1
+    
     return {
         "total": total,
         "downloaded": downloaded,

@@ -107,6 +107,36 @@ class BackgroundService(BaseService):
             file_size=file_path.stat().st_size if downloaded else None
         )
 
+    async def get_background(self, key: str) -> Optional[Background]:
+        """Get a single background video by key - optimized direct lookup."""
+        raw = self._load_backgrounds_raw()
+        if key not in raw:
+            return None
+        
+        data = raw[key]
+        if not isinstance(data, list) or len(data) < 3:
+            return None
+            
+        youtube_url = data[0]
+        filename = data[1]
+        citation = data[2]
+        position = 0
+        
+        # Check if file exists in assets/backgrounds
+        file_path = self.assets_dir / filename
+        downloaded = file_path.exists()
+        file_size = file_path.stat().st_size if downloaded else None
+        
+        return Background(
+            key=key,
+            youtube_url=youtube_url,
+            filename=filename,
+            citation=citation,
+            position=position,
+            downloaded=downloaded,
+            file_size=file_size
+        )
+
     async def delete_background(self, key: str) -> bool:
         raw = self._load_backgrounds_raw()
         if key not in raw:

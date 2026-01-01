@@ -249,15 +249,19 @@ def create_app() -> Any:
     from backend.services.subreddit_service import SubredditService
     from backend.utils.websocket_manager import manager as ws_manager
 
-    app.state.video_service = VideoService()
+    # Create a single ConfigService instance to avoid circular imports and multiple instances
+    config_service = ConfigService()
+    
+    # Create services with dependency injection to share the single config instance
+    app.state.config_service = config_service
+    app.state.video_service = VideoService(config_service=config_service)
     app.state.upload_service = UploadService()
-    app.state.config_service = ConfigService()
     app.state.diagnostics_service = DiagnosticsService()
-    app.state.background_service = BackgroundService()
-    app.state.tts_service = TTSService()
-    app.state.compilation_service = CompilationService()
-    app.state.music_service = MusicService()
-    app.state.subreddit_service = SubredditService()
+    app.state.background_service = BackgroundService(config_service=config_service)
+    app.state.tts_service = TTSService(config_service=config_service)
+    app.state.compilation_service = CompilationService(config_service=config_service)
+    app.state.music_service = MusicService(config_service=config_service)
+    app.state.subreddit_service = SubredditService(config_service=config_service)
 
     logs_service = LogsService()
     app.state.logs_service = logs_service

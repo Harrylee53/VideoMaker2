@@ -32,8 +32,9 @@ logger = logging.getLogger("backend.config_service")
 from backend.services.background_service import BackgroundService
 from backend.services.music_service import MusicService
 
-_background_service = BackgroundService()
-_music_service = MusicService()
+# Lazy initialization placeholders - will be instantiated on first access
+_background_service = None
+_music_service = None
 
 
 UPLOAD_PLATFORM_DEFAULTS: Dict[str, Dict[str, Any]] = {
@@ -141,12 +142,66 @@ def _merge_upload_defaults(upload_config: Any) -> Dict[str, Dict[str, Any]]:
 class ConfigService:
     """Service for configuration management."""
 
-    def __init__(self):
-        override = os.getenv("VIDEOMAKER2_CONFIG_PATH")
-        if override:
-            self.config_path = Path(override).expanduser().resolve()
+    _instance = None
+    _lock = None
+
+    def __new__(cls, background_service=None, music_service=None):
+        """
+        Singleton pattern to ensure only one ConfigService instance exists.
+        This prevents multiple stateful config instances and helps avoid circular imports.
+        """
+        if cls._instance is None:
+            cls._instance = super(ConfigService, cls).__new__(cls)
+            cls._lock = None  # Initialize lock for thread safety if needed
+        return cls._instance
+
+    def __init__(self, background_service=None, music_service=None):
+        # Only initialize once to prevent re-initialization in singleton pattern
+        if not hasattr(self, 'config_path'):
+            override = os.getenv("VIDEOMAKER2_CONFIG_PATH")
+            if override:
+                self.config_path = Path(override).expanduser().resolve()
+            else:
+                self.config_path = (Path.cwd() / "config.toml").resolve()
+            
+            # Store services or use lazy initialization
+            self._background_service = background_service
+            self._music_service = music_service
+
+    @classmethod
+    def get_instance(cls, background_service=None, music_service=None):
+        """
+        Get or create the singleton instance of ConfigService.
+        This method can be used to ensure dependency injection while maintaining singleton behavior.
+        
+        Args:
+            background_service: Optional BackgroundService instance for dependency injection
+            music_service: Optional MusicService instance for dependency injection
+            
+        Returns:
+            ConfigService: The singleton instance
+        """
+        if cls._instance is None:
+            cls._instance = cls(background_service, music_service)
         else:
-            self.config_path = (Path.cwd() / "config.toml").resolve()
+            # If instance exists but services weren't injected, update them
+            if background_service is not None:
+                cls._instance._background_service = background_service
+            if music_service is not None:
+                cls._instance._music_service = music_service
+        return cls._instance
+
+    def _get_background_service(self):
+        """Lazy initialization for background service."""
+        if self._background_service is None:
+            self._background_service = BackgroundService()
+        return self._background_service
+
+    def _get_music_service(self):
+        """Lazy initialization for music service."""
+        if self._music_service is None:
+            self._music_service = MusicService()
+        return self._music_service
 
     def _load_raw_config(self) -> Dict[str, Any]:
         import toml
@@ -287,7 +342,8 @@ class ConfigService:
 
             # Get background video and audio options
             try:
-                background_videos = await _background_service.list_backgrounds()
+                background_service = self._get_background_service()
+                background_videos = await background_service.list_backgrounds()
                 background_video_options = [
                     {
                         "key": video.key,
@@ -303,7 +359,8 @@ class ConfigService:
                 background_video_options = []
 
             try:
-                background_audios = await _music_service.list_background_audios()
+                music_service = self._get_music_service()
+                background_audios = await music_service.list_background_audios()
                 background_audio_options = [
                     {
                         "key": audio.key,

@@ -1,20 +1,20 @@
 """Music/Background Audio API models."""
 
-from datetime import datetime
+from datetime import datetime, timezone
 from typing import Optional
 from pydantic import BaseModel, Field
 
 class BackgroundAudio(BaseModel):
     """Background audio track model."""
     key: str
-    youtube_url: str = Field(..., alias="youtube_url")
+    youtube_url: str = Field(...)
     filename: str
     credit: str = ""
     downloaded: bool = False
     file_size: Optional[int] = None
     duration: Optional[str] = None
-    created_at: datetime = Field(default_factory=datetime.utcnow)
-    updated_at: datetime = Field(default_factory=datetime.utcnow)
+    created_at: datetime = Field(default_factory=lambda: datetime.now(timezone.utc))
+    updated_at: datetime = Field(default_factory=lambda: datetime.now(timezone.utc))
 
     class Config:
         populate_by_name = True
