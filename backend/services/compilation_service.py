@@ -10,8 +10,8 @@ from backend.api.models.compilation import CompilationConfig, CompilationJob
 from backend.utils.runtime import app_root
 
 class CompilationService(BaseService):
-    def __init__(self):
-        super().__init__()
+    def __init__(self, config_service: Optional[Any] = None):
+        super().__init__(config_service=config_service)
         self.results_dir = app_root() / "results"
         self.compilations_dir = self.results_dir / "compilations"
         self.compilations_dir.mkdir(parents=True, exist_ok=True)
