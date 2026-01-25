@@ -13,6 +13,7 @@ const navItems = [
   { to: '/library', label: 'Video Library' },
   { to: '/logs', label: 'System Logs' },
   { to: '/diagnostics', label: 'Diagnostics' },
+  { to: '/testing', label: 'Testing' },
   { to: '/settings', label: 'Settings / Profile' },
 ];
 

@@ -108,6 +108,7 @@ def create_app() -> Any:
     from backend.api.routes.music import router as music_router
     from backend.api.routes.subreddit import router as subreddit_router
     from backend.api.routes.results import router as results_router
+    from backend.api.routes.testing import router as testing_router
 
     api_v1 = APIRouter(prefix="/api/v1")
     api_v1.include_router(videos_router)
@@ -123,6 +124,7 @@ def create_app() -> Any:
     api_v1.include_router(music_router)
     api_v1.include_router(subreddit_router)
     api_v1.include_router(results_router)
+    api_v1.include_router(testing_router)
 
     app.include_router(api_v1)
     app.include_router(ws_router)
