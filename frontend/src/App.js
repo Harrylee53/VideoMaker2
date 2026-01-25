@@ -12,6 +12,7 @@ import Settings from './pages/Settings';
 import Logs from './pages/Logs';
 import Changelog from './pages/Changelog';
 import Diagnostics from './pages/Diagnostics';
+import Testing from './pages/Testing';
 import BackgroundVideos from './pages/BackgroundVideos';
 import MusicManagement from './pages/MusicManagement';
 import Compilation from './pages/Compilation';
@@ -45,6 +46,7 @@ const App = () => {
           <Route path="/logs" element={<Logs />} />
           <Route path="/changelog" element={<Changelog />} />
           <Route path="/diagnostics" element={<Diagnostics />} />
+          <Route path="/testing" element={<Testing />} />
           <Route path="/results-viewer" element={<ResultsViewer />} />
           <Route path="*" element={<NotFound />} />
         </Routes>
