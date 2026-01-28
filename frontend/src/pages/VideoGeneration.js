@@ -58,6 +58,7 @@ const VideoGeneration = () => {
   // Form state
   const [redditInput, setRedditInput] = useState('');
   const [generationStatus, setGenerationStatus] = useState(null);
+  const [generationError, setGenerationError] = useState(null);
   const [generatedVideo, setGeneratedVideo] = useState(null);
   const [progress, setProgress] = useState(0);
   const [statusMessage, setStatusMessage] = useState('');
@@ -90,14 +91,53 @@ const VideoGeneration = () => {
   }, []);
   
   useEffect(() => {
-    if (lastMessage?.type === 'generation_progress') {
+    if (!lastMessage) return;
+
+    // Handle generation progress events
+    if (lastMessage.type === 'generation_progress') {
       const data = lastMessage.data || {};
       setProgress(data.progress || 0);
       setStatusMessage(data.message || '');
-      
+
       if (data.status === 'completed' && data.video_id) {
         loadGeneratedVideo(data.video_id);
       }
+    }
+
+    // Handle generation started event
+    if (lastMessage.type === 'generation:started') {
+      setGenerationStatus('generating');
+      setProgress(0);
+      setStatusMessage('Generation started...');
+      setGenerationError(null);
+    }
+
+    // Handle generation completed event
+    if (lastMessage.type === 'generation:completed') {
+      const data = lastMessage.data || {};
+      setStatusMessage('Generation completed successfully!');
+      if (data.video_id) {
+        loadGeneratedVideo(data.video_id);
+      }
+    }
+
+    // Handle generation error event
+    if (lastMessage.type === 'generation:error') {
+      const data = lastMessage.data || {};
+      setGenerationStatus('failed');
+      setGenerationError(data.error_message || 'An error occurred during generation');
+      setStatusMessage('Generation failed');
+      setProgress(0);
+      showToast('Generation Error', data.error_message || 'An error occurred', 'error');
+    }
+
+    // Handle generation cancelled event
+    if (lastMessage.type === 'generation:cancelled') {
+      setGenerationStatus('cancelled');
+      setGenerationError(null);
+      setStatusMessage('Generation cancelled');
+      setProgress(0);
+      showToast('Generation Cancelled', 'The generation job was cancelled', 'warning');
     }
   }, [lastMessage]);
   
@@ -152,15 +192,16 @@ const VideoGeneration = () => {
   
   const handleGenerate = async (e) => {
     e.preventDefault();
-    
+
     if (!redditInput.trim()) {
       showToast('Validation Error', 'Please enter a Reddit post URL or subreddit name', 'warning');
       return;
     }
-    
+
     try {
       setLoading(true);
       setError(null);
+      setGenerationError(null);
       setProgress(0);
       setStatusMessage('Starting video generation...');
       setGenerationStatus('generating');
@@ -172,6 +213,7 @@ const VideoGeneration = () => {
       if (!subreddit) {
         showToast('Invalid Input', 'Could not parse Reddit URL. Please enter a valid Reddit post URL or subreddit name.', 'error');
         setGenerationStatus(null);
+        setGenerationError(null);
         return;
       }
       
@@ -229,7 +271,8 @@ const VideoGeneration = () => {
       showToast('Started', 'Video generation has started', 'info');
     } catch (err) {
       setError(err.response?.data?.message || err.message || 'Failed to start video generation');
-      setGenerationStatus(null);
+      setGenerationStatus('failed');
+      setGenerationError(err.response?.data?.message || err.message || 'Failed to start video generation');
       showToast('Error', 'Failed to start video generation', 'error');
     } finally {
       setLoading(false);
@@ -412,11 +455,26 @@ const VideoGeneration = () => {
                   type="button"
                   onClick={() => {
                     setGenerationStatus(null);
+                    setGenerationError(null);
                     setProgress(0);
                     setStatusMessage('');
                   }}
                 >
                   Cancel
+                </button>
+              )}
+              {(generationStatus === 'failed' || generationStatus === 'cancelled') && (
+                <button
+                  className="btn btn-secondary"
+                  type="button"
+                  onClick={() => {
+                    setGenerationStatus(null);
+                    setGenerationError(null);
+                    setProgress(0);
+                    setStatusMessage('');
+                  }}
+                >
+                  Try Again
                 </button>
               )}
             </div>
@@ -455,17 +513,60 @@ const VideoGeneration = () => {
                   />
                 </div>
               </div>
-              
+
               <div style={{ marginBottom: '16px' }}>
                 <div className="text-secondary" style={{ fontSize: '0.875rem', marginBottom: '4px' }}>
                   Status
                 </div>
                 <div>{statusMessage || 'Processing...'}</div>
               </div>
-              
+
               {wsConnected && (
                 <div className="badge badge-success">Live Updates</div>
               )}
+            </div>
+          )}
+
+          {generationStatus === 'failed' && (
+            <div style={{ padding: '24px' }}>
+              <div className="badge badge-error" style={{ marginBottom: '16px' }}>
+                Generation Failed
+              </div>
+
+              <div style={{ marginBottom: '16px' }}>
+                <div className="text-secondary" style={{ fontSize: '0.875rem', marginBottom: '4px' }}>
+                  Error Message
+                </div>
+                <div style={{ color: 'var(--error-color)', fontWeight: 500 }}>
+                  {generationError || 'An unknown error occurred'}
+                </div>
+              </div>
+
+              <div style={{ marginBottom: '16px' }}>
+                <div className="text-secondary" style={{ fontSize: '0.875rem', marginBottom: '4px' }}>
+                  Status
+                </div>
+                <div>{statusMessage || 'Generation failed'}</div>
+              </div>
+            </div>
+          )}
+
+          {generationStatus === 'cancelled' && (
+            <div style={{ padding: '24px' }}>
+              <div className="badge badge-warning" style={{ marginBottom: '16px' }}>
+                Generation Cancelled
+              </div>
+
+              <div style={{ marginBottom: '16px' }}>
+                <div className="text-secondary" style={{ fontSize: '0.875rem', marginBottom: '4px' }}>
+                  Status
+                </div>
+                <div>{statusMessage || 'Generation was cancelled'}</div>
+              </div>
+
+              <div style={{ marginTop: '16px', fontSize: '0.875rem', color: 'var(--text-secondary)' }}>
+                Click "Try Again" to generate a new video with the same settings.
+              </div>
             </div>
           )}
           
