@@ -1,28 +1,69 @@
 {
-    "__comment": "Test data for optimization testing",
-    "bg1": [
-        "https://example.com/1",
-        "bg1.mp4",
-        "Test citation 1"
-    ],
-    "bg2": [
-        "https://example.com/2",
-        "bg2.mp4",
-        "Test citation 2"
-    ],
-    "bg3": [
-        "https://example.com/3",
-        "bg3.mp4",
-        "Test citation 3"
-    ],
-    "bg4": [
-        "https://example.com/4",
-        "bg4.mp4",
-        "Test citation 4"
-    ],
-    "bg5": [
-        "https://example.com/5",
-        "bg5.mp4",
-        "Test citation 5"
-    ]
+    "__comment": "Background videos for Reddit video maker. Format: {url, filename, credit, position}",
+    "minecraft": {
+        "url": "https://www.youtube.com/watch?v=n_Dv4A5qydk",
+        "filename": "Itslpsn-minecraft-2.mp4",
+        "credit": "Minecraft Parkour",
+        "position": 0
+    },
+    "gta": {
+        "url": "https://www.youtube.com/watch?v=gnv9Z5vVb5c",
+        "filename": "Achy Gaming-bike-parkour-gta.mp4",
+        "credit": "GTA V Stunt",
+        "position": 0
+    },
+    "rocket-league": {
+        "url": "https://www.youtube.com/watch?v=rLDPn_iWRkE",
+        "filename": "Orbital Gameplay-rocket_league.mp4",
+        "credit": "Rocket League",
+        "position": 0
+    },
+    "csgo-surf": {
+        "url": "",
+        "filename": "Aki-csgo-surf.mp4",
+        "credit": "CSGO Surf",
+        "position": 0
+    },
+    "parkour": {
+        "url": "",
+        "filename": "bbswitzer-parkour.mp4",
+        "credit": "Parkour",
+        "position": 0
+    },
+    "steep": {
+        "url": "",
+        "filename": "joel-steep.mp4",
+        "credit": "Steep Game",
+        "position": 0
+    },
+    "multiversus": {
+        "url": "",
+        "filename": "MKIceAndFire-multiversus.mp4",
+        "credit": "Multiversus",
+        "position": 0
+    },
+    "cluster-truck": {
+        "url": "",
+        "filename": "No Copyright Gameplay-cluster_truck.mp4",
+        "credit": "Cluster Truck",
+        "position": 0
+    },
+    "arsenal": {
+        "url": "",
+        "filename": "Unknown-Arsenal.mp4",
+        "credit": "Arsenal",
+        "position": 0
+    },
+    "coffee-booth": {
+        "url": "",
+        "filename": "Unknown-coffe-booth.mp4",
+        "credit": "Coffee Booth",
+        "position": 0
+    },
+    "MC1": {
+        "url": "https://www.youtube.com/watch?v=vL7xADaAWlo",
+        "filename": "MC1.mp4",
+        "credit": "",
+        "position": 0
+    }
 }

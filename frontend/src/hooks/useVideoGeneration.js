@@ -11,6 +11,33 @@ import { listResults } from '../api/results';
 import { calculateElapsedMs, estimateRemainingMs } from '../utils/progressCalculations';
 import logger from '../utils/logger';
 
+const VIDEO_GENERATION_STATE_KEY = 'videoGenerationState';
+
+const loadPersistedState = () => {
+  try {
+    const stored = sessionStorage.getItem(VIDEO_GENERATION_STATE_KEY);
+    return stored ? JSON.parse(stored) : null;
+  } catch {
+    return null;
+  }
+};
+
+const persistState = (state) => {
+  try {
+    sessionStorage.setItem(VIDEO_GENERATION_STATE_KEY, JSON.stringify(state));
+  } catch {
+    // Ignore storage errors
+  }
+};
+
+const clearPersistedState = () => {
+  try {
+    sessionStorage.removeItem(VIDEO_GENERATION_STATE_KEY);
+  } catch {
+    // Ignore storage errors
+  }
+};
+
 const buildInitialVideos = (total) => {
   const safeTotal = Math.max(0, Number(total) || 0);
   return Array.from({ length: safeTotal }, (_, idx) => ({
@@ -51,7 +78,12 @@ export const useVideoGeneration = () => {
   const [historyLoading, setHistoryLoading] = useState(false);
   const [historyOffset, setHistoryOffset] = useState(0);
 
-  const [generationState, setGenerationState] = useState({
+  const [generationState, setGenerationState] = useState(() => {
+  const persisted = loadPersistedState();
+  if (persisted?.isRunning && persisted.startTimeMs) {
+    return persisted;
+  }
+  return {
     jobId: null,
     isRunning: false,
     videos: [],
@@ -60,7 +92,8 @@ export const useVideoGeneration = () => {
     startTimeMs: null,
     elapsedMs: 0,
     etaMs: null,
-  });
+  };
+});
 
   const isConfigured = useMemo(() => configIssues.length === 0 && !!config, [config, configIssues.length]);
 
@@ -320,6 +353,8 @@ export const useVideoGeneration = () => {
 
         logger.info(`[handleGenerationEvent] Generation completed, isRunning=false, totalCount=${prev.totalCount}, completedCount=${videos.filter((v) => v.status === 'completed').length}`);
 
+        clearPersistedState();
+
         return {
           ...prev,
           isRunning: false,
@@ -337,6 +372,8 @@ export const useVideoGeneration = () => {
             ? v
             : { ...v, status: 'cancelled', message: 'Cancelled', percentage: v.percentage || 0 }
         );
+
+        clearPersistedState();
 
         return {
           ...prev,
@@ -357,6 +394,8 @@ export const useVideoGeneration = () => {
           }
           return v;
         });
+
+        clearPersistedState();
 
         return {
           ...prev,
@@ -389,6 +428,18 @@ export const useVideoGeneration = () => {
     return () => document.removeEventListener('visibilitychange', handleVisibilityChange);
   }, [loadConfig]);
 
+  // Persist generation state to sessionStorage (only on important state changes)
+  useEffect(() => {
+    // Only persist when running and at reasonable intervals
+    if (generationState.isRunning && generationState.jobId) {
+      // Debounce persistence to avoid excessive writes
+      const timeoutId = setTimeout(() => {
+        persistState(generationState);
+      }, 500);
+      return () => clearTimeout(timeoutId);
+    }
+  }, [generationState.isRunning, generationState.jobId, generationState.completedCount]);
+
   useEffect(() => {
     if (!generationState.isRunning || !generationState.startTimeMs) return undefined;
 
@@ -410,6 +461,7 @@ export const useVideoGeneration = () => {
   }, [generationState.isRunning, generationState.startTimeMs]);
 
   const resetGeneration = useCallback(() => {
+    clearPersistedState();
     setGenerationState({
       jobId: null,
       isRunning: false,

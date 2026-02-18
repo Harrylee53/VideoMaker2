@@ -13,11 +13,238 @@ from backend.api.models.video import (
     VideoGenerateRequest,
     VideoMetadata,
     VideoUpdateRequest,
+    VideoExplorerListResponse,
+    VideoExplorerMetadata,
+    VideoFolder,
+    BatchUploadRequest,
+    BatchUploadResponse,
+    UploadStatus,
+    UploadHistoryEntry,
 )
 
 logger = logging.getLogger("backend.api.videos")
 
 router = APIRouter(prefix="/videos", tags=["videos"])
+
+
+@router.get("/explorer", response_model=VideoExplorerListResponse)
+async def get_video_explorer(
+    request: Request,
+    sort_by: str = Query("modified_at", description="Field to sort by"),
+    sort_order: str = Query("desc", description="Sort order: asc or desc"),
+    filter_folder: Optional[str] = Query(None, description="Filter by source folder"),
+    filter_status: Optional[str] = Query(None, description="Filter by upload status"),
+    search: Optional[str] = Query(None, description="Search in filename"),
+    page: int = Query(1, ge=1, description="Page number"),
+    per_page: int = Query(50, ge=1, le=200, description="Items per page"),
+):
+    """Get paginated list of videos with extended metadata for explorer view.
+    
+    Returns videos with file size, duration, upload status, and folder information.
+    Supports sorting, filtering, and searching.
+    """
+    logger.info(f"GET /api/v1/videos/explorer called with sort_by={sort_by}, sort_order={sort_order}, "
+                f"filter_folder={filter_folder}, filter_status={filter_status}, search={search}, "
+                f"page={page}, per_page={per_page}")
+    
+    service = request.app.state.video_service
+    upload_history_service = getattr(request.app.state, "upload_history_service", None)
+    
+    result = await service.get_explorer_videos(
+        sort_by=sort_by,
+        sort_order=sort_order,
+        filter_folder=filter_folder,
+        filter_status=filter_status,
+        search=search,
+        page=page,
+        per_page=per_page,
+        upload_history_service=upload_history_service
+    )
+    
+    # Convert to response models
+    videos = []
+    for video_data in result.get("videos", []):
+        # Convert upload history entries
+        upload_history = []
+        for entry in video_data.get("upload_history", []):
+            uploaded_at = entry.get("uploaded_at")
+            if isinstance(uploaded_at, str):
+                try:
+                    uploaded_at = datetime.fromisoformat(uploaded_at.replace('Z', '+00:00'))
+                except ValueError:
+                    uploaded_at = datetime.utcnow()
+            elif uploaded_at is None:
+                uploaded_at = datetime.utcnow()
+            
+            upload_history.append(UploadHistoryEntry(
+                platform=entry.get("platform", ""),
+                uploaded_at=uploaded_at,
+                status=entry.get("status", ""),
+                error_message=entry.get("error_message")
+            ))
+        
+        # Convert timestamps
+        created_at = video_data.get("created_at")
+        if isinstance(created_at, (int, float)):
+            created_at = datetime.utcfromtimestamp(created_at)
+        elif isinstance(created_at, str):
+            try:
+                created_at = datetime.fromisoformat(created_at.replace('Z', '+00:00'))
+            except ValueError:
+                created_at = datetime.utcnow()
+        elif created_at is None:
+            created_at = datetime.utcnow()
+        
+        modified_at = video_data.get("modified_at")
+        if isinstance(modified_at, (int, float)):
+            modified_at = datetime.utcfromtimestamp(modified_at)
+        elif isinstance(modified_at, str):
+            try:
+                modified_at = datetime.fromisoformat(modified_at.replace('Z', '+00:00'))
+            except ValueError:
+                modified_at = datetime.utcnow()
+        elif modified_at is None:
+            modified_at = datetime.utcnow()
+        
+        # Map upload status string to enum
+        status_str = video_data.get("upload_status", "never_uploaded")
+        try:
+            upload_status_enum = UploadStatus(status_str)
+        except ValueError:
+            upload_status_enum = UploadStatus.NEVER_UPLOADED
+        
+        videos.append(VideoExplorerMetadata(
+            id=video_data.get("id", ""),
+            filename=video_data.get("filename", ""),
+            file_size_bytes=video_data.get("file_size_bytes", 0),
+            file_size_formatted=video_data.get("file_size_formatted", "0 B"),
+            duration_seconds=video_data.get("duration_seconds"),
+            duration_formatted=video_data.get("duration_formatted"),
+            source_folder=video_data.get("source_folder", ""),
+            created_at=created_at,
+            modified_at=modified_at,
+            upload_status=upload_status_enum,
+            upload_history=upload_history,
+            thumbnail_url=video_data.get("thumbnail_url")
+        ))
+    
+    # Convert folders
+    folders = []
+    for folder_data in result.get("folders", []):
+        last_modified = folder_data.get("last_modified")
+        if isinstance(last_modified, (int, float)):
+            last_modified = datetime.utcfromtimestamp(last_modified)
+        elif isinstance(last_modified, str):
+            try:
+                last_modified = datetime.fromisoformat(last_modified.replace('Z', '+00:00'))
+            except ValueError:
+                last_modified = None
+        
+        folders.append(VideoFolder(
+            name=folder_data.get("name", ""),
+            path=folder_data.get("path", ""),
+            video_count=folder_data.get("video_count", 0),
+            total_size_bytes=folder_data.get("total_size_bytes", 0),
+            total_size_formatted=folder_data.get("total_size_formatted", "0 B"),
+            last_modified=last_modified
+        ))
+    
+    return VideoExplorerListResponse(
+        videos=videos,
+        pagination=result.get("pagination", {}),
+        folders=folders,
+        total_count=result.get("total_count", 0),
+        filtered_count=result.get("filtered_count", 0)
+    )
+
+
+@router.get("/folders", response_model=List[VideoFolder])
+async def get_video_folders(request: Request):
+    """Get list of subreddit folders with video counts and total sizes.
+    
+    Returns all folders containing videos with statistics.
+    """
+    logger.info("GET /api/v1/videos/folders called")
+    
+    service = request.app.state.video_service
+    folders_data = await service.get_folders_with_stats()
+    
+    folders = []
+    for folder_data in folders_data:
+        last_modified = folder_data.get("last_modified")
+        if isinstance(last_modified, (int, float)):
+            last_modified = datetime.utcfromtimestamp(last_modified)
+        elif isinstance(last_modified, str):
+            try:
+                last_modified = datetime.fromisoformat(last_modified.replace('Z', '+00:00'))
+            except ValueError:
+                last_modified = None
+        
+        folders.append(VideoFolder(
+            name=folder_data.get("name", ""),
+            path=folder_data.get("path", ""),
+            video_count=folder_data.get("video_count", 0),
+            total_size_bytes=folder_data.get("total_size_bytes", 0),
+            total_size_formatted=folder_data.get("total_size_formatted", "0 B"),
+            last_modified=last_modified
+        ))
+    
+    return folders
+
+
+@router.post("/batch-upload", response_model=BatchUploadResponse)
+async def batch_upload_videos(payload: BatchUploadRequest, request: Request):
+    """Queue multiple videos for upload to various platforms.
+    
+    Accepts a list of videos with their target platforms and optional metadata.
+    Returns job IDs for tracking upload progress.
+    """
+    logger.info(f"POST /api/v1/videos/batch-upload called with {len(payload.videos)} videos")
+    
+    service = request.app.state.video_service
+    upload_history_service = getattr(request.app.state, "upload_history_service", None)
+    
+    job_ids = []
+    queued_count = 0
+    
+    for item in payload.videos:
+        video_id = item.video_id
+        
+        # Determine platforms to use
+        platforms = item.platforms
+        if not platforms and payload.default_platforms:
+            platforms = payload.default_platforms
+        
+        if not platforms:
+            logger.warning(f"No platforms specified for video {video_id}, skipping")
+            continue
+        
+        # Create job ID for this upload
+        job_id = f"upload_{uuid.uuid4().hex}"
+        
+        # Record pending upload in history for each platform
+        if upload_history_service:
+            for platform in platforms:
+                upload_history_service.record_upload(
+                    video_id=video_id,
+                    platform=platform,
+                    status="pending"
+                )
+        
+        job_ids.append(job_id)
+        queued_count += 1
+        
+        logger.info(f"Queued video {video_id} for upload to {platforms} with job_id={job_id}")
+    
+    # TODO: Integrate with actual upload queue/service when available
+    # For now, we just record the pending uploads and return success
+    
+    return BatchUploadResponse(
+        success=True,
+        queued_count=queued_count,
+        job_ids=job_ids,
+        message=f"Successfully queued {queued_count} videos for upload"
+    )
 
 
 @router.get("", response_model=List[VideoMetadata])

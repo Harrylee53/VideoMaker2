@@ -6,6 +6,7 @@ const navItems = [
   { to: '/generate', label: 'Video Generator' },
   { to: '/upload', label: 'Upload Videos' },
   { to: '/queue', label: 'Upload Queue' },
+  { to: '/platforms', label: 'Platforms' },
   { to: '/config', label: 'Configuration' },
   { to: '/backgrounds', label: 'Background Videos' },
   { to: '/music', label: 'Music Management' },
@@ -13,7 +14,6 @@ const navItems = [
   { to: '/library', label: 'Video Library' },
   { to: '/logs', label: 'System Logs' },
   { to: '/diagnostics', label: 'Diagnostics' },
-  { to: '/settings', label: 'Settings / Profile' },
 ];
 
 const Sidebar = ({ isOpen = false, onNavigate }) => {

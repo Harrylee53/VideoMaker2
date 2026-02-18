@@ -11,6 +11,30 @@ from subprocess import Popen
 from typing import NoReturn, Optional, List
 import re
 import threading
+import ssl
+import warnings
+
+# =============================================================================
+# SSL CERTIFICATE FIX FOR WINDOWS PYTHON
+# =============================================================================
+# This fixes the "SSL: CERTIFICATE_VERIFY_FAILED" error that occurs on Windows
+# with the Microsoft Store version of Python, which doesn't have access to the
+# system's root certificates by default.
+# 
+# Error: "certificate verify failed: unable to get local issuer certificate"
+# 
+# This must be done BEFORE any imports that use SSL (like requests, yt_dlp, etc.)
+# =============================================================================
+
+# Use certifi for proper SSL verification with trusted CA certificates
+try:
+    import certifi
+    os.environ['SSL_CERT_FILE'] = certifi.where()
+    os.environ['REQUESTS_CA_BUNDLE'] = certifi.where()
+except ImportError:
+    # Fallback: If certifi is not available, log a warning
+    print("Warning: certifi not installed. SSL verification may fail on Windows.")
+    print("Install with: pip install certifi")
 
 from config.migrate import migrate_config, check_needs_migration
 
@@ -22,6 +46,10 @@ logging.basicConfig(
     format='%(asctime)s - %(name)s - %(levelname)s - %(message)s'
 )
 logger = logging.getLogger(__name__)
+
+# Debug logger for video generation failures
+from utils.debug_logger import DebugLogger
+debug_logger = DebugLogger()
 
 # Print simple welcome message instead of ASCII art
 print("Reddit Video Maker Bot")
@@ -37,6 +65,7 @@ download_background_audio = None
 chop_background = None
 make_final_video = None
 make_final_video_with_platforms = None
+BackgroundVideoDownloadError = None
 
 # Upload workflow (lazy-loaded)
 UploadWorkflow = None
@@ -54,6 +83,7 @@ def _ensure_video_dependencies_loaded():
     global save_text_to_mp3, get_screenshots_of_reddit_posts
     global get_background_config, download_background_video
     global download_background_audio, chop_background, make_final_video, make_final_video_with_platforms
+    global BackgroundVideoDownloadError
 
     with _PIPELINE_IMPORT_LOCK:
         if get_subreddit_threads is not None:
@@ -79,11 +109,13 @@ def _ensure_video_dependencies_loaded():
             download_background_video as _download_background_video,
             download_background_audio as _download_background_audio,
             chop_background as _chop_background,
+            BackgroundVideoDownloadError as _BackgroundVideoDownloadError,
         )
         get_background_config = _get_background_config
         download_background_video = _download_background_video
         download_background_audio = _download_background_audio
         chop_background = _chop_background
+        BackgroundVideoDownloadError = _BackgroundVideoDownloadError
 
         print("STATUS: Loading video composer...")
         from video_creation.final_video import make_final_video as _make_final_video, make_final_video_with_platforms as _make_final_video_with_platforms
@@ -240,8 +272,26 @@ def main(POST_ID=None, upload_workflow=None, target_platforms: Optional[List[str
         "video": get_background_config("video"),
         "audio": get_background_config("audio"),
     }
-    download_background_video(bg_config["video"])
-    download_background_audio(bg_config["audio"])
+    try:
+        download_background_video(bg_config["video"])
+    except BackgroundVideoDownloadError as e:
+        error_msg = f"Background video missing: {str(e)}"
+        print(f"ERROR: {error_msg}")
+        print("ERROR: The background video could not be downloaded because it was not found (404). "
+              "Please check the video URL or select a different background.")
+        log_path = debug_logger.save_failure_log(error_msg=error_msg, exception_obj=e)
+        print(f"📝 Debug log saved to: {log_path}")
+        sys.exit(1)
+    try:
+        download_background_audio(bg_config["audio"])
+    except BackgroundVideoDownloadError as e:
+        error_msg = f"Background audio missing: {str(e)}"
+        print(f"ERROR: {error_msg}")
+        print("ERROR: The background audio could not be downloaded because it was not found (404). "
+              "Please check the audio URL or select a different background.")
+        log_path = debug_logger.save_failure_log(error_msg=error_msg, exception_obj=e)
+        print(f"📝 Debug log saved to: {log_path}")
+        sys.exit(1)
     chop_background(bg_config, length, reddit_object)
     print("STEP_COMPLETE: BACKGROUND 70")
 
@@ -311,6 +361,11 @@ def run_many(times, upload_workflow=None, target_platforms: Optional[List[str]] 
                  disable_uploads=disable_uploads)
         except Exception as e:
             print_step(f"Iteration {x} failed: {e}")
+            log_path = debug_logger.save_failure_log(
+                error_msg=f"Iteration {x} failed: {e}",
+                exception_obj=e
+            )
+            print(f"📝 Debug log saved to: {log_path}")
             continue
 
         print(f"VIDEO_COMPLETE: {x}")

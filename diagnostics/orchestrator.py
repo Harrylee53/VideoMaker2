@@ -39,6 +39,19 @@ class DiagnosticsOrchestrator:
         logger.info("Running diagnostics scanner...")
         diagnostics_results = self.scanner.run_all_checks()
         
+        # Convert DiagnosticsResult objects to dicts for frontend compatibility
+        results_list = []
+        for result in diagnostics_results:
+            if hasattr(result, 'to_dict'):
+                result_dict = result.to_dict()
+                # Map check_name to name for frontend compatibility
+                result_dict['name'] = result_dict.get('check_name', '')
+                # Convert status to lowercase for frontend compatibility
+                result_dict['status'] = result_dict.get('status', '').lower()
+                results_list.append(result_dict)
+            else:
+                results_list.append(result)
+        
         # Run tests if requested
         test_results = None
         if run_tests:
@@ -55,7 +68,8 @@ class DiagnosticsOrchestrator:
         logger.info("Diagnostics workflow completed")
         
         return {
-            "diagnostics_results": diagnostics_results,
+            "results": results_list,  # Frontend-compatible format
+            "diagnostics_results": results_list,  # Same as results for frontend compatibility
             "test_results": test_results,
             "report": report,
             "brief_summary": brief_summary
@@ -72,7 +86,8 @@ class DiagnosticsOrchestrator:
         report = self.reporter.generate_report(None, test_results)
         
         return {
-            "diagnostics_results": None,
+            "results": [],  # No diagnostics in tests-only mode
+            "diagnostics_results": [],  # Empty list for consistency
             "test_results": test_results,
             "report": report,
             "brief_summary": self.reporter.generate_brief_summary(None, test_results)
@@ -91,7 +106,20 @@ class DiagnosticsOrchestrator:
         return self.reporter.copy_to_clipboard(report)
 
 
-def run_diagnostics_workflow(include_tests: bool = True) -> Dict[str, Any]:
+def run_diagnostics(include_tests: bool = False) -> Dict[str, Any]:
+    """
+    Alias for run_diagnostics_workflow for backward compatibility.
+    
+    Args:
+        include_tests: Whether to run tests as part of workflow
+    
+    Returns:
+        Dict containing all results and report
+    """
+    return run_diagnostics_workflow(include_tests=include_tests)
+
+
+def run_diagnostics_workflow(include_tests: bool = False) -> Dict[str, Any]:
     """
     Main entry point for diagnostics workflow.
     

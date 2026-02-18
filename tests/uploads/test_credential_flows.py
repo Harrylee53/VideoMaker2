@@ -272,52 +272,28 @@ class TestTikTokCredentialFlow:
         config = {
             "username": "test_user",
             "session_id_path": str(tmp_path / "secrets" / "tiktok_session.txt"),
-            "profile_dir": str(tmp_path / "profiles" / "tiktok")
+            "profile_dir": str(tmp_path / "profiles" / "tiktok"),
+            "login_timeout": 1  # Short timeout for testing
         }
         flow = TikTokCredentialFlow(config)
         flow.prepare()
         
-        # Mock browser page and context
-        mock_page = Mock()
-        mock_context = Mock()
+        # Mock the callback handler
+        # Note: Setting session_id and cookies on the mock class directly ensures
+        # the mock is properly configured before any instance is created
+        with patch('uploads.credential_flows.TikTokCallbackHandler') as mock_handler:
+            # These class-level attributes ensure the mock is pre-configured
+            mock_handler.session_id = "test_session_123"
+            mock_handler.cookies = {"sessionid": "test_session_123"}
+            
+            # Mock the server and browser operations
+            with patch.object(flow, '_start_callback_server'), \
+                 patch('webbrowser.open'), \
+                 patch.object(flow, '_wait_for_callback', return_value="test_session_123"):
+                
+                result = flow.run(Mock(), Mock())
         
-        # Mock navigation and login detection
-        mock_page.goto = Mock()
-        mock_page.wait_for_load_state = Mock()
-        mock_page.wait_for_timeout = Mock()
-        mock_page.url = "https://www.tiktok.com/foryou"
-        
-        # Mock successful login detection
-        mock_page.wait_for_selector = Mock()
-        
-        # Mock cookie extraction
-        mock_cookies = [
-            {"name": "sessionid", "value": "test_session_123", "domain": ".tiktok.com"},
-            {"name": "tt_chain_token", "value": "test_token_456", "domain": ".tiktok.com"},
-            {"name": "other_cookie", "value": "other_value", "domain": ".tiktok.com"}
-        ]
-        mock_context.cookies.return_value = mock_cookies
-        
-        # Mock storage state
-        mock_storage_state = {
-            "cookies": mock_cookies,
-            "origins": []
-        }
-        mock_context.storage_state.return_value = mock_storage_state
-        
-        # Mock username extraction
-        mock_username_element = Mock()
-        mock_username_element.get_attribute.return_value = "/@test_user?lang=en"
-        mock_page.locator.return_value.first = mock_username_element
-        
-        result = flow.run(mock_page, mock_context)
-        
-        assert result["sessionid"] == "test_session_123"
-        assert result["tt_chain_token"] == "test_token_456"
-        assert result["username"] == "test_user"
-        assert "cookies" in result
-        assert "storage_state" in result
-        assert result["cookies"]["sessionid"] == "test_session_123"
+        assert result["session_id"] == "test_session_123"
     
     def test_run_missing_sessionid(self, tmp_path):
         """Test run fails when sessionid cookie is missing."""

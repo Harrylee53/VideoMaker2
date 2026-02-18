@@ -11,7 +11,7 @@ This module provides:
 from .scanner import ComprehensiveDiagnosticsScanner, DiagnosticsResult, run_comprehensive_diagnostics
 from .test_runner import TestSuiteRunner, TestResult, run_all_tests
 from .reporter import DiagnosticsReporter
-from .orchestrator import DiagnosticsOrchestrator, run_diagnostics_workflow
+from .orchestrator import DiagnosticsOrchestrator, run_diagnostics_workflow, run_diagnostics
 
 __all__ = [
     'ComprehensiveDiagnosticsScanner',
@@ -23,4 +23,5 @@ __all__ = [
     'run_comprehensive_diagnostics',
     'run_all_tests',
     'run_diagnostics_workflow',
+    'run_diagnostics',
 ]

@@ -11,22 +11,26 @@ Supports two modes:
 Normalizes errors into custom exceptions for GUI to surface.
 """
 
+import certifi
 import hashlib
+import logging
 import mimetypes
 import os
 import re
 import shutil
 import tempfile
 import threading
+import warnings
 from pathlib import Path
 from typing import Dict, Tuple, Optional, Callable
 from urllib.parse import urlparse
 from urllib.error import URLError
+
 import requests
 import yt_dlp
 
-
-# Custom Exceptions
+# Set up logger for security warnings
+logger = logging.getLogger(__name__)
 class BackgroundDownloadError(Exception):
     """Base exception for background downloader errors."""
     pass
@@ -177,7 +181,7 @@ def derive_filename(url: str, default_ext: str = '.mp4') -> str:
     return filename
 
 
-def _download_direct_file(url: str, temp_file: Path, headers: Dict[str, str], progress_callback: Optional[Callable[[int, int], None]] = None) -> None:
+def _download_direct_file(url: str, temp_file: Path, headers: Dict[str, str], progress_callback: Optional[Callable[[int, int], None]] = None, allow_insecure: bool = False) -> None:
     """
     Download a file directly via HTTP(S).
     
@@ -186,7 +190,9 @@ def _download_direct_file(url: str, temp_file: Path, headers: Dict[str, str], pr
         temp_file: Path to save the file
         headers: HTTP headers to use
         progress_callback: Optional callback for progress updates
-        
+        allow_insecure: If True, allow disabling SSL verification as last resort (insecure)
+                       If False (default), raise exception when SSL verification fails
+    
     Raises:
         DownloadFailedError: If download fails
         FileTooLargeError: If file is too large
@@ -203,35 +209,59 @@ def _download_direct_file(url: str, temp_file: Path, headers: Dict[str, str], pr
     try:
         print_substep(f"Starting direct download from {url}")
         
-        # Stream download to handle large files
-        with requests.get(url, headers=headers, stream=True, timeout=30) as response:
-            response.raise_for_status()
-            
-            # Check file size
-            content_length = response.headers.get('content-length')
-            total_size = 0
-            if content_length:
-                total_size = int(content_length)
-                if total_size > MAX_FILE_SIZE:
-                    raise FileTooLargeError(f"File size ({total_size} bytes) exceeds maximum allowed size ({MAX_FILE_SIZE} bytes)")
-                if total_size < MIN_FILE_SIZE:
-                    raise ValidationError(f"File size ({total_size} bytes) is too small (minimum: {MIN_FILE_SIZE} bytes)")
+        # Stream download with verified TLS using certifi certificates
+        # First try with verified TLS, fallback to system certs if needed
+        # Use scoped warning suppression for SSL issues in fallback
+        try:
+            ca_cert_path = certifi.where()
+            response = requests.get(url, headers=headers, stream=True, timeout=30, verify=ca_cert_path)
+        except requests.exceptions.SSLError as ssl_err:
+            # Fallback to system certificates if certifi fails, with scoped warning suppression
+            if allow_insecure:
+                logger.warning(f"Certifi certificate verification failed for {url}, trying system certificates...")
+                with warnings.catch_warnings():
+                    warnings.filterwarnings('ignore', message='Unverified HTTPS request')
+                    try:
+                        response = requests.get(url, headers=headers, stream=True, timeout=30, verify=True)
+                    except requests.exceptions.SSLError:
+                        # Last resort: disable verification with warning
+                        logger.error(f"All certificate verification methods failed for {url}, disabling verification (INSECURE)...")
+                        response = requests.get(url, headers=headers, stream=True, timeout=30, verify=False)
+            else:
+                # Do not allow insecure fallback - raise exception instead
+                raise BackgroundDownloadError(
+                    f"SSL certificate verification failed for {url}. "
+                    f"Certificate verification is required for secure downloads. "
+                    f"To allow insecure downloads, set allow_insecure=True (not recommended)."
+                )
+        
+        response.raise_for_status()
+        
+        # Check file size
+        content_length = response.headers.get('content-length')
+        total_size = 0
+        if content_length:
+            total_size = int(content_length)
+            if total_size > MAX_FILE_SIZE:
+                raise FileTooLargeError(f"File size ({total_size} bytes) exceeds maximum allowed size ({MAX_FILE_SIZE} bytes)")
+            if total_size < MIN_FILE_SIZE:
+                raise ValidationError(f"File size ({total_size} bytes) is too small (minimum: {MIN_FILE_SIZE} bytes)")
                     
-            # Write to temp file
-            total_downloaded = 0
-            with open(temp_file, 'wb') as f:
-                for chunk in response.iter_content(chunk_size=8192):
-                    if chunk:
-                        f.write(chunk)
-                        total_downloaded += len(chunk)
-                        
-                        if progress_callback:
-                            progress_callback(total_downloaded, total_size or total_downloaded)
-                        
-                        # Progress logging for large files
-                        if total_downloaded % (50 * 1024 * 1024) == 0:  # Every 50MB
-                            print_substep(f"Downloaded {total_downloaded / (1024*1024):.1f} MB...")
-                            
+        # Write to temp file
+        total_downloaded = 0
+        with open(temp_file, 'wb') as f:
+            for chunk in response.iter_content(chunk_size=8192):
+                if chunk:
+                    f.write(chunk)
+                    total_downloaded += len(chunk)
+                    
+                    if progress_callback:
+                        progress_callback(total_downloaded, total_size or total_downloaded)
+                    
+                    # Progress logging for large files
+                    if total_downloaded % (50 * 1024 * 1024) == 0:  # Every 50MB
+                        print_substep(f"Downloaded {total_downloaded / (1024*1024):.1f} MB...")
+        
         print_substep(f"Download completed: {total_downloaded / (1024*1024):.1f} MB")
         
         # Validate downloaded file
@@ -248,6 +278,13 @@ def _download_youtube_video(url: str, temp_file: Path, progress_callback: Option
     """
     Download a video from YouTube using yt-dlp.
     
+    This function implements a robust multi-strategy approach to handle YouTube's
+    anti-bot measures and 403 Forbidden errors:
+    
+    1. First tries using yt-dlp's native cookie jar (no browser needed)
+    2. Falls back to different player clients if initial attempts fail
+    3. Uses extractor args to bypass YouTube restrictions
+    
     Args:
         url: YouTube URL
         temp_file: Path to save the file
@@ -263,36 +300,284 @@ def _download_youtube_video(url: str, temp_file: Path, progress_callback: Option
         # Fallback if console module not available
         def print_substep(msg, style=None):
             print(f"  {msg}")
-            
-    try:
-        print_substep(f"Starting YouTube download from {url}")
-        
-        def ydl_progress_hook(d):
-            if d['status'] == 'downloading':
-                downloaded = d.get('downloaded_bytes', 0)
-                total = d.get('total_bytes') or d.get('total_bytes_estimate', 0)
-                if progress_callback:
-                    progress_callback(downloaded, total)
+    
+    # Create a temporary cookie jar file for yt-dlp's native cookie handling
+    # This allows yt-dlp to maintain its own session without browser dependencies
+    cookie_jar_file = temp_file.parent / f"youtube_cookies_{os.getpid()}.txt"
+    
+    def cleanup_cookie_jar():
+        """Clean up temporary cookie jar file."""
+        try:
+            if cookie_jar_file.exists():
+                cookie_jar_file.unlink()
+        except Exception:
+            pass
+    
+    # Define progress hook
+    def ydl_progress_hook(d):
+        if d['status'] == 'downloading':
+            downloaded = d.get('downloaded_bytes', 0)
+            total = d.get('total_bytes') or d.get('total_bytes_estimate', 0)
+            if progress_callback:
+                progress_callback(downloaded, total)
 
-        ydl_opts = {
-            'outtmpl': str(temp_file),
-            'format': 'bestvideo[ext=mp4]+bestaudio[ext=m4a]/best[ext=mp4]/best',
-            'noplaylist': True,
-            'quiet': True,
-            'no_warnings': True,
-            'progress_hooks': [ydl_progress_hook],
+    # Strategy 1: Try with yt-dlp's native cookie jar (most reliable without browser)
+    # This approach lets yt-dlp handle cookies internally
+    print_substep("Attempting YouTube download with native cookie handling...")
+    
+    # Different player client combinations to try in order of preference
+    # REVERSED: Strategy 5 (android only) works best, so try it first
+    player_client_strategies = [
+        # Strategy 1: Just android (most reliable - works with HTTP 403 on other clients)
+        {'youtube': {'player_client': ['android']}},
+        # Strategy 2: Web creator client
+        {'youtube': {'player_client': ['web_creator', 'android', 'web']}},
+        # Strategy 3: Include mweb (mobile web)
+        {'youtube': {'player_client': ['mweb', 'android', 'web']}},
+        # Strategy 4: Mobile + web mix
+        {'youtube': {'player_client': ['android', 'web', 'ios']}},
+        # Strategy 5: TV clients (often less restricted)
+        {'youtube': {'player_client': ['tv', 'android', 'web']}},
+        # Strategy 6: Use 'default' client as fallback
+        {'youtube': {'player_client': ['default', 'android', 'web']}},
+    ]
+    
+    # Additional extractor args to bypass YouTube restrictions
+    # These help avoid 403 errors by skipping problematic checks
+    bypass_extractor_args = {
+        'youtube': {
+            # Skip age limit and subscription checks that can trigger 403s
+            'skip': ['webpage', 'configs'],
+            # Don't download manifests separately - can trigger bot detection
+            'player_skip': ['js', 'configs'],
         }
+    }
+    
+    # HTTP headers that mimic a real browser
+    http_headers = {
+        'User-Agent': 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36',
+        'Accept': 'text/html,application/xhtml+xml,application/xml;q=0.9,image/avif,image/webp,image/apng,*/*;q=0.8,application/signed-exchange;v=b3;q=0.7',
+        'Accept-Language': 'en-US,en;q=0.9',
+        'Accept-Encoding': 'gzip, deflate, br',
+        'Cache-Control': 'no-cache',
+        'Pragma': 'no-cache',
+        'Sec-Ch-Ua': '"Not_A Brand";v="8", "Chromium";v="120", "Google Chrome";v="120"',
+        'Sec-Ch-Ua-Mobile': '?0',
+        'Sec-Ch-Ua-Platform': '"Windows"',
+        'Sec-Fetch-Dest': 'document',
+        'Sec-Fetch-Mode': 'navigate',
+        'Sec-Fetch-Site': 'none',
+        'Sec-Fetch-User': '?1',
+        'Upgrade-Insecure-Requests': '1',
+    }
+    
+    # Common yt-dlp options
+    # Use temp file stem without extension to avoid double extensions
+    base_ydl_opts = {
+        'outtmpl': str(temp_file.with_suffix('')) + '.%(ext)s',
+        'format': 'bestvideo[ext=mp4]+bestaudio[ext=m4a]/best[ext=mp4]/best',
+        'noplaylist': True,
+        'quiet': True,
+        'no_warnings': True,
+        'progress_hooks': [ydl_progress_hook],
+        'ca_certificate': certifi.where(),
+        'http_headers': http_headers,
+        # Increase timeouts and retries for stability
+        'socket_timeout': 60,
+        'retries': 5,
+        'fragment_retries': 5,
+        # Skip SSL verification as last resort (use carefully)
+        'nocheckcertificate': False,
+    }
+    
+    last_error = None
+    
+    # Try each player client strategy
+    for strategy_idx, extractor_args in enumerate(player_client_strategies):
+        strategy_name = list(extractor_args.get('youtube', {}).get('player_client', []))
+        print_substep(f"Trying strategy {strategy_idx + 1}/{len(player_client_strategies)}: player_clients={strategy_name}...")
         
-        with yt_dlp.YoutubeDL(ydl_opts) as ydl:
-            ydl.download([url])
+        try:
+            ydl_opts = base_ydl_opts.copy()
             
-        if not temp_file.exists():
-            raise DownloadFailedError("YouTube download completed but file not found")
+            # Merge the bypass extractor args with strategy-specific args
+            merged_extractor_args = {}
             
-        print_substep("YouTube download completed successfully")
+            # Start with bypass args
+            for extractor, args in bypass_extractor_args.items():
+                merged_extractor_args[extractor] = args.copy()
+            
+            # Override with strategy-specific args
+            for extractor, args in extractor_args.items():
+                if extractor in merged_extractor_args:
+                    merged_extractor_args[extractor].update(args)
+                else:
+                    merged_extractor_args[extractor] = args.copy()
+            
+            ydl_opts['extractor_args'] = merged_extractor_args
+            
+            # Use simpler format to avoid triggering YouTube's detection
+            # Prioritize single file format that doesn't require manifest parsing
+            ydl_opts['format'] = 'best[ext=mp4]/best[ext=webm]/best'
+            
+            # Add referer to mimic browser behavior
+            ydl_opts['http_headers']['Referer'] = 'https://www.youtube.com/'
+            
+            with yt_dlp.YoutubeDL(ydl_opts) as ydl:
+                ydl.download([url])
+            
+            # If we get here, download succeeded
+            print_substep(f"Success with strategy {strategy_idx + 1}: {strategy_name}")
+            last_error = None
+            break
+            
+        except Exception as e:
+            error_str = str(e)
+            last_error = error_str
+            print_substep(f"Strategy {strategy_idx + 1} failed: {error_str[:100]}...")
+            
+            # Check if it's a recoverable error
+            if '403' in error_str or 'forbidden' in error_str.lower():
+                # Continue to next strategy
+                continue
+            elif 'failed to extract' in error_str.lower():
+                # Try next strategy
+                continue
+            else:
+                # Non-recoverable error, raise immediately
+                raise DownloadFailedError(f"YouTube download failed: {error_str}")
+    
+    # If all strategies failed, try one more approach with browser cookies as last resort
+    if last_error:
+        print_substep("All native strategies failed, trying browser cookies as last resort...")
         
-    except Exception as e:
-        raise DownloadFailedError(f"YouTube download failed: {str(e)}")
+        # List of browsers to try for cookies
+        browser_cookies = [
+            ('chrome',),
+            ('firefox',),
+            ('edge',),
+            ('brave',),
+            ('chromium',),
+        ]
+        
+        for browser in browser_cookies:
+            try:
+                print_substep(f"Attempting YouTube download with {browser[0]} cookies...")
+                
+                ydl_opts = base_ydl_opts.copy()
+                
+                # Use first strategy with merged bypass args
+                merged_extractor_args = {}
+                for extractor, args in bypass_extractor_args.items():
+                    merged_extractor_args[extractor] = args.copy()
+                for extractor, args in player_client_strategies[0].items():
+                    if extractor in merged_extractor_args:
+                        merged_extractor_args[extractor].update(args)
+                    else:
+                        merged_extractor_args[extractor] = args.copy()
+                
+                ydl_opts['extractor_args'] = merged_extractor_args
+                ydl_opts['format'] = 'best[ext=mp4]/best[ext=webm]/best'
+                ydl_opts['http_headers']['Referer'] = 'https://www.youtube.com/'
+                ydl_opts['cookiesfrombrowser'] = browser
+                
+                with yt_dlp.YoutubeDL(ydl_opts) as ydl:
+                    ydl.download([url])
+                
+                print_substep(f"Success with {browser[0]} cookies!")
+                last_error = None
+                break
+                
+            except Exception as e:
+                error_str = str(e).lower()
+                if 'cookies' in error_str or 'browser' in error_str or 'could not' in error_str:
+                    print_substep(f"Failed to get {browser[0]} cookies: {str(e)[:80]}...")
+                    continue
+                else:
+                    last_error = str(e)
+                    break
+    
+    # If browser cookies failed, try one final approach with different extraction method
+    if last_error:
+        print_substep("Trying final fallback with modified extraction...")
+        
+        try:
+            # Try with minimal options - just get whatever format works
+            ydl_opts = {
+                'outtmpl': str(temp_file.with_suffix('')) + '.%(ext)s',
+                'format': 'worst',  # Start with smallest format to avoid detection
+                'noplaylist': True,
+                'quiet': True,
+                'no_warnings': True,
+                'progress_hooks': [ydl_progress_hook],
+                'http_headers': {
+                    'User-Agent': 'Mozilla/5.0 (iPhone; CPU iPhone OS 16_0 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/16.0 Mobile/15E148 Safari/604.1',
+                    'Accept': '*/*',
+                    'Accept-Language': 'en-US,en;q=0.9',
+                    'Referer': 'https://www.youtube.com/',
+                },
+                'retries': 3,
+                'nocheckcertificate': True,  # Allow self-signed as last resort
+            }
+            
+            # Add extractor args to bypass restrictions
+            ydl_opts['extractor_args'] = bypass_extractor_args.copy()
+            ydl_opts['extractor_args']['youtube'] = ydl_opts['extractor_args'].get('youtube', {})
+            ydl_opts['extractor_args']['youtube']['player_client'] = ['android']
+            
+            with yt_dlp.YoutubeDL(ydl_opts) as ydl:
+                ydl.download([url])
+            
+            print_substep("Success with fallback extraction!")
+            last_error = None
+            
+        except Exception as e:
+            print_substep(f"Fallback extraction also failed: {str(e)[:80]}...")
+            last_error = str(e)
+    
+    # If everything failed, raise the last error
+    if last_error:
+        raise DownloadFailedError(f"YouTube download failed after all strategies: {last_error}")
+    
+    # Find the actual downloaded file (yt-dlp appends the extension)
+    # Use stem to get filename without extension to avoid double extensions
+    stem_without_suffix = temp_file.stem
+    # Remove any trailing dots from stem to avoid double extension issues
+    if stem_without_suffix.endswith('.'):
+        stem_without_suffix = stem_without_suffix[:-1]
+    
+    glob_pattern = f"{stem_without_suffix}.*"
+    actual_files = list(temp_file.parent.glob(glob_pattern))
+    
+    # Filter to only include valid video/image files
+    valid_extensions = ['.mp4', '.webm', '.mov', '.gif', '.jpg', '.jpeg', '.png']
+    valid_files = [f for f in actual_files if f.suffix.lower() in valid_extensions]
+    
+    final_downloaded_path = None
+    
+    if valid_files:
+        # Use the first valid file found (this has the correct extension from yt-dlp)
+        final_downloaded_path = valid_files[0]
+        print_substep(f"Found downloaded file: {final_downloaded_path}")
+    
+    # If we found a valid downloaded file, use it; otherwise check temp_file
+    if final_downloaded_path and final_downloaded_path.exists() and final_downloaded_path.stat().st_size > 0:
+        # Great! The downloaded file has the correct extension and content from yt-dlp
+        print_substep(f"Using downloaded file: {final_downloaded_path.name}")
+        # Use the downloaded file directly - it already has the correct extension from yt-dlp
+        # This avoids the issue of moving to a .tmp file and losing the extension
+        temp_file = final_downloaded_path
+    
+    if not temp_file.exists():
+        raise DownloadFailedError("YouTube download completed but file not found")
+        
+    print_substep("YouTube download completed successfully")
+    
+    # Clean up cookie jar
+    cleanup_cookie_jar()
+    
+    # Return the actual downloaded file path
+    return temp_file
 
 
 def download_background_asset(url: str, 
@@ -325,7 +610,7 @@ def download_background_asset(url: str,
             print(f"  {msg}")
             
     if library_path is None:
-        library_path = "assets/backgrounds/library/raw/"
+        library_path = "assets/backgrounds/video/"
         
     # Create library directory
     library_dir = Path(library_path)
@@ -357,7 +642,7 @@ def download_background_asset(url: str,
             # Choose download method
             parsed = urlparse(url)
             if 'youtube.com' in parsed.netloc or 'youtu.be' in parsed.netloc:
-                _download_youtube_video(url, temp_file, progress_callback)
+                temp_file = _download_youtube_video(url, temp_file, progress_callback)
             else:
                 headers = {
                     'User-Agent': 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/91.0.4472.124 Safari/537.36'

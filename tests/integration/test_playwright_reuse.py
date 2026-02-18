@@ -7,8 +7,8 @@ from pathlib import Path
 from shutil import rmtree
 from unittest import TestCase, mock
 
-PROJECT_ROOT = os.path.dirname(os.path.abspath(__file__))
-sys.path.insert(0, PROJECT_ROOT)
+PROJECT_ROOT = Path(__file__).resolve().parents[2]
+sys.path.insert(0, str(PROJECT_ROOT))
 
 # Stub toml for settings module if missing
 if "toml" not in sys.modules:

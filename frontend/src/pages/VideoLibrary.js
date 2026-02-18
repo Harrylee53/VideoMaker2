@@ -40,7 +40,10 @@ const VideoLibrary = () => {
   const [toasts, setToasts] = useState([]);
   const [videoErrors, setVideoErrors] = useState({}); // Track video load errors
   const [visibleVideos, setVisibleVideos] = useState({}); // Track which videos are visible for lazy loading
+  const [playingVideo, setPlayingVideo] = useState(null); // Track which video is currently playing
+  const [videoLoading, setVideoLoading] = useState({}); // Track loading state for each video
   const observerRef = useRef(null);
+  const videoRefs = useRef({}); // Store refs to video elements
   
   // Upload form state
   const [uploadPlatforms, setUploadPlatforms] = useState({
@@ -68,7 +71,7 @@ const VideoLibrary = () => {
   useEffect(() => {
     if (uploadModal.isOpen && uploadModal.video) {
       setUploadTitle(uploadModal.video.filename);
-      setUploadDescription(`Uploaded from Reddit Video Maker. Subreddit: ${uploadModal.video.source_folder || 'unknown'}`);
+      setUploadDescription(`Uploaded from Content Creator. Subreddit: ${uploadModal.video.source_folder || 'unknown'}`);
     }
   }, [uploadModal.isOpen, uploadModal.video]);
 
@@ -96,6 +99,16 @@ const VideoLibrary = () => {
       }
     };
   }, []);
+
+  // Clean up stale videoRefs entries when videos change
+  useEffect(() => {
+    const currentVideoIds = new Set(videos.map(v => v.id));
+    Object.keys(videoRefs.current).forEach(key => {
+      if (!currentVideoIds.has(key)) {
+        delete videoRefs.current[key];
+      }
+    });
+  }, [videos]);
 
   const fetchVideos = async () => {
     try {
@@ -163,7 +176,54 @@ const VideoLibrary = () => {
 
   const handleVideoError = useCallback((videoId, errorMessage) => {
     setVideoErrors((prev) => ({ ...prev, [videoId]: errorMessage }));
+    setVideoLoading((prev) => ({ ...prev, [videoId]: false }));
   }, []);
+
+  const handleVideoLoad = useCallback((videoId) => {
+    setVideoLoading((prev) => ({ ...prev, [videoId]: false }));
+  }, []);
+
+  const handleVideoWaiting = useCallback((videoId) => {
+    setVideoLoading((prev) => ({ ...prev, [videoId]: true }));
+  }, []);
+
+  const togglePlayPause = useCallback((video, e) => {
+    e.stopPropagation();
+    const videoEl = videoRefs.current[video.id];
+    if (!videoEl) return;
+
+    if (playingVideo === video.id) {
+      videoEl.pause();
+      setPlayingVideo(null);
+    } else {
+      // Pause any other playing video
+      Object.keys(videoRefs.current).forEach((key) => {
+        if (key !== video.id && videoRefs.current[key]) {
+          videoRefs.current[key].pause();
+        }
+      });
+      setPlayingVideo(video.id);
+      videoEl.play().catch((err) => {
+        console.error('Playback error:', err);
+        setPlayingVideo(null);
+      });
+    }
+  }, [playingVideo]);
+
+  const handleMouseEnter = useCallback((video) => {
+    const videoEl = videoRefs.current[video.id];
+    if (videoEl && playingVideo !== video.id) {
+      videoEl.play().catch(() => {}); // Silently handle autoplay errors
+    }
+  }, [playingVideo]);
+
+  const handleMouseLeave = useCallback((video) => {
+    const videoEl = videoRefs.current[video.id];
+    if (videoEl && playingVideo !== video.id) {
+      videoEl.pause();
+      videoEl.currentTime = 0;
+    }
+  }, [playingVideo]);
 
   const handleDownload = async (video) => {
     const videoUrl = getSafeResultsUrl(video.source_folder, video.filename);
@@ -319,9 +379,12 @@ const VideoLibrary = () => {
                   marginBottom: '12px',
                   border: '1px solid var(--border-color)',
                   cursor: 'pointer',
-                  overflow: 'hidden'
+                  overflow: 'hidden',
+                  position: 'relative',
                 }}
                 onClick={() => setSelectedVideo(selectedVideo?.id === video.id ? null : video)}
+                onMouseEnter={() => handleMouseEnter(video)}
+                onMouseLeave={() => handleMouseLeave(video)}
               >
                 {videoErrors[video.id] ? (
                   <div style={{ padding: '12px', textAlign: 'center' }}>
@@ -333,18 +396,99 @@ const VideoLibrary = () => {
                     </div>
                   </div>
                 ) : (
-                  <video
-                    data-video-id={video.id}
-                    ref={(node) => {
-                      if (node && observerRef.current) {
-                        observerRef.current.observe(node);
-                      }
-                    }}
-                    src={visibleVideos[video.id] ? getSafeResultsUrl(video.source_folder, video.filename) || undefined : undefined}
-                    style={{ width: '100%', height: '100%', objectFit: 'cover' }}
-                    preload={visibleVideos[video.id] ? 'metadata' : 'none'}
-                    onError={() => handleVideoError(video.id, 'Failed to load preview')}
-                  />
+                  <>
+                    {/* Loading indicator */}
+                    {videoLoading[video.id] && (
+                      <div
+                        style={{
+                          position: 'absolute',
+                          top: '50%',
+                          left: '50%',
+                          transform: 'translate(-50%, -50%)',
+                          zIndex: 2,
+                        }}
+                      >
+                        <div className="spinner-lg" />
+                      </div>
+                    )}
+                    
+                    {/* Video element */}
+                    <video
+                      data-video-id={video.id}
+                      ref={(node) => {
+                        videoRefs.current[video.id] = node;
+                        if (node && observerRef.current) {
+                          observerRef.current.observe(node);
+                        }
+                      }}
+                      src={visibleVideos[video.id] ? getSafeResultsUrl(video.source_folder, video.filename) || undefined : undefined}
+                      style={{ 
+                        width: '100%', 
+                        height: '100%', 
+                        objectFit: 'cover',
+                        opacity: videoLoading[video.id] ? 0.5 : 1,
+                        transition: 'opacity 0.2s ease',
+                      }}
+                      preload={visibleVideos[video.id] ? 'metadata' : 'none'}
+                      controls={true}
+                      playsInline={true}
+                      loop={playingVideo === video.id}
+                      muted={playingVideo !== video.id}
+                      onError={() => handleVideoError(video.id, 'Failed to load preview')}
+                      onLoadStart={() => handleVideoWaiting(video.id)}
+                      onCanPlay={() => handleVideoLoad(video.id)}
+                      onPlaying={() => handleVideoLoad(video.id)}
+                      onPause={() => setPlayingVideo((prev) => prev === video.id ? null : prev)}
+                      onEnded={() => setPlayingVideo((prev) => prev === video.id ? null : prev)}
+                    />
+                    
+                    {/* Play/Pause overlay button */}
+                    <div
+                      style={{
+                        position: 'absolute',
+                        top: '50%',
+                        left: '50%',
+                        transform: 'translate(-50%, -50%)',
+                        width: '56px',
+                        height: '56px',
+                        borderRadius: '50%',
+                        background: playingVideo === video.id 
+                          ? 'rgba(0, 0, 0, 0.6)' 
+                          : 'rgba(0, 0, 0, 0.7)',
+                        display: 'flex',
+                        alignItems: 'center',
+                        justifyContent: 'center',
+                        cursor: 'pointer',
+                        zIndex: 3,
+                        transition: 'all 0.2s ease',
+                        opacity: playingVideo === video.id ? 0 : 0.8,
+                        pointerEvents: playingVideo === video.id ? 'none' : 'auto',
+                      }}
+                      onClick={(e) => togglePlayPause(video, e)}
+                      onMouseEnter={(e) => {
+                        e.currentTarget.dataset.isPlaying = playingVideo === video.id ? 'true' : 'false';
+                        e.currentTarget.style.opacity = '1';
+                        e.currentTarget.style.transform = 'translate(-50%, -50%) scale(1.1)';
+                      }}
+                      onMouseLeave={(e) => {
+                        e.currentTarget.style.opacity = e.currentTarget.dataset.isPlaying === 'true' ? '0' : '0.8';
+                        e.currentTarget.style.transform = 'translate(-50%, -50%) scale(1)';
+                      }}
+                    >
+                      {playingVideo === video.id ? (
+                        // Pause icon
+                        <svg width="24" height="24" viewBox="0 0 24 24" fill="white">
+                          <rect x="6" y="4" width="4" height="16" rx="1" />
+                          <rect x="14" y="4" width="4" height="16" rx="1" />
+                        </svg>
+                      ) : (
+                        // Play icon
+                        <svg width="24" height="24" viewBox="0 0 24 24" fill="white">
+                          <path d="M8 5v14l11-7z" />
+                        </svg>
+                      )}
+                    </div>
+                  </>
                 )}
               </div>
               

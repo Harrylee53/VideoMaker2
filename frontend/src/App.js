@@ -6,9 +6,9 @@ import VideoGenerator from './pages/VideoGenerator';
 import VideoGeneration from './pages/VideoGeneration';
 import VideoLibrary from './pages/VideoLibrary';
 import Upload from './pages/Upload';
+import Platforms from './pages/Platforms';
 import Configuration from './pages/Configuration';
 import Queue from './pages/Queue';
-import Settings from './pages/Settings';
 import Logs from './pages/Logs';
 import Changelog from './pages/Changelog';
 import Diagnostics from './pages/Diagnostics';
@@ -18,6 +18,7 @@ import Compilation from './pages/Compilation';
 import ResultsViewer from './pages/ResultsViewer';
 import NotFound from './pages/NotFound';
 import { useTheme } from './hooks/useTheme';
+import { NotificationProvider } from './context/NotificationContext';
 import './App.css';
 
 const App = () => {
@@ -29,26 +30,28 @@ const App = () => {
 
   return (
     <BrowserRouter>
-      <Layout theme={theme} onToggleTheme={toggleTheme}>
-        <Routes>
-          <Route path="/" element={<Dashboard />} />
-          <Route path="/generate" element={<VideoGenerator />} />
-          <Route path="/generate/legacy" element={<VideoGeneration />} />
-          <Route path="/library" element={<VideoLibrary />} />
-          <Route path="/upload" element={<Upload />} />
-          <Route path="/config" element={<Configuration />} />
-          <Route path="/backgrounds" element={<BackgroundVideos />} />
-          <Route path="/music" element={<MusicManagement />} />
-          <Route path="/compilation" element={<Compilation />} />
-          <Route path="/queue" element={<Queue />} />
-          <Route path="/settings" element={<Settings />} />
-          <Route path="/logs" element={<Logs />} />
-          <Route path="/changelog" element={<Changelog />} />
-          <Route path="/diagnostics" element={<Diagnostics />} />
-          <Route path="/results-viewer" element={<ResultsViewer />} />
-          <Route path="*" element={<NotFound />} />
-        </Routes>
-      </Layout>
+      <NotificationProvider>
+        <Layout theme={theme} onToggleTheme={toggleTheme}>
+          <Routes>
+            <Route path="/" element={<Dashboard />} />
+            <Route path="/generate" element={<VideoGenerator />} />
+            <Route path="/generate/legacy" element={<VideoGeneration />} />
+            <Route path="/library" element={<VideoLibrary />} />
+            <Route path="/upload" element={<Upload />} />
+            <Route path="/platforms" element={<Platforms />} />
+            <Route path="/config" element={<Configuration />} />
+            <Route path="/backgrounds" element={<BackgroundVideos />} />
+            <Route path="/music" element={<MusicManagement />} />
+            <Route path="/compilation" element={<Compilation />} />
+            <Route path="/queue" element={<Queue />} />
+            <Route path="/logs" element={<Logs />} />
+            <Route path="/changelog" element={<Changelog />} />
+            <Route path="/diagnostics" element={<Diagnostics />} />
+            <Route path="/results-viewer" element={<ResultsViewer />} />
+            <Route path="*" element={<NotFound />} />
+          </Routes>
+        </Layout>
+      </NotificationProvider>
     </BrowserRouter>
   );
 };

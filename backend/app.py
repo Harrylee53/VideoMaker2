@@ -240,6 +240,7 @@ def create_app() -> Any:
     from backend.services.diagnostics_service import DiagnosticsService
     from backend.services.logs_service import LogsService, WebSocketLogHandler
     from backend.services.upload_service import UploadService
+    from backend.services.upload_history_service import UploadHistoryService
     from backend.services.video_service import VideoService
     from backend.services.changelog_service import ChangelogService
     from backend.services.background_service import BackgroundService
@@ -256,6 +257,7 @@ def create_app() -> Any:
     app.state.config_service = config_service
     app.state.video_service = VideoService(config_service=config_service)
     app.state.upload_service = UploadService()
+    app.state.upload_history_service = UploadHistoryService(config_service=config_service)
     app.state.diagnostics_service = DiagnosticsService()
     app.state.background_service = BackgroundService(config_service=config_service)
     app.state.tts_service = TTSService(config_service=config_service)

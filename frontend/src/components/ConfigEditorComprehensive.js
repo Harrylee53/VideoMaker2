@@ -1,11 +1,122 @@
 import React, { useState, useEffect } from 'react';
 import { getConfig, updateConfig } from '../api/config';
+import { TOOLTIPS } from '../utils/tooltips';
+import { DEFAULT_VALUES } from '../utils/defaultValues';
 import Loading from './Loading';
 import { Toast, ToastContainer } from './Toast';
 
-// Reusable section component
-const ConfigSection = ({ title, children, onSave, loading, collapsible = false, defaultExpanded = true }) => {
+// Tooltip component with help icon
+const TooltipIcon = ({ settingKey }) => {
+  const [show, setShow] = useState(false);
+  const tooltip = TOOLTIPS[settingKey];
+  if (!tooltip) return null;
+  
+  return (
+    <span 
+      className="tooltip-container" 
+      style={{ position: 'relative', marginLeft: '8px', cursor: 'help' }}
+      onMouseEnter={() => setShow(true)}
+      onMouseLeave={() => setShow(false)}
+    >
+      <span style={{ 
+        display: 'inline-flex', 
+        alignItems: 'center', 
+        justifyContent: 'center',
+        width: '18px', 
+        height: '18px', 
+        borderRadius: '50%', 
+        backgroundColor: 'var(--primary-color)',
+        color: 'white',
+        fontSize: '12px',
+        fontWeight: 'bold'
+      }}>
+        ?
+      </span>
+      {show && (
+        <div style={{
+          position: 'absolute',
+          left: '100%',
+          top: '50%',
+          transform: 'translateY(-50%)',
+          marginLeft: '10px',
+          backgroundColor: 'var(--bg-color)',
+          border: '1px solid var(--border-color)',
+          borderRadius: 'var(--radius-md)',
+          padding: '12px',
+          width: '300px',
+          zIndex: 1000,
+          boxShadow: '0 4px 12px rgba(0,0,0,0.15)',
+          fontSize: '13px',
+          lineHeight: '1.5'
+        }}>
+          <div style={{ fontWeight: '500', marginBottom: '8px' }}>{tooltip.text}</div>
+          {tooltip.recommended && (
+            <div style={{ color: 'var(--text-secondary)', fontSize: '12px' }}>
+              <strong>Recommended:</strong> {tooltip.recommended}
+            </div>
+          )}
+          {tooltip.advanced && (
+            <div style={{ 
+              marginTop: '6px', 
+              padding: '2px 8px', 
+              backgroundColor: 'var(--warning-color)',
+              color: 'white',
+              borderRadius: '4px',
+              fontSize: '11px',
+              display: 'inline-block'
+            }}>
+              Advanced
+            </div>
+          )}
+        </div>
+      )}
+    </span>
+  );
+};
+
+// Section header with description
+const SectionHeader = ({ title, description }) => (
+  <div style={{ marginBottom: '16px', paddingBottom: '12px', borderBottom: '1px solid var(--border-color)' }}>
+    <h4 style={{ margin: 0, color: 'var(--text-primary)' }}>{title}</h4>
+    {description && (
+      <p style={{ margin: '4px 0 0', color: 'var(--text-secondary)', fontSize: '13px' }}>{description}</p>
+    )}
+  </div>
+);
+
+// Reusable section component with reset
+const ConfigSection = ({ title, description, children, onSave, onReset, loading, collapsible = false, defaultExpanded = true, searchTerm = '' }) => {
   const [expanded, setExpanded] = useState(defaultExpanded);
+
+  // Apply filterSettings helper to children based on searchTerm
+  const filteredChildren = (() => {
+    if (!searchTerm || !children) return children;
+    
+    const searchLower = searchTerm.toLowerCase();
+    
+    if (Array.isArray(children)) {
+      return children.filter(child => {
+        // Return false for non-element/non-props children
+        if (!child || !child.props) return false;
+        const label = child.props.label || '';
+        const settingKey = child.props.settingKey || '';
+        const helpText = child.props.helpText || '';
+        const searchStr = `${label} ${settingKey} ${helpText}`.toLowerCase();
+        return searchStr.includes(searchLower);
+      });
+    }
+    
+    // Single child check
+    if (children && children.props) {
+      const label = children.props.label || '';
+      const settingKey = children.props.settingKey || '';
+      const helpText = children.props.helpText || '';
+      const searchStr = `${label} ${settingKey} ${helpText}`.toLowerCase();
+      if (!searchStr.includes(searchLower)) return null;
+    }
+    
+    return children;
+  })();
 
   return (
     <div className="card" style={{ marginBottom: '16px' }}>
@@ -17,8 +128,9 @@ const ConfigSection = ({ title, children, onSave, loading, collapsible = false, 
       </div>
       {expanded && (
         <div style={{ padding: '16px' }}>
-          {children}
-          <div style={{ marginTop: '24px', paddingTop: '16px', borderTop: '1px solid var(--border-color)' }}>
+          {description && <SectionHeader title={title} description={description} />}
+          {filteredChildren}
+          <div style={{ marginTop: '24px', paddingTop: '16px', borderTop: '1px solid var(--border-color)', display: 'flex', gap: '12px' }}>
             <button 
               className="btn btn-primary" 
               onClick={onSave} 
@@ -26,6 +138,15 @@ const ConfigSection = ({ title, children, onSave, loading, collapsible = false, 
             >
               {loading ? 'Saving...' : `Save ${title}`}
             </button>
+            {onReset && (
+              <button 
+                className="btn btn-secondary" 
+                onClick={onReset}
+                disabled={loading}
+              >
+                Reset to Defaults
+              </button>
+            )}
           </div>
         </div>
       )}
@@ -33,14 +154,55 @@ const ConfigSection = ({ title, children, onSave, loading, collapsible = false, 
   );
 };
 
-// Form components
-const FormGroup = ({ label, children, help }) => (
+// Form components with tooltip support
+const FormGroup = ({ label, children, help, settingKey }) => (
   <div className="form-group">
     <label className="form-label">
       {label}
+      {settingKey && <TooltipIcon settingKey={settingKey} />}
       {help && <span className="text-secondary" style={{ fontSize: '0.875rem', marginLeft: '8px' }}>({help})</span>}
     </label>
     {children}
+  </div>
+);
+
+// Search/Filter component
+const SearchFilter = ({ searchTerm, onSearchChange, placeholder }) => (
+  <div style={{ marginBottom: '16px', position: 'relative' }}>
+    <input
+      type="text"
+      className="input"
+      placeholder={placeholder || 'Search settings...'}
+      value={searchTerm}
+      onChange={(e) => onSearchChange(e.target.value)}
+      style={{ paddingLeft: '36px' }}
+    />
+    <span style={{
+      position: 'absolute',
+      left: '12px',
+      top: '50%',
+      transform: 'translateY(-50%)',
+      color: 'var(--text-secondary)'
+    }}>
+      🔍
+    </span>
+    {searchTerm && (
+      <button
+        onClick={() => onSearchChange('')}
+        style={{
+          position: 'absolute',
+          right: '8px',
+          top: '50%',
+          transform: 'translateY(-50%)',
+          background: 'none',
+          border: 'none',
+          cursor: 'pointer',
+          color: 'var(--text-secondary)'
+        }}
+      >
+        ✕
+      </button>
+    )}
   </div>
 );
 
@@ -51,6 +213,7 @@ const ComprehensiveConfigEditor = () => {
   const [toasts, setToasts] = useState([]);
   const [activeTab, setActiveTab] = useState('app');
   const [unsavedChanges, setUnsavedChanges] = useState({});
+  const [searchTerm, setSearchTerm] = useState('');
 
   const showToast = (title, message, type = 'info') => {
     const id = Date.now();
@@ -89,6 +252,18 @@ const ComprehensiveConfigEditor = () => {
     setUnsavedChanges((prev) => ({ ...prev, [section]: true }));
   };
 
+  const handleResetSection = (section) => {
+    const defaults = DEFAULT_VALUES[section];
+    if (defaults) {
+      setConfig((prev) => ({
+        ...prev,
+        [section]: defaults
+      }));
+      setUnsavedChanges((prev) => ({ ...prev, [section]: true }));
+      showToast('Reset', `${section} settings reset to defaults`, 'info');
+    }
+  };
+
   const handleSaveSection = async (sectionName, sectionPath, dataOverride = null) => {
     try {
       setSaving((prev) => ({ ...prev, [sectionName]: true }));
@@ -102,6 +277,37 @@ const ComprehensiveConfigEditor = () => {
     } finally {
       setSaving((prev) => ({ ...prev, [sectionName]: false }));
     }
+  };
+
+  // Filter settings based on search term
+  const filterSettings = (children) => {
+    if (!searchTerm || !children) return children;
+    
+    const searchLower = searchTerm.toLowerCase();
+    
+    // If children is an array, filter each child
+    if (Array.isArray(children)) {
+      return children.filter(child => {
+        // Return false for non-element/non-props children (text nodes, etc.)
+        if (!child || !child.props) return false;
+        const label = child.props.label || '';
+        const settingKey = child.props.settingKey || '';
+        const helpText = child.props.helpText || '';
+        const searchStr = `${label} ${settingKey} ${helpText}`.toLowerCase();
+        return searchStr.includes(searchLower);
+      });
+    }
+    
+    // If single child, check if it matches
+    if (children && children.props) {
+      const label = children.props.label || '';
+      const settingKey = children.props.settingKey || '';
+      const helpText = children.props.helpText || '';
+      const searchStr = `${label} ${settingKey} ${helpText}`.toLowerCase();
+      if (!searchStr.includes(searchLower)) return null;
+    }
+    
+    return children;
   };
 
   if (loading) return <Loading message="Loading configuration..." />;
@@ -151,12 +357,26 @@ const ComprehensiveConfigEditor = () => {
         </div>
       </div>
 
+      {/* Search Filter */}
+      <SearchFilter 
+        searchTerm={searchTerm} 
+        onSearchChange={setSearchTerm}
+        placeholder={`Search ${tabs.find(t => t.id === activeTab)?.label || ''} settings...`}
+      />
+
       {/* App & Video Generation Tab */}
       {activeTab === 'app' && (
         <>
-          <ConfigSection title="Video Generation Settings" onSave={() => handleSaveSection('app', 'settings')} loading={saving.app}>
+          <ConfigSection 
+            title="Video Generation Settings" 
+            description="Core settings for video generation and output"
+            onSave={() => handleSaveSection('app', 'settings')} 
+            onReset={() => handleResetSection('app')}
+            loading={saving.app}
+            searchTerm={searchTerm}
+          >
             <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(240px, 1fr))', gap: '16px' }}>
-              <FormGroup label="Times to Run" help="Number of videos to generate">
+              <FormGroup label="Times to Run" settingKey="app.times_to_run">
                 <input 
                   className="input" 
                   type="number" 
@@ -166,7 +386,7 @@ const ComprehensiveConfigEditor = () => {
                 />
               </FormGroup>
               
-              <FormGroup label="Story Mode Method" help="Algorithm 0-3">
+              <FormGroup label="Story Mode Method" settingKey="app.storymodemethod">
                 <select 
                   className="select" 
                   value={config.app?.storymodemethod || 1}
@@ -179,7 +399,7 @@ const ComprehensiveConfigEditor = () => {
                 </select>
               </FormGroup>
 
-              <FormGroup label="Story Max Length" help="Tokens/characters">
+              <FormGroup label="Story Max Length" settingKey="app.storymode_max_length">
                 <input 
                   className="input" 
                   type="number" 
@@ -189,7 +409,7 @@ const ComprehensiveConfigEditor = () => {
                 />
               </FormGroup>
 
-              <FormGroup label="Resolution Width" help="Output width in pixels">
+              <FormGroup label="Resolution Width" settingKey="app.resolution_w">
                 <input 
                   className="input" 
                   type="number" 
@@ -199,7 +419,7 @@ const ComprehensiveConfigEditor = () => {
                 />
               </FormGroup>
 
-              <FormGroup label="Resolution Height" help="Output height in pixels">
+              <FormGroup label="Resolution Height" settingKey="app.resolution_h">
                 <input 
                   className="input" 
                   type="number" 
@@ -209,7 +429,7 @@ const ComprehensiveConfigEditor = () => {
                 />
               </FormGroup>
 
-              <FormGroup label="Zoom" help="Video zoom factor 0.5-2.0">
+              <FormGroup label="Zoom" settingKey="app.zoom">
                 <input 
                   className="input" 
                   type="number" 
@@ -221,7 +441,7 @@ const ComprehensiveConfigEditor = () => {
                 />
               </FormGroup>
 
-              <FormGroup label="Channel Name">
+              <FormGroup label="Channel Name" settingKey="app.channel_name">
                 <input 
                   className="input" 
                   type="text" 
@@ -230,7 +450,7 @@ const ComprehensiveConfigEditor = () => {
                 />
               </FormGroup>
 
-              <FormGroup label="Theme">
+              <FormGroup label="Theme" settingKey="app.theme">
                 <select 
                   className="select" 
                   value={config.app?.theme || 'transparent'}
@@ -239,6 +459,30 @@ const ComprehensiveConfigEditor = () => {
                   <option value="transparent">Transparent</option>
                   <option value="light">Light</option>
                   <option value="dark">Dark</option>
+                </select>
+              </FormGroup>
+
+              <FormGroup label="Opacity" settingKey="app.opacity">
+                <input 
+                  className="input" 
+                  type="number" 
+                  step="0.1"
+                  min="0"
+                  max="1"
+                  value={config.app?.opacity || 1.0} 
+                  onChange={(e) => handleUpdate('app', 'opacity', parseFloat(e.target.value) || 1.0)}
+                />
+              </FormGroup>
+
+              <FormGroup label="Video Format" settingKey="app.video_format">
+                <select 
+                  className="select" 
+                  value={config.app?.video_format || 'tiktok'}
+                  onChange={(e) => handleUpdate('app', 'video_format', e.target.value)}
+                >
+                  <option value="tiktok">TikTok (9:16)</option>
+                  <option value="youtube">YouTube (16:9)</option>
+                  <option value="instagram">Instagram</option>
                 </select>
               </FormGroup>
             </div>
@@ -251,6 +495,7 @@ const ComprehensiveConfigEditor = () => {
                   onChange={(e) => handleUpdate('app', 'storymode', e.target.checked)}
                 />
                 Enable Story Mode
+                <TooltipIcon settingKey="app.storymode" />
               </label>
               <label style={{ display: 'flex', alignItems: 'center', gap: '8px', cursor: 'pointer', marginTop: '8px' }}>
                 <input 
@@ -259,6 +504,7 @@ const ComprehensiveConfigEditor = () => {
                   onChange={(e) => handleUpdate('app', 'allow_nsfw', e.target.checked)}
                 />
                 Allow NSFW Content
+                <TooltipIcon settingKey="app.allow_nsfw" />
               </label>
             </div>
           </ConfigSection>
@@ -267,9 +513,16 @@ const ComprehensiveConfigEditor = () => {
 
       {/* Background Tab */}
       {activeTab === 'background' && (
-        <ConfigSection title="Background Settings" onSave={() => handleSaveSection('background', 'settings.background')} loading={saving.background}>
+        <ConfigSection 
+          title="Background Settings" 
+          description="Background video, audio, and thumbnail settings"
+          onSave={() => handleSaveSection('background', 'settings.background')} 
+          onReset={() => handleResetSection('background')}
+          loading={saving.background}
+          searchTerm={searchTerm}
+        >
           <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(240px, 1fr))', gap: '16px' }}>
-            <FormGroup label="Background Video" help="Video key/identifier">
+            <FormGroup label="Background Video" settingKey="background.background_video">
               <input 
                 className="input" 
                 type="text" 
@@ -278,7 +531,7 @@ const ComprehensiveConfigEditor = () => {
               />
             </FormGroup>
 
-            <FormGroup label="Background Audio" help="Music key/identifier">
+            <FormGroup label="Background Audio" settingKey="background.background_audio">
               <input 
                 className="input" 
                 type="text" 
@@ -287,7 +540,7 @@ const ComprehensiveConfigEditor = () => {
               />
             </FormGroup>
 
-            <FormGroup label="Audio Volume" help="0.0 - 1.0">
+            <FormGroup label="Audio Volume" settingKey="background.background_audio_volume">
               <input 
                 className="input" 
                 type="number" 
@@ -308,7 +561,7 @@ const ComprehensiveConfigEditor = () => {
               />
             </FormGroup>
 
-            <FormGroup label="Thumbnail Font Family">
+            <FormGroup label="Thumbnail Font Family" settingKey="background.background_thumbnail_font_family">
               <input 
                 className="input" 
                 type="text" 
@@ -317,7 +570,7 @@ const ComprehensiveConfigEditor = () => {
               />
             </FormGroup>
 
-            <FormGroup label="Thumbnail Font Size" help="12-200">
+            <FormGroup label="Thumbnail Font Size" settingKey="background.background_thumbnail_font_size">
               <input 
                 className="input" 
                 type="number" 
@@ -328,7 +581,7 @@ const ComprehensiveConfigEditor = () => {
               />
             </FormGroup>
 
-            <FormGroup label="Thumbnail Font Color" help="RGB: 255,255,255">
+            <FormGroup label="Thumbnail Font Color" settingKey="background.background_thumbnail_font_color">
               <input 
                 className="input" 
                 type="text" 
@@ -347,6 +600,7 @@ const ComprehensiveConfigEditor = () => {
                 onChange={(e) => handleUpdate('background', 'enable_extra_audio', e.target.checked)}
               />
               Enable Extra Audio Track
+              <TooltipIcon settingKey="background.enable_extra_audio" />
             </label>
             <label style={{ display: 'flex', alignItems: 'center', gap: '8px', cursor: 'pointer', marginTop: '8px' }}>
               <input 
@@ -355,6 +609,7 @@ const ComprehensiveConfigEditor = () => {
                 onChange={(e) => handleUpdate('background', 'background_thumbnail', e.target.checked)}
               />
               Generate Thumbnail
+              <TooltipIcon settingKey="background.background_thumbnail" />
             </label>
           </div>
         </ConfigSection>
@@ -362,9 +617,16 @@ const ComprehensiveConfigEditor = () => {
 
       {/* TTS Tab */}
       {activeTab === 'tts' && (
-        <ConfigSection title="TTS Settings" onSave={() => handleSaveSection('tts', 'settings.tts')} loading={saving.tts}>
+        <ConfigSection 
+          title="TTS Settings" 
+          description="Text-to-speech configuration and voice settings"
+          onSave={() => handleSaveSection('tts', 'settings.tts')} 
+          onReset={() => handleResetSection('tts')}
+          loading={saving.tts}
+          searchTerm={searchTerm}
+        >
           <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(240px, 1fr))', gap: '16px' }}>
-            <FormGroup label="Voice Choice" help="TTS provider">
+            <FormGroup label="Voice Choice" settingKey="tts.voice_choice">
               <select 
                 className="select" 
                 value={config.tts?.voice_choice || 'awspolly'}
@@ -380,10 +642,70 @@ const ComprehensiveConfigEditor = () => {
               </select>
             </FormGroup>
 
+            <FormGroup label="TTS Language" settingKey="tts.tts_lang">
+              <select 
+                className="select" 
+                value={config.tts?.tts_lang || 'auto'}
+                onChange={(e) => handleUpdate('tts', 'tts_lang', e.target.value)}
+              >
+                <option value="auto">Auto Detect</option>
+                <option value="en">English</option>
+                <option value="fr">French</option>
+                <option value="de">German</option>
+                <option value="es">Spanish</option>
+                <option value="it">Italian</option>
+                <option value="pt">Portuguese</option>
+              </select>
+            </FormGroup>
+
+            <FormGroup label="TTS Speed" settingKey="tts.tts_speed">
+              <input 
+                className="input" 
+                type="number" 
+                step="0.1"
+                min="0.5"
+                max="2.0"
+                value={config.tts?.tts_speed || 0.5} 
+                onChange={(e) => handleUpdate('tts', 'tts_speed', parseFloat(e.target.value) || 0.5)}
+              />
+            </FormGroup>
+
+            <FormGroup label="Max Workers" settingKey="tts.max_workers">
+              <input 
+                className="input" 
+                type="number" 
+                min="1"
+                max="16"
+                value={config.tts?.max_workers || 4} 
+                onChange={(e) => handleUpdate('tts', 'max_workers', parseInt(e.target.value) || 4)}
+              />
+            </FormGroup>
+
+            <FormGroup label="Retry Attempts" settingKey="tts.retry_attempts">
+              <input 
+                className="input" 
+                type="number" 
+                min="0"
+                value={config.tts?.retry_attempts || 3} 
+                onChange={(e) => handleUpdate('tts', 'retry_attempts', parseInt(e.target.value) || 3)}
+              />
+            </FormGroup>
+
+            <FormGroup label="Silence Duration" settingKey="tts.silence_duration">
+              <input 
+                className="input" 
+                type="number" 
+                step="0.1"
+                min="0"
+                value={config.tts?.silence_duration || 0.5} 
+                onChange={(e) => handleUpdate('tts', 'silence_duration', parseFloat(e.target.value) || 0.5)}
+              />
+            </FormGroup>
+
             {/* Conditional fields based on voice_choice */}
             {config.tts?.voice_choice === 'elevenlabs' && (
               <>
-                <FormGroup label="ElevenLabs Voice Name">
+                <FormGroup label="ElevenLabs Voice Name" settingKey="tts.elevenlabs_voice_name">
                   <input 
                     className="input" 
                     type="text" 
@@ -391,7 +713,7 @@ const ComprehensiveConfigEditor = () => {
                     onChange={(e) => handleUpdate('tts', 'elevenlabs_voice_name', e.target.value)}
                   />
                 </FormGroup>
-                <FormGroup label="ElevenLabs API Key">
+                <FormGroup label="ElevenLabs API Key" settingKey="tts.elevenlabs_api_key">
                   <input 
                     className="input" 
                     type="password" 
@@ -403,7 +725,7 @@ const ComprehensiveConfigEditor = () => {
             )}
 
             {config.tts?.voice_choice === 'awspolly' && (
-              <FormGroup label="AWS Polly Voice">
+              <FormGroup label="AWS Polly Voice" settingKey="tts.aws_polly_voice">
                 <input 
                   className="input" 
                   type="text" 
@@ -414,7 +736,7 @@ const ComprehensiveConfigEditor = () => {
             )}
 
             {config.tts?.voice_choice === 'streamlabspolly' && (
-              <FormGroup label="StreamLabs Polly Voice">
+              <FormGroup label="StreamLabs Polly Voice" settingKey="tts.streamlabs_polly_voice">
                 <input 
                   className="input" 
                   type="text" 
@@ -426,7 +748,7 @@ const ComprehensiveConfigEditor = () => {
 
             {config.tts?.voice_choice === 'tiktok' && (
               <>
-                <FormGroup label="TikTok Voice">
+                <FormGroup label="TikTok Voice" settingKey="tts.tiktok_voice">
                   <input 
                     className="input" 
                     type="text" 
@@ -434,7 +756,7 @@ const ComprehensiveConfigEditor = () => {
                     onChange={(e) => handleUpdate('tts', 'tiktok_voice', e.target.value)}
                   />
                 </FormGroup>
-                <FormGroup label="TikTok Session ID">
+                <FormGroup label="TikTok Session ID" settingKey="tts.tiktok_sessionid">
                   <input 
                     className="input" 
                     type="password" 
@@ -447,7 +769,7 @@ const ComprehensiveConfigEditor = () => {
 
             {config.tts?.voice_choice === 'piper' && (
               <>
-                <FormGroup label="Piper Model">
+                <FormGroup label="Piper Model" settingKey="tts.piper_model">
                   <input 
                     className="input" 
                     type="text" 
@@ -455,7 +777,7 @@ const ComprehensiveConfigEditor = () => {
                     onChange={(e) => handleUpdate('tts', 'piper_model', e.target.value)}
                   />
                 </FormGroup>
-                <FormGroup label="Piper Executable Path">
+                <FormGroup label="Piper Executable Path" settingKey="tts.piper_executable">
                   <input 
                     className="input" 
                     type="text" 
@@ -465,38 +787,6 @@ const ComprehensiveConfigEditor = () => {
                 </FormGroup>
               </>
             )}
-
-            <FormGroup label="Max Workers" help="Parallel processing 1-16">
-              <input 
-                className="input" 
-                type="number" 
-                min="1"
-                max="16"
-                value={config.tts?.max_workers || 4} 
-                onChange={(e) => handleUpdate('tts', 'max_workers', parseInt(e.target.value) || 4)}
-              />
-            </FormGroup>
-
-            <FormGroup label="Retry Attempts" help="TTS retry count">
-              <input 
-                className="input" 
-                type="number" 
-                min="0"
-                value={config.tts?.retry_attempts || 3} 
-                onChange={(e) => handleUpdate('tts', 'retry_attempts', parseInt(e.target.value) || 3)}
-              />
-            </FormGroup>
-
-            <FormGroup label="Silence Duration" help="Seconds between segments">
-              <input 
-                className="input" 
-                type="number" 
-                step="0.1"
-                min="0"
-                value={config.tts?.silence_duration || 0.5} 
-                onChange={(e) => handleUpdate('tts', 'silence_duration', parseFloat(e.target.value) || 0.5)}
-              />
-            </FormGroup>
           </div>
 
           <div style={{ marginTop: '16px' }}>
@@ -507,6 +797,7 @@ const ComprehensiveConfigEditor = () => {
                 onChange={(e) => handleUpdate('tts', 'random_voice', e.target.checked)}
               />
               Use Random Voice
+              <TooltipIcon settingKey="tts.random_voice" />
             </label>
             <label style={{ display: 'flex', alignItems: 'center', gap: '8px', cursor: 'pointer', marginTop: '8px' }}>
               <input 
@@ -515,6 +806,7 @@ const ComprehensiveConfigEditor = () => {
                 onChange={(e) => handleUpdate('tts', 'parallel_synthesis', e.target.checked)}
               />
               Enable Parallel Synthesis
+              <TooltipIcon settingKey="tts.parallel_synthesis" />
             </label>
             <label style={{ display: 'flex', alignItems: 'center', gap: '8px', cursor: 'pointer', marginTop: '8px' }}>
               <input 
@@ -523,6 +815,7 @@ const ComprehensiveConfigEditor = () => {
                 onChange={(e) => handleUpdate('tts', 'no_emojis', e.target.checked)}
               />
               Strip Emojis from Text
+              <TooltipIcon settingKey="tts.no_emojis" />
             </label>
           </div>
         </ConfigSection>
@@ -531,9 +824,16 @@ const ComprehensiveConfigEditor = () => {
       {/* Compilations Tab - Part 1 */}
       {activeTab === 'compilations' && (
         <>
-          <ConfigSection title="Compilation Settings" onSave={() => handleSaveSection('compilations', 'compilations')} loading={saving.compilations}>
+          <ConfigSection 
+            title="Compilation Settings" 
+            description="Video compilation generation and output settings"
+            onSave={() => handleSaveSection('compilations', 'compilations')} 
+            onReset={() => handleResetSection('compilations')}
+            loading={saving.compilations}
+            searchTerm={searchTerm}
+          >
             <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(240px, 1fr))', gap: '16px' }}>
-              <FormGroup label="Source Directory">
+              <FormGroup label="Source Directory" settingKey="compilations.source_dir">
                 <input 
                   className="input" 
                   type="text" 
@@ -542,7 +842,7 @@ const ComprehensiveConfigEditor = () => {
                 />
               </FormGroup>
 
-              <FormGroup label="Output Directory">
+              <FormGroup label="Output Directory" settingKey="compilations.output_dir">
                 <input 
                   className="input" 
                   type="text" 
@@ -551,7 +851,7 @@ const ComprehensiveConfigEditor = () => {
                 />
               </FormGroup>
 
-              <FormGroup label="Selection Mode">
+              <FormGroup label="Selection Mode" settingKey="compilations.selection_mode">
                 <select 
                   className="select" 
                   value={config.compilations?.selection_mode || 'all'}
@@ -563,7 +863,7 @@ const ComprehensiveConfigEditor = () => {
                 </select>
               </FormGroup>
 
-              <FormGroup label="Max Clips" help="0 = unlimited">
+              <FormGroup label="Max Clips" settingKey="compilations.max_clips">
                 <input 
                   className="input" 
                   type="number" 
@@ -573,7 +873,7 @@ const ComprehensiveConfigEditor = () => {
                 />
               </FormGroup>
 
-              <FormGroup label="Pause Between Clips" help="Seconds">
+              <FormGroup label="Pause Between Clips" settingKey="compilations.pause_seconds">
                 <input 
                   className="input" 
                   type="number" 
@@ -584,7 +884,7 @@ const ComprehensiveConfigEditor = () => {
                 />
               </FormGroup>
 
-              <FormGroup label="Target Width">
+              <FormGroup label="Target Width" settingKey="compilations.target_width">
                 <input 
                   className="input" 
                   type="number" 
@@ -594,7 +894,7 @@ const ComprehensiveConfigEditor = () => {
                 />
               </FormGroup>
 
-              <FormGroup label="Target Height">
+              <FormGroup label="Target Height" settingKey="compilations.target_height">
                 <input 
                   className="input" 
                   type="number" 
@@ -604,7 +904,7 @@ const ComprehensiveConfigEditor = () => {
                 />
               </FormGroup>
 
-              <FormGroup label="Target FPS">
+              <FormGroup label="Target FPS" settingKey="compilations.target_fps">
                 <input 
                   className="input" 
                   type="number" 
@@ -614,7 +914,7 @@ const ComprehensiveConfigEditor = () => {
                 />
               </FormGroup>
 
-              <FormGroup label="CRF Quality" help="0-51, lower=better">
+              <FormGroup label="CRF Quality" settingKey="compilations.crf">
                 <input 
                   className="input" 
                   type="number" 
@@ -625,7 +925,7 @@ const ComprehensiveConfigEditor = () => {
                 />
               </FormGroup>
 
-              <FormGroup label="Bitrate" help="e.g., 8M">
+              <FormGroup label="Bitrate" settingKey="compilations.bitrate">
                 <input 
                   className="input" 
                   type="text" 
@@ -634,7 +934,7 @@ const ComprehensiveConfigEditor = () => {
                 />
               </FormGroup>
 
-              <FormGroup label="Audio Bitrate" help="e.g., 192k">
+              <FormGroup label="Audio Bitrate" settingKey="compilations.audio_bitrate">
                 <input 
                   className="input" 
                   type="text" 
@@ -643,7 +943,7 @@ const ComprehensiveConfigEditor = () => {
                 />
               </FormGroup>
 
-              <FormGroup label="Encoding Preset">
+              <FormGroup label="Encoding Preset" settingKey="compilations.preset">
                 <select 
                   className="select" 
                   value={config.compilations?.preset || 'medium'}
@@ -660,7 +960,7 @@ const ComprehensiveConfigEditor = () => {
                 </select>
               </FormGroup>
 
-              <FormGroup label="Hardware Decode">
+              <FormGroup label="Hardware Decode" settingKey="compilations.decode_hw">
                 <select 
                   className="select" 
                   value={config.compilations?.decode_hw || 'cuda'}
@@ -672,7 +972,7 @@ const ComprehensiveConfigEditor = () => {
                 </select>
               </FormGroup>
 
-              <FormGroup label="Transition Type">
+              <FormGroup label="Transition Type" settingKey="compilations.transition_type">
                 <select 
                   className="select" 
                   value={config.compilations?.transition_type || 'none'}
@@ -694,6 +994,7 @@ const ComprehensiveConfigEditor = () => {
                   onChange={(e) => handleUpdate('compilations', 'enabled', e.target.checked)}
                 />
                 Enable Compilation Feature
+                <TooltipIcon settingKey="compilations.enabled" />
               </label>
               <label style={{ display: 'flex', alignItems: 'center', gap: '8px', cursor: 'pointer', marginTop: '8px' }}>
                 <input 
@@ -702,6 +1003,7 @@ const ComprehensiveConfigEditor = () => {
                   onChange={(e) => handleUpdate('compilations', 'respect_chronological', e.target.checked)}
                 />
                 Sort by Creation Date (Chronological)
+                <TooltipIcon settingKey="compilations.respect_chronological" />
               </label>
               <label style={{ display: 'flex', alignItems: 'center', gap: '8px', cursor: 'pointer', marginTop: '8px' }}>
                 <input 
@@ -710,6 +1012,7 @@ const ComprehensiveConfigEditor = () => {
                   onChange={(e) => handleUpdate('compilations', 'letterbox', e.target.checked)}
                 />
                 Letterbox Clips
+                <TooltipIcon settingKey="compilations.letterbox" />
               </label>
               <label style={{ display: 'flex', alignItems: 'center', gap: '8px', cursor: 'pointer', marginTop: '8px' }}>
                 <input 
@@ -718,6 +1021,7 @@ const ComprehensiveConfigEditor = () => {
                   onChange={(e) => handleUpdate('compilations', 'use_crf', e.target.checked)}
                 />
                 Use CRF Mode
+                <TooltipIcon settingKey="compilations.use_crf" />
               </label>
               <label style={{ display: 'flex', alignItems: 'center', gap: '8px', cursor: 'pointer', marginTop: '8px' }}>
                 <input 
@@ -726,6 +1030,7 @@ const ComprehensiveConfigEditor = () => {
                   onChange={(e) => handleUpdate('compilations', 'fast_ffmpeg', e.target.checked)}
                 />
                 Use Fast FFmpeg
+                <TooltipIcon settingKey="compilations.fast_ffmpeg" />
               </label>
             </div>
           </ConfigSection>
@@ -733,13 +1038,15 @@ const ComprehensiveConfigEditor = () => {
           {/* NVENC Settings - collapsible */}
           <ConfigSection 
             title="NVIDIA NVENC Settings" 
+            description="Advanced hardware encoding settings for NVIDIA GPUs"
             onSave={() => handleSaveSection('compilations', 'compilations')} 
             loading={saving.compilations}
             collapsible={true}
             defaultExpanded={false}
+            searchTerm={searchTerm}
           >
             <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(240px, 1fr))', gap: '16px' }}>
-              <FormGroup label="NVENC Preset">
+              <FormGroup label="NVENC Preset" settingKey="compilations.nvenc_preset">
                 <select 
                   className="select" 
                   value={config.compilations?.nvenc_preset || 'p1'}
@@ -756,7 +1063,7 @@ const ComprehensiveConfigEditor = () => {
                 </select>
               </FormGroup>
 
-              <FormGroup label="NVENC CQ" help="Quality 0-51">
+              <FormGroup label="NVENC CQ" settingKey="compilations.nvenc_cq">
                 <input 
                   className="input" 
                   type="number" 
@@ -767,7 +1074,7 @@ const ComprehensiveConfigEditor = () => {
                 />
               </FormGroup>
 
-              <FormGroup label="RC Lookahead" help="0-32 frames">
+              <FormGroup label="RC Lookahead" settingKey="compilations.nvenc_rc_lookahead">
                 <input 
                   className="input" 
                   type="number" 
@@ -778,7 +1085,7 @@ const ComprehensiveConfigEditor = () => {
                 />
               </FormGroup>
 
-              <FormGroup label="B-Frames" help="0-4">
+              <FormGroup label="B-Frames" settingKey="compilations.nvenc_b_frames">
                 <input 
                   className="input" 
                   type="number" 
@@ -789,13 +1096,72 @@ const ComprehensiveConfigEditor = () => {
                 />
               </FormGroup>
 
-              <FormGroup label="GOP Size" help="Group of pictures">
+              <FormGroup label="GOP Size" settingKey="compilations.gop">
                 <input 
                   className="input" 
                   type="number" 
                   min="0"
                   value={config.compilations?.gop || 60} 
                   onChange={(e) => handleUpdate('compilations', 'gop', parseInt(e.target.value) || 60)}
+                />
+              </FormGroup>
+            </div>
+          </ConfigSection>
+
+          {/* TV Effects Settings */}
+          <ConfigSection 
+            title="TV Transition Effects" 
+            description="TV-style transition effect settings"
+            onSave={() => handleSaveSection('compilations', 'compilations')} 
+            loading={saving.compilations}
+            collapsible={true}
+            defaultExpanded={false}
+            searchTerm={searchTerm}
+          >
+            <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(240px, 1fr))', gap: '16px' }}>
+              <FormGroup label="TV Noise Intensity" settingKey="compilations.tv_noise_intensity">
+                <input 
+                  className="input" 
+                  type="number" 
+                  min="0"
+                  max="100"
+                  value={config.compilations?.tv_noise_intensity || 30} 
+                  onChange={(e) => handleUpdate('compilations', 'tv_noise_intensity', parseInt(e.target.value) || 30)}
+                />
+              </FormGroup>
+
+              <FormGroup label="TV Beep Frequency" settingKey="compilations.tv_beep_frequency">
+                <input 
+                  className="input" 
+                  type="number" 
+                  min="100"
+                  max="2000"
+                  value={config.compilations?.tv_beep_frequency || 1000} 
+                  onChange={(e) => handleUpdate('compilations', 'tv_beep_frequency', parseInt(e.target.value) || 1000)}
+                />
+              </FormGroup>
+
+              <FormGroup label="TV Beep Duration" settingKey="compilations.tv_beep_duration">
+                <input 
+                  className="input" 
+                  type="number" 
+                  step="0.1"
+                  min="0"
+                  max="2"
+                  value={config.compilations?.tv_beep_duration || 0.2} 
+                  onChange={(e) => handleUpdate('compilations', 'tv_beep_duration', parseFloat(e.target.value) || 0.2)}
+                />
+              </FormGroup>
+
+              <FormGroup label="TV Transition Duration" settingKey="compilations.tv_transition_duration">
+                <input 
+                  className="input" 
+                  type="number" 
+                  step="0.1"
+                  min="0"
+                  max="2"
+                  value={config.compilations?.tv_transition_duration || 0.5} 
+                  onChange={(e) => handleUpdate('compilations', 'tv_transition_duration', parseFloat(e.target.value) || 0.5)}
                 />
               </FormGroup>
             </div>
@@ -807,19 +1173,21 @@ const ComprehensiveConfigEditor = () => {
       {activeTab === 'reddit' && (
         <ConfigSection 
           title="Reddit Settings" 
+          description="Reddit post and comment fetching configuration"
           onSave={() => {
-            // Save only the thread section
             const threadData = config.reddit?.thread || {};
             handleSaveSection('reddit', 'reddit.thread', threadData);
           }} 
+          onReset={() => handleResetSection('reddit')}
           loading={saving.reddit}
+          searchTerm={searchTerm}
         >
           <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(240px, 1fr))', gap: '16px' }}>
-            <FormGroup label="Default Subreddit">
+            <FormGroup label="Default Subreddit" settingKey="reddit.thread.subreddit">
               <input 
                 className="input" 
                 type="text" 
-                value={config.reddit?.thread?.subreddit || 'AmItheAsshole'} 
+                value={config.reddit?.thread?.subreddit || 'AmItheAssistant'} 
                 onChange={(e) => {
                   const newReddit = { 
                     ...config.reddit, 
@@ -831,10 +1199,11 @@ const ComprehensiveConfigEditor = () => {
               />
             </FormGroup>
 
-            <FormGroup label="Post ID" help="Leave empty for random">
+            <FormGroup label="Post ID" settingKey="reddit.thread.post_id">
               <input 
                 className="input" 
                 type="text" 
+                placeholder="Leave empty for random"
                 value={config.reddit?.thread?.post_id || ''} 
                 onChange={(e) => {
                   const newReddit = { 
@@ -847,7 +1216,7 @@ const ComprehensiveConfigEditor = () => {
               />
             </FormGroup>
 
-            <FormGroup label="Min Comments">
+            <FormGroup label="Min Comments" settingKey="reddit.thread.min_comments">
               <input 
                 className="input" 
                 type="number" 
@@ -864,7 +1233,7 @@ const ComprehensiveConfigEditor = () => {
               />
             </FormGroup>
 
-            <FormGroup label="Max Comment Length">
+            <FormGroup label="Max Comment Length" settingKey="reddit.thread.max_comment_length">
               <input 
                 className="input" 
                 type="number" 
@@ -881,7 +1250,7 @@ const ComprehensiveConfigEditor = () => {
               />
             </FormGroup>
 
-            <FormGroup label="Min Comment Length">
+            <FormGroup label="Min Comment Length" settingKey="reddit.thread.min_comment_length">
               <input 
                 className="input" 
                 type="number" 
@@ -898,7 +1267,7 @@ const ComprehensiveConfigEditor = () => {
               />
             </FormGroup>
 
-            <FormGroup label="Post Language">
+            <FormGroup label="Post Language" settingKey="reddit.thread.post_lang">
               <input 
                 className="input" 
                 type="text" 
@@ -930,6 +1299,7 @@ const ComprehensiveConfigEditor = () => {
                 }}
               />
               Use Random Subreddit/Post
+              <TooltipIcon settingKey="reddit.thread.random" />
             </label>
           </div>
         </ConfigSection>
@@ -937,9 +1307,16 @@ const ComprehensiveConfigEditor = () => {
 
       {/* GPU Tab */}
       {activeTab === 'gpu' && (
-        <ConfigSection title="GPU Encoder Settings" onSave={() => handleSaveSection('gpu', 'settings.gpu')} loading={saving.gpu}>
+        <ConfigSection 
+          title="GPU Encoder Settings" 
+          description="Hardware acceleration and GPU encoding configuration"
+          onSave={() => handleSaveSection('gpu', 'settings.gpu')} 
+          onReset={() => handleResetSection('gpu')}
+          loading={saving.gpu}
+          searchTerm={searchTerm}
+        >
           <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(240px, 1fr))', gap: '16px' }}>
-            <FormGroup label="Encoder" help="Primary video encoder">
+            <FormGroup label="Encoder" settingKey="gpu.encoder">
               <select 
                 className="select" 
                 value={config.gpu?.encoder || 'nvidia'}
@@ -959,13 +1336,16 @@ const ComprehensiveConfigEditor = () => {
       {activeTab === 'playwright' && (
         <ConfigSection 
           title="Playwright Settings" 
+          description="Browser automation and web scraping configuration"
           onSave={() => handleSaveSection('playwright', 'settings.playwright')} 
+          onReset={() => handleResetSection('playwright')}
           loading={saving.playwright}
           collapsible={true}
           defaultExpanded={false}
+          searchTerm={searchTerm}
         >
           <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(240px, 1fr))', gap: '16px' }}>
-            <FormGroup label="Launch Timeout" help="Milliseconds">
+            <FormGroup label="Launch Timeout" settingKey="playwright.launch_timeout">
               <input 
                 className="input" 
                 type="number" 
@@ -984,6 +1364,7 @@ const ComprehensiveConfigEditor = () => {
                 onChange={(e) => handleUpdate('playwright', 'reuse_browser', e.target.checked)}
               />
               Reuse Browser Instance
+              <TooltipIcon settingKey="playwright.reuse_browser" />
             </label>
           </div>
         </ConfigSection>
@@ -992,8 +1373,7 @@ const ComprehensiveConfigEditor = () => {
       {/* Upload Tab */}
       {activeTab === 'upload' && (
         <div className="card" style={{ padding: '24px' }}>
-          <h3>Upload Settings</h3>
-          <p className="text-secondary">Upload platform configuration is available in the Upload section and Credential Manager.</p>
+          <SectionHeader title="Upload Settings" description="Upload platform configuration is available in the Upload section and Credential Manager." />
           <button 
             className="btn btn-primary" 
             style={{ marginTop: '16px' }}

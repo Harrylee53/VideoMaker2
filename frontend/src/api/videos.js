@@ -79,3 +79,36 @@ export const clearVideoGenerationHistory = () => {
 export const getVideoGenerationHistory = ({ limit = 10, offset = 0 } = {}) => {
   return client.get('/videos/history', { params: { limit, offset } }).catch(err => { logError('getVideoGenerationHistory', err); throw err; });
 };
+
+/**
+ * Get video explorer list with extended metadata
+ * @param {Object} params - Query parameters
+ * @param {string} [params.sort_by] - Field to sort by (filename, file_size_bytes, duration_seconds, created_at, modified_at)
+ * @param {string} [params.sort_order] - Sort order (asc or desc)
+ * @param {string} [params.filter_folder] - Filter by source folder
+ * @param {string} [params.filter_status] - Filter by upload status
+ * @param {string} [params.search] - Search in filename
+ * @param {number} [params.page] - Page number (1-based)
+ * @param {number} [params.per_page] - Items per page
+ */
+export const getVideoExplorer = (params = {}) => {
+  return client.get('/videos/explorer', { params }).catch(err => { logError('getVideoExplorer', err); throw err; });
+};
+
+/**
+ * Get list of video folders with statistics
+ */
+export const getVideoFolders = () => {
+  return client.get('/videos/folders').catch(err => { logError('getVideoFolders', err); throw err; });
+};
+
+/**
+ * Batch upload multiple videos
+ * @param {Object} data - Batch upload request
+ * @param {Array} data.videos - List of videos to upload
+ * @param {Array} [data.default_platforms] - Default platforms if not specified per video
+ * @param {Object} [data.default_metadata] - Default metadata for all videos
+ */
+export const batchUploadVideos = (data) => {
+  return client.post('/videos/batch-upload', data).catch(err => { logError('batchUploadVideos', err); throw err; });
+};

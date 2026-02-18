@@ -15,7 +15,7 @@ class BackgroundService(BaseService):
         # The GUI seems to use assets/backgrounds or similar. 
         # Looking at GUInew_optimized.py, it might use a different path.
         # Let's check where it expects backgrounds.
-        self.assets_dir = app_root() / "assets" / "backgrounds"
+        self.assets_dir = app_root() / "assets" / "backgrounds" / "video"
         self.assets_dir.mkdir(parents=True, exist_ok=True)
 
     def _load_backgrounds_raw(self) -> Dict[str, List[Any]]:
@@ -37,35 +37,62 @@ class BackgroundService(BaseService):
         for key, data in raw.items():
             if key == "__comment":
                 continue
-            if isinstance(data, list) and len(data) >= 3:
+            
+            # Support both object format (new) and array format (legacy)
+            if isinstance(data, dict):
+                # New object format: {url, filename, credit, position}
+                youtube_url = data.get("url", data.get("youtube_url", ""))
+                filename = data.get("filename", "")
+                citation = data.get("credit", data.get("citation", ""))
+                position = data.get("position", 0)
+            elif isinstance(data, list) and len(data) >= 3:
+                # Legacy array format: [url, filename, credit, position]
                 youtube_url = data[0]
                 filename = data[1]
                 citation = data[2]
-                position = 0
-                if len(data) >= 4:
-                    # In background_videos.json it's "center" usually
-                    pass
-                
-                # Check if file exists in assets/backgrounds
-                file_path = self.assets_dir / filename
-                downloaded = file_path.exists()
-                file_size = file_path.stat().st_size if downloaded else None
-                
-                backgrounds.append(Background(
-                    key=key,
-                    youtube_url=youtube_url,
-                    filename=filename,
-                    citation=citation,
-                    position=position,
-                    downloaded=downloaded,
-                    file_size=file_size
-                ))
+                position = data[3] if len(data) >= 4 else 0
+            else:
+                continue
+            
+            # Check if file exists in assets/backgrounds
+            file_path = self.assets_dir / filename
+            downloaded = file_path.exists()
+            
+            # DEBUG: Log the path check for diagnosing "not downloaded" issue
+            import logging
+            logger = logging.getLogger(__name__)
+            logger.warning(f"[DEBUG] Background video check: key={key}, filename={filename}")
+            logger.warning(f"[DEBUG] Checking path: {file_path} (exists={file_path.exists()})")
+            logger.warning(f"[DEBUG] assets_dir: {self.assets_dir}")
+            
+            # Also check video subdirectory as fallback
+            video_subdir = self.assets_dir / "video" / filename
+            if video_subdir.exists():
+                logger.warning(f"[DEBUG] Found in video subdirectory: {video_subdir}")
+            
+            file_size = file_path.stat().st_size if downloaded else None
+            
+            backgrounds.append(Background(
+                key=key,
+                youtube_url=youtube_url,
+                filename=filename,
+                citation=citation,
+                position=position,
+                downloaded=downloaded,
+                file_size=file_size
+            ))
         return backgrounds
 
     async def create_background(self, bg_in: BackgroundCreate) -> Background:
         raw = self._load_backgrounds_raw()
         filename = bg_in.filename or f"{bg_in.key}.mp4"
-        raw[bg_in.key] = [bg_in.youtube_url, filename, bg_in.citation, "center"]
+        # Save in object format
+        raw[bg_in.key] = {
+            "url": bg_in.youtube_url,
+            "filename": filename,
+            "credit": bg_in.citation,
+            "position": bg_in.position if bg_in.position is not None else 0
+        }
         self._save_backgrounds_raw(raw)
         
         return Background(
@@ -83,26 +110,45 @@ class BackgroundService(BaseService):
             return None
         
         current = raw[key]
-        if bg_in.youtube_url is not None:
-            current[0] = bg_in.youtube_url
-        if bg_in.filename is not None:
-            current[1] = bg_in.filename
-        if bg_in.citation is not None:
-            current[2] = bg_in.citation
+        
+        # Handle both object format and legacy list format for backward compatibility
+        if isinstance(current, dict):
+            # Object format: {url, filename, credit, position}
+            if bg_in.youtube_url is not None:
+                current["url"] = bg_in.youtube_url
+            if bg_in.filename is not None:
+                current["filename"] = bg_in.filename
+            if bg_in.citation is not None:
+                current["credit"] = bg_in.citation
+            youtube_url = current.get("url", "")
+            filename = current.get("filename", "")
+            citation = current.get("credit", "")
+            position = current.get("position", 0)
+        else:
+            # Legacy list format: [url, filename, credit, position]
+            if bg_in.youtube_url is not None:
+                current[0] = bg_in.youtube_url
+            if bg_in.filename is not None:
+                current[1] = bg_in.filename
+            if bg_in.citation is not None:
+                current[2] = bg_in.citation
+            youtube_url = current[0]
+            filename = current[1]
+            citation = current[2]
+            position = current[3] if len(current) > 3 else 0
         
         raw[key] = current
         self._save_backgrounds_raw(raw)
         
-        filename = current[1]
         file_path = self.assets_dir / filename
         downloaded = file_path.exists()
         
         return Background(
             key=key,
-            youtube_url=current[0],
+            youtube_url=youtube_url,
             filename=filename,
-            citation=current[2],
-            position=0,
+            citation=citation,
+            position=position,
             downloaded=downloaded,
             file_size=file_path.stat().st_size if downloaded else None
         )
@@ -114,17 +160,38 @@ class BackgroundService(BaseService):
             return None
         
         data = raw[key]
-        if not isinstance(data, list) or len(data) < 3:
+        
+        # Handle both object format and legacy list format for backward compatibility
+        if isinstance(data, dict):
+            # Object format: {url, filename, credit, position}
+            youtube_url = data.get("url", "")
+            filename = data.get("filename", "")
+            citation = data.get("credit", "")
+            position = data.get("position", 0)
+        elif isinstance(data, (list, tuple)) and len(data) >= 3:
+            # Legacy list format: [url, filename, credit, position]
+            youtube_url = data[0]
+            filename = data[1]
+            citation = data[2]
+            position = data[3] if len(data) > 3 else 0
+        else:
             return None
-            
-        youtube_url = data[0]
-        filename = data[1]
-        citation = data[2]
-        position = 0
         
         # Check if file exists in assets/backgrounds
         file_path = self.assets_dir / filename
         downloaded = file_path.exists()
+        
+        # DEBUG: Log the path check for diagnosing "not downloaded" issue
+        import logging
+        logger = logging.getLogger(__name__)
+        logger.warning(f"[DEBUG] Background video check (get): key={key}, filename={filename}")
+        logger.warning(f"[DEBUG] Checking path: {file_path} (exists={file_path.exists()})")
+        
+        # Also check video subdirectory as fallback
+        video_subdir = self.assets_dir / "video" / filename
+        if video_subdir.exists():
+            logger.warning(f"[DEBUG] Found in video subdirectory: {video_subdir}")
+        
         file_size = file_path.stat().st_size if downloaded else None
         
         return Background(
@@ -150,10 +217,25 @@ class BackgroundService(BaseService):
         if key not in raw:
             raise ValueError(f"Background {key} not found")
         
-        url = raw[key][0]
-        filename = raw[key][1]
+        data = raw[key]
+        
+        # Handle both object format and legacy list format for backward compatibility
+        if isinstance(data, dict):
+            # Object format: {url, filename, credit, position}
+            url = data.get("url", "")
+            filename = data.get("filename", "")
+        elif isinstance(data, (list, tuple)) and len(data) >= 2:
+            # Legacy list format: [url, filename, credit, position]
+            url = data[0]
+            filename = data[1]
+        else:
+            raise ValueError(f"Background {key} has invalid data format")
         
         await self.emit_event("background:download:started", {"key": key, "url": url}, channel="progress")
+        
+        # Capture the event loop BEFORE entering the thread executor
+        # The thread won't have an event loop, so we need to use this reference
+        main_loop = asyncio.get_event_loop()
         
         def progress_callback(downloaded, total):
             progress = (downloaded / total) * 100 if total > 0 else 0
@@ -165,7 +247,7 @@ class BackgroundService(BaseService):
                     "total_mb": total / (1024 * 1024),
                     "speed_mbps": 0 # Not calculated for now
                 }, channel="progress"),
-                asyncio.get_event_loop()
+                main_loop  # Use the captured loop from the main thread
             )
 
         try:
@@ -178,8 +260,7 @@ class BackgroundService(BaseService):
                     progress_callback=progress_callback
                 )
             
-            loop = asyncio.get_event_loop()
-            final_path, content_type = await loop.run_in_executor(None, do_download)
+            final_path, content_type = await main_loop.run_in_executor(None, do_download)
             
             # Rename to the expected filename if it's different
             expected_path = self.assets_dir / filename
@@ -192,13 +273,17 @@ class BackgroundService(BaseService):
                 "key": key, 
                 "success": True, 
                 "filename": filename,
-                "size": expected_path.stat().st_size
+                "size": expected_path.stat().st_size,
+                "message": f"Successfully downloaded background video: {filename}",
+                "title": "Download Complete"
             }, channel="progress")
             
         except Exception as e:
             await self.emit_event("background:download:completed", {
                 "key": key, 
                 "success": False, 
-                "error": str(e)
+                "error": str(e),
+                "message": f"Failed to download background video: {str(e)}",
+                "title": "Download Failed"
             }, channel="progress")
             raise e

@@ -10,7 +10,7 @@ from datetime import datetime
 from pathlib import Path
 from typing import Dict, List, Optional, Callable, Any
 from queue import Queue, Empty
-from threading import Thread, Lock
+from threading import Thread, Lock, RLock
 
 from uploads.models import UploadJob, UploadStatus, UploadEvent, ErrorCategory
 from uploads.exceptions import UploadException
@@ -52,7 +52,7 @@ class UploadManager:
         if self.storage_path.parent:
             self.storage_path.parent.mkdir(parents=True, exist_ok=True)
 
-        self.history_lock = Lock()
+        self.history_lock = RLock()  # Use RLock to allow reentrant access
 
         # Job management (session-only)
         self.jobs: Dict[str, UploadJob] = {}

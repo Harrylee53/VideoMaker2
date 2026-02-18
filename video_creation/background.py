@@ -3,7 +3,7 @@ import random
 import re
 from pathlib import Path
 from random import randrange
-from typing import Any, Dict, Tuple
+from typing import Any, Dict, Tuple, Union
 
 import yt_dlp
 from moviepy.editor import AudioFileClip, VideoFileClip
@@ -19,6 +19,9 @@ from utils.background_downloader import (
     DownloadFailedError,
     BackgroundDownloadError,
 )
+
+# Alias for backward compatibility
+BackgroundVideoDownloadError = BackgroundDownloadError
 
 
 def load_background_options():
@@ -36,10 +39,18 @@ def load_background_options():
     del background_options["audio"]["__comment"]
 
     for name in list(background_options["video"].keys()):
-        pos = background_options["video"][name][3]
+        # Ensure the video entry has the required properties (url, filename, credit, position)
+        video_entry = background_options["video"][name]
+        
+        # Handle missing position value - default to "center"
+        if "position" not in video_entry:
+            video_entry["position"] = "center"
+        
+        pos = video_entry["position"]
 
         if pos != "center":
-            background_options["video"][name][3] = lambda t: ("center", pos + t)
+            # Capture pos by value using default parameter to avoid late-binding bug
+            video_entry["position"] = lambda t, pos=pos: ("center", pos)
 
     return background_options
 
@@ -82,11 +93,18 @@ def get_background_config(mode: str):
     return background_options[mode][choice]
 
 
-def download_background_video(background_config: Tuple[str, str, str, Any]):
+def download_background_video(background_config: Union[Dict[str, Any], Tuple[str, str, str, Any]]):
     """Downloads the background/s video from YouTube."""
     Path("./assets/backgrounds/video/").mkdir(parents=True, exist_ok=True)
     # note: make sure the file name doesn't include an - in it
-    uri, filename, credit, _ = background_config
+    # Support both object and tuple formats for backward compatibility
+    if isinstance(background_config, dict):
+        uri = background_config.get("url")
+        filename = background_config.get("filename")
+        credit = background_config.get("credit")
+    else:
+        uri, filename, credit, _ = background_config
+    
     if Path(f"assets/backgrounds/video/{credit}-{filename}").is_file():
         return
     print_step(
@@ -95,18 +113,61 @@ def download_background_video(background_config: Tuple[str, str, str, Any]):
     print_substep("Downloading the backgrounds video... please be patient 🙏 ")
     print_substep(f"Downloading {filename} from {uri}")
     app_settings = settings.get_app_settings()
+    skip_ssl = app_settings.get("skip_ssl_verify", False)
+    
+    # Import certifi for SSL certificate verification
+    try:
+        import certifi
+        ca_cert = certifi.where()
+    except ImportError:
+        ca_cert = None
+    
     ydl_opts = {
         "outtmpl": f"./assets/backgrounds/video/{credit}-{filename}",
         "quiet": app_settings.get("theme") == "debug",
         "format": "bestvideo",
         "continuedl": False,
         "no_warnings": True,
+        # Use certifi for SSL certificate verification
+        **({} if ca_cert is None else {"ca_certificate": ca_cert}),
     }
+    
+    # WARNING: Disabling SSL verification is insecure and should only be used
+    # in development/testing environments or when corporate proxies require it.
+    # This exposes the connection to man-in-the-middle attacks.
+    if skip_ssl:
+        ydl_opts["nocheckcertificate"] = True
 
-    with yt_dlp.YoutubeDL(ydl_opts) as ydl:
-        ydl.download([uri])
-
-    print_substep("Background video downloaded successfully! 🎉", style="bold green")
+    try:
+        with yt_dlp.YoutubeDL(ydl_opts) as ydl:
+            ydl.download([uri])
+        print_substep("Background video downloaded successfully! 🎉", style="bold green")
+    except yt_dlp.utils.DownloadError as e:
+        error_msg = str(e)
+        # Check for 404 by inspecting exception object before falling back to message text
+        http_status = None
+        if hasattr(e, 'response') and hasattr(e.response, 'status'):
+            http_status = e.response.status
+        elif hasattr(e, 'status_code'):
+            http_status = e.status_code
+        
+        # Check for specific error types
+        if http_status == 404 or "404" in error_msg or "Not Found" in error_msg:
+            raise BackgroundDownloadError(
+                f"Background video not found (404): The video at '{uri}' does not exist or has been removed."
+            )
+        else:
+            raise BackgroundDownloadError(
+                f"Failed to download background video from '{uri}': {error_msg}"
+            )
+    except yt_dlp.utils.ExtractorError as e:
+        raise BackgroundDownloadError(
+            f"Failed to extract video info from '{uri}': {str(e)}"
+        )
+    except Exception as e:
+        raise BackgroundDownloadError(
+            f"Unexpected error downloading background video from '{uri}': {str(e)}"
+        )
 
 
 def download_background_asset_from_url(url: str, library_path: str = None, force_overwrite: bool = False):
@@ -160,10 +221,16 @@ def download_background_asset_from_url(url: str, library_path: str = None, force
         raise BackgroundDownloadError(f"Unexpected error: {str(e)}") from e
 
 
-def download_background_audio(background_config: Tuple[str, str, str]):
+def download_background_audio(background_config: Union[Dict[str, Any], Tuple[str, str, str, Any]]):
     """Downloads the background/s audio from YouTube."""
     Path("./assets/backgrounds/audio/").mkdir(parents=True, exist_ok=True)
-    uri, filename, credit = background_config
+    # Support both object and tuple formats for backward compatibility
+    if isinstance(background_config, dict):
+        uri = background_config.get("url")
+        filename = background_config.get("filename")
+        credit = background_config.get("credit")
+    else:
+        uri, filename, credit = background_config[0], background_config[1], background_config[2]
     if Path(f"assets/backgrounds/audio/{credit}-{filename}").is_file():
         return
     print_step(
@@ -171,16 +238,55 @@ def download_background_audio(background_config: Tuple[str, str, str]):
     )
     print_substep("Downloading the backgrounds audio... please be patient 🙏 ")
     print_substep(f"Downloading {filename} from {uri}")
+    app_settings = settings.get_app_settings()
+    skip_ssl = app_settings.get("skip_ssl_verify", False)
+    
+    # Import certifi for SSL certificate verification
+    try:
+        import certifi
+        ca_cert = certifi.where()
+    except ImportError:
+        ca_cert = None
+    
     ydl_opts = {
         "outtmpl": f"./assets/backgrounds/audio/{credit}-{filename}",
         "format": "bestaudio/best",
         "extract_audio": True,
     }
+    
+    # Use certifi for SSL certificate verification when not skipping SSL
+    if not skip_ssl and ca_cert:
+        ydl_opts["ca_certificate"] = ca_cert
+    
+    # WARNING: Disabling SSL verification is insecure and should only be used
+    # in development/testing environments or when corporate proxies require it.
+    # This exposes the connection to man-in-the-middle attacks.
+    if skip_ssl:
+        ydl_opts["nocheckcertificate"] = True
 
-    with yt_dlp.YoutubeDL(ydl_opts) as ydl:
-        ydl.download([uri])
-
-    print_substep("Background audio downloaded successfully! 🎉", style="bold green")
+    try:
+        with yt_dlp.YoutubeDL(ydl_opts) as ydl:
+            ydl.download([uri])
+        print_substep("Background audio downloaded successfully! 🎉", style="bold green")
+    except yt_dlp.utils.DownloadError as e:
+        error_msg = str(e)
+        # Check for specific error types
+        if "404" in error_msg or "Not Found" in error_msg:
+            raise BackgroundDownloadError(
+                f"Background audio not found (404): The audio at '{uri}' does not exist or has been removed."
+            )
+        else:
+            raise BackgroundDownloadError(
+                f"Failed to download background audio from '{uri}': {error_msg}"
+            )
+    except yt_dlp.utils.ExtractorError as e:
+        raise BackgroundDownloadError(
+            f"Failed to extract audio info from '{uri}': {str(e)}"
+        )
+    except Exception as e:
+        raise BackgroundDownloadError(
+            f"Unexpected error downloading background audio from '{uri}': {str(e)}"
+        )
 
 
 def chop_background(background_config: Dict[str, Tuple], video_length: int, reddit_object: dict):

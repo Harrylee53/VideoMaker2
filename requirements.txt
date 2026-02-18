@@ -93,6 +93,7 @@ sentence-transformers==2.2.2    # Sentence embedding models for similarity
 pytest==7.4.3                   # Testing framework
 pytest-cov==4.1.0               # Code coverage plugin for pytest
 pytest-mock==3.12.0             # Mock/patch helpers for pytest
+pytest-timeout==2.4.0           # Timeout plugin to prevent hanging tests
 
 # ============================================================================
 # OPTIONAL TOOLS (Commented out - uncomment if needed)

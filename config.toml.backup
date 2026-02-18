@@ -77,9 +77,10 @@ max_workers = 4
 retry_attempts = 3
 no_emojis = true
 silence_duration = 0.5
+tts_speed = 1
 
 [settings.background]
-background_video = "coffe-booth"
+background_video = "minecraft"
 background_audio = "lofi-2"
 background_audio_volume = 0.15
 enable_extra_audio = false
@@ -89,7 +90,7 @@ background_thumbnail_font_size = 96
 background_thumbnail_font_color = "255,255,255"
 
 [settings.tts]
-voice_choice = "awspolly"
+voice_choice = "googletranslate"
 random_voice = false
 elevenlabs_voice_name = "Adam"
 elevenlabs_api_key = ""
@@ -106,6 +107,7 @@ max_workers = 4
 retry_attempts = 3
 no_emojis = true
 silence_duration = 0.5
+tts_speed = 1
 
 [settings.playwright]
 reuse_browser = false
@@ -137,3 +139,69 @@ default_hashtags = "['reddit', 'redditstories', 'storytime', 'fyp']"
 max_hashtags = 5
 schedule_timezone = "local"
 visibility = "public"
+enabled = true
+session_id_path = "secrets/tiktok_session.txt"
+username = ""
+password = ""
+output_profile = "tiktok_1080x1920"
+schedule_offset_minutes = 0
+schedule_datetime = ""
+retry_limit = 3
+auto_captions = true
+duet_enabled = false
+stitch_enabled = false
+
+[uploads.youtube]
+enabled = true
+api_key_path = "secrets/youtube_api_key.txt"
+client_id = ""
+client_secret = ""
+refresh_token_path = "secrets/youtube_refresh_token.txt"
+channel_id = ""
+channel_title = ""
+output_profile = "youtube_1080p"
+visibility = "private"
+schedule_offset_minutes = 0
+schedule_datetime = ""
+retry_limit = 3
+playlist_id = ""
+tags = [ "reddit", "stories",]
+category = "Entertainment"
+
+[uploads.instagram]
+enabled = true
+business_account_id = ""
+username = ""
+password = ""
+auth_token_path = "secrets/instagram_auth_token.txt"
+auth_token_updated_at = ""
+output_profile = "instagram_1080x1350"
+visibility = "public"
+schedule_offset_minutes = 0
+schedule_datetime = ""
+retry_limit = 3
+caption_hashtags = [ "reddit", "stories", "redditstories",]
+use_stories = false
+carousel_enabled = false
+enable_comments = true
+enable_likes = true
+
+[uploads.facebook]
+enabled = true
+app_id = ""
+app_secret = ""
+app_secret_path = "secrets/facebook_app_secret.txt"
+access_token_path = "secrets/facebook_access_token.txt"
+user_access_token_path = "secrets/facebook_user_access_token.txt"
+page_id = ""
+page_name = ""
+access_token_updated_at = ""
+output_profile = "facebook_1080x1920"
+visibility = "EVERYONE"
+schedule_offset_minutes = 0
+schedule_datetime = ""
+retry_limit = 3
+post_type = "video"
+enable_comments = true
+enable_shares = true
+allow_unknown_users = true

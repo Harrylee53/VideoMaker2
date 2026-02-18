@@ -7,8 +7,6 @@ from unittest.mock import MagicMock, patch
 
 import pytest
 
-from GUInew_optimized import OptimizedRedditVideoMakerGUI
-
 
 class TestGUIHelpers:
     """Test suite for GUI helper functions."""
@@ -16,12 +14,19 @@ class TestGUIHelpers:
     @pytest.fixture
     def gui_app(self):
         """Create a minimal GUI instance for testing."""
-        # Mock the heavy initialization parts
-        with patch.object(OptimizedRedditVideoMakerGUI, '_setup_ui'), \
-             patch.object(OptimizedRedditVideoMakerGUI, '_load_initial_data'), \
-             patch.object(OptimizedRedditVideoMakerGUI, '_setup_fonts'):
-            app = OptimizedRedditVideoMakerGUI()
-            yield app
+        # Mock tkinter before importing
+        with patch('tkinter.Tk'), \
+             patch('tkinter.ttk.Notebook'), \
+             patch('GUInew_optimized.VOICE_MANAGER_AVAILABLE', False):
+            from GUInew_optimized import OptimizedRedditVideoMakerGUI
+            # Mock the heavy initialization parts
+            with patch.object(OptimizedRedditVideoMakerGUI, '_setup_ui'), \
+                 patch.object(OptimizedRedditVideoMakerGUI, '_load_initial_data'), \
+                 patch.object(OptimizedRedditVideoMakerGUI, '_setup_fonts'), \
+                 patch.object(OptimizedRedditVideoMakerGUI, '_setup_gui_logging'):
+                app = OptimizedRedditVideoMakerGUI()
+                app.notebook = MagicMock()
+                yield app
 
     @pytest.fixture
     def temp_credential_file(self, tmp_path):

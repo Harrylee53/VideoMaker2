@@ -1,5 +1,7 @@
-import React, { useState, useEffect } from 'react';
+import React, { useState, useEffect, useMemo, useCallback } from 'react';
 import { Toast, ToastContainer } from '../components/Toast';
+import client from '../api/client';
+import { useNotifications } from '../context/NotificationContext';
 
 const BackgroundVideos = () => {
   const [videos, setVideos] = useState([]);
@@ -13,6 +15,9 @@ const BackgroundVideos = () => {
     citation: '',
     position: 0,
   });
+  
+  // Get notification context for background download callbacks
+  const { onBackgroundDownloadComplete } = useNotifications();
 
   const showToast = (title, message, type = 'info') => {
     const id = Date.now();
@@ -23,41 +28,106 @@ const BackgroundVideos = () => {
     setToasts((prev) => prev.filter((t) => t.id !== id));
   };
 
-  // Placeholder data until backend endpoint is implemented
-  useEffect(() => {
-    // TODO: Fetch from backend API
-    const mockData = [
-      {
-        key: 'coffe-booth',
-        youtube_url: 'https://www.youtube.com/watch?v=example1',
-        filename: 'coffee_booth.mp4',
-        citation: 'Coffee Shop Ambiance',
-        position: 1,
-      },
-      {
-        key: 'minecraft',
-        youtube_url: 'https://www.youtube.com/watch?v=example2',
-        filename: 'minecraft_gameplay.mp4',
-        citation: 'Minecraft Gameplay',
-        position: 2,
-      },
-    ];
-    setVideos(mockData);
-  }, []);
+  // Fetch backgrounds from backend API
+  const fetchBackgrounds = useCallback(async () => {
+    setLoading(true);
+    try {
+      const response = await client.get('/backgrounds');
+      setVideos(response.data);
+    } catch (error) {
+      console.error('Failed to fetch backgrounds:', error);
+      showToast('Error', 'Failed to load backgrounds', 'error');
+    } finally {
+      setLoading(false);
+    }
+  }, [showToast]);
 
-  const handleSubmit = (e) => {
+  // Initial fetch on mount
+  useEffect(() => {
+    fetchBackgrounds();
+  }, [fetchBackgrounds]);
+
+  // Subscribe to background download completion events to refresh the list
+  useEffect(() => {
+    if (!onBackgroundDownloadComplete) return;
+    
+    const unsubscribe = onBackgroundDownloadComplete(({ success, key }) => {
+      if (success) {
+        // Refresh the backgrounds list when a download completes successfully
+        fetchBackgrounds();
+        console.log(`Background video "${key}" download completed, refreshing list...`);
+      }
+    });
+    
+    return () => {
+      if (unsubscribe) unsubscribe();
+    };
+  }, [onBackgroundDownloadComplete, fetchBackgrounds]);
+
+  // Check if we're editing an existing background
+  const isEditing = useMemo(() => 
+    formData.key ? videos.some(v => v.key === formData.key) : false,
+    [formData.key, videos]
+  );
+  const handleSubmit = async (e) => {
     e.preventDefault();
-    // TODO: Implement backend API call to save background video
-    showToast('Success', 'Background video added (mock)', 'success');
-    setShowForm(false);
-    setFormData({ key: '', youtube_url: '', filename: '', citation: '', position: 0 });
+    setLoading(true);
+    try {
+      const data = {
+        key: formData.key,
+        youtube_url: formData.youtube_url,
+        filename: formData.filename || undefined,
+        citation: formData.citation || '',
+        position: formData.position || 0,
+      };
+
+      if (isEditing) {
+        // Update existing background
+        await client.put(`/backgrounds/${formData.key}`, data);
+        showToast('Success', 'Background video updated successfully', 'success');
+      } else {
+        // Create new background
+        await client.post('/backgrounds', data);
+        showToast('Success', 'Background video added successfully', 'success');
+      }
+      
+      // Refresh the list
+      const response = await client.get('/backgrounds');
+      setVideos(response.data);
+      
+      setShowForm(false);
+      setFormData({ key: '', youtube_url: '', filename: '', citation: '', position: 0 });
+    } catch (error) {
+      console.error('Failed to save background:', error);
+      showToast('Error', error.response?.data?.detail || 'Failed to save background video', 'error');
+    } finally {
+      setLoading(false);
+    }
   };
 
-  const handleDelete = (key) => {
+  const handleDelete = async (key) => {
     if (window.confirm(`Delete background video "${key}"?`)) {
-      // TODO: Implement backend API call to delete
-      showToast('Success', 'Background video deleted (mock)', 'success');
-      setVideos((prev) => prev.filter((v) => v.key !== key));
+      setLoading(true);
+      try {
+        await client.delete(`/backgrounds/${key}`);
+        showToast('Success', 'Background video deleted successfully', 'success');
+        setVideos((prev) => prev.filter((v) => v.key !== key));
+      } catch (error) {
+        console.error('Failed to delete background:', error);
+        showToast('Error', 'Failed to delete background video', 'error');
+      } finally {
+        setLoading(false);
+      }
+    }
+  };
+
+  const handleDownload = async (key) => {
+    try {
+      await client.post(`/backgrounds/${key}/download`);
+      showToast('Download Started', `Download started for "${key}"`, 'info');
+    } catch (error) {
+      console.error('Failed to start download:', error);
+      showToast('Error', 'Failed to start download', 'error');
     }
   };
 
@@ -84,7 +154,7 @@ const BackgroundVideos = () => {
             <form onSubmit={handleSubmit}>
               <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(240px, 1fr))', gap: '16px' }}>
                 <div className="form-group">
-                  <label className="form-label">Key/Identifier</label>
+                  <label className="form-label">Key/Identifier {isEditing && '(cannot change)'}</label>
                   <input
                     className="input"
                     type="text"
@@ -92,6 +162,7 @@ const BackgroundVideos = () => {
                     value={formData.key}
                     onChange={(e) => setFormData({ ...formData, key: e.target.value })}
                     placeholder="e.g., minecraft"
+                    disabled={isEditing}
                   />
                 </div>
                 <div className="form-group">
@@ -152,13 +223,20 @@ const BackgroundVideos = () => {
                 <th>Filename</th>
                 <th>Citation</th>
                 <th>Position</th>
+                <th>Status</th>
                 <th>Actions</th>
               </tr>
             </thead>
             <tbody>
-              {videos.length === 0 ? (
+              {loading && videos.length === 0 ? (
                 <tr>
-                  <td colSpan="6" style={{ textAlign: 'center', padding: '24px' }}>
+                  <td colSpan="7" style={{ textAlign: 'center', padding: '24px' }}>
+                    Loading backgrounds...
+                  </td>
+                </tr>
+              ) : videos.length === 0 ? (
+                <tr>
+                  <td colSpan="7" style={{ textAlign: 'center', padding: '24px' }}>
                     No background videos configured
                   </td>
                 </tr>
@@ -179,6 +257,26 @@ const BackgroundVideos = () => {
                     <td>{video.citation || '-'}</td>
                     <td>{video.position}</td>
                     <td>
+                      {video.downloaded ? (
+                        <span style={{ color: 'var(--success-color)', display: 'flex', alignItems: 'center', gap: '4px' }}>
+                          <span>✓ Downloaded</span>
+                          {video.file_size && <span className="text-secondary" style={{ fontSize: '0.75rem' }}>({(video.file_size / 1024 / 1024).toFixed(1)} MB)</span>}
+                        </span>
+                      ) : (
+                        <span className="text-secondary">Not downloaded</span>
+                      )}
+                    </td>
+                    <td>
+                      {!video.downloaded && (
+                        <button
+                          className="btn btn-secondary"
+                          style={{ padding: '4px 12px', fontSize: '0.875rem', marginRight: '4px' }}
+                          onClick={() => handleDownload(video.key)}
+                          title="Download from YouTube"
+                        >
+                          Download
+                        </button>
+                      )}
                       <button
                         className="btn btn-secondary"
                         style={{ padding: '4px 12px', fontSize: '0.875rem', marginRight: '4px' }}

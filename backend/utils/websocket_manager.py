@@ -238,6 +238,8 @@ class ConnectionManager:
         percentage: int,
         message: str = "",
         results: Optional[Dict[str, Any]] = None,
+        step: Optional[str] = None,
+        details: Optional[str] = None,
     ) -> None:
         payload: Dict[str, Any] = {
             "type": "progress_update",
@@ -250,6 +252,10 @@ class ConnectionManager:
         }
         if results is not None:
             payload["data"]["results"] = results
+        if step is not None:
+            payload["data"]["step"] = step
+        if details is not None:
+            payload["data"]["details"] = details
 
         await self.broadcast(payload, "progress")
 
@@ -260,6 +266,8 @@ class ConnectionManager:
         percentage: int,
         message: str = "",
         results: Optional[Dict[str, Any]] = None,
+        step: Optional[str] = None,
+        details: Optional[str] = None,
     ) -> None:
         payload: Dict[str, Any] = {
             "type": "progress_update",
@@ -272,6 +280,10 @@ class ConnectionManager:
         }
         if results is not None:
             payload["data"]["results"] = results
+        if step is not None:
+            payload["data"]["step"] = step
+        if details is not None:
+            payload["data"]["details"] = details
 
         self.publish(payload, "progress")
 

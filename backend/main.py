@@ -83,13 +83,35 @@ def start_server(*, host: Optional[str] = None, port: Optional[int] = None, open
     logger.info("Starting FastAPI server on %s:%s", resolved_host, resolved_port)
     logger.info("Docs: http://%s:%s/docs", resolved_host, resolved_port)
 
-    config = uvicorn.Config(
-        "backend.app:app",
-        host=resolved_host,
-        port=resolved_port,
-        log_level=log_level,
-        reload=False,
-    )
+    # Create socket with SO_REUSEADDR option to prevent binding issues after restart
+    import socket
+    sock = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
+    sock.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
+    sock.bind((resolved_host, resolved_port))
+    sock.listen(128)
+    
+    # Build uvicorn Config - sock parameter requires uvicorn >= 0.23.0
+    config_kwargs = {
+        "app": "backend.app:app",
+        "log_level": log_level,
+        "reload": False,
+        "timeout_graceful_shutdown": 5.0,
+    }
+    
+    # Try to use sock parameter (uvicorn >= 0.23.0), fall back to host/port for older versions
+    try:
+        # Test if sock parameter is supported by creating a minimal config
+        # We don't actually use this test config, just check if it raises TypeError
+        uvicorn.Config(app="dummy", sock=sock)
+        config_kwargs["sock"] = sock
+    except TypeError:
+        # sock parameter not supported (uvicorn < 0.23.0)
+        # Close our socket and let uvicorn create its own
+        sock.close()
+        config_kwargs["host"] = resolved_host
+        config_kwargs["port"] = resolved_port
+    
+    config = uvicorn.Config(**config_kwargs)
     server = uvicorn.Server(config)
 
     if not open_browser:

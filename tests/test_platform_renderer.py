@@ -26,16 +26,6 @@ from video_creation.platform_profiles import get_profile, get_master_profile
 class TestPlatformRenderer:
     """Test PlatformRenderer class."""
     
-    @pytest.fixture(autouse=True)
-    def mock_settings_config(self):
-        """Mock settings.config to avoid type errors in tests."""
-        with patch('video_creation.platform_renderer.settings.config', {
-            "settings": {
-                "tts": {"no_emojis": False}
-            }
-        }):
-            yield
-    
     """Test the PlatformRenderer class."""
     
     @pytest.fixture

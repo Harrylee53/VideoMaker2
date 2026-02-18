@@ -24,9 +24,56 @@ import_root = app_root()
 sys.path.insert(0, str(import_root))
 
 from backend.services.base_service import BaseService
-from backend.utils.video_utils import extract_video_metadata, watch_for_new_videos
+from backend.utils.video_utils import extract_video_metadata, watch_for_new_videos, get_video_duration
 
 logger = logging.getLogger("backend.video_service")
+
+
+def format_file_size(size_bytes: int) -> str:
+    """Format bytes to human readable string.
+    
+    Args:
+        size_bytes: Size in bytes
+        
+    Returns:
+        Human-readable string like "1.5 MB" or "256 KB"
+    """
+    if size_bytes < 0:
+        return "0 B"
+    
+    units = ["B", "KB", "MB", "GB", "TB"]
+    size = float(size_bytes)
+    
+    for unit in units[:-1]:
+        if size < 1024:
+            if unit == "B":
+                return f"{int(size)} {unit}"
+            return f"{size:.1f} {unit}"
+        size /= 1024
+    
+    return f"{size:.1f} {units[-1]}"
+
+
+def format_duration(seconds: Optional[float]) -> Optional[str]:
+    """Format seconds to MM:SS or HH:MM:SS string.
+    
+    Args:
+        seconds: Duration in seconds
+        
+    Returns:
+        Formatted string like "5:30" or "1:05:30", or None if input is None
+    """
+    if seconds is None or seconds < 0:
+        return None
+    
+    seconds = int(seconds)
+    hours = seconds // 3600
+    minutes = (seconds % 3600) // 60
+    secs = seconds % 60
+    
+    if hours > 0:
+        return f"{hours}:{minutes:02d}:{secs:02d}"
+    return f"{minutes}:{secs:02d}"
 
 # Progress mapping for video generation steps
 PROGRESS_STEPS = {
@@ -754,3 +801,246 @@ class VideoService(BaseService):
             logger.error("Error deleting video: %s", exc)
 
         return False
+
+    async def get_video_metadata_with_history(
+        self,
+        video_path: Path,
+        upload_history: Optional[List[Dict[str, Any]]] = None
+    ) -> Optional[Dict[str, Any]]:
+        """Get full metadata for a video file including duration and upload history.
+        
+        Args:
+            video_path: Path to the video file
+            upload_history: Optional list of upload history entries
+            
+        Returns:
+            Dictionary with full video metadata or None if file doesn't exist
+        """
+        if not video_path.exists():
+            return None
+        
+        try:
+            stat = video_path.stat()
+            file_size_bytes = stat.st_size
+            created_at = datetime.utcfromtimestamp(stat.st_ctime)
+            modified_at = datetime.utcfromtimestamp(stat.st_mtime)
+            
+            # Get video duration using ffprobe
+            duration_seconds = get_video_duration(video_path)
+            
+            # Determine upload status from history
+            upload_status = "never_uploaded"
+            if upload_history:
+                has_success = any(entry.get("status") == "success" for entry in upload_history)
+                has_failed = any(entry.get("status") == "failed" for entry in upload_history)
+                
+                if has_success and has_failed:
+                    upload_status = "partially_uploaded"
+                elif has_success:
+                    upload_status = "uploaded"
+                elif has_failed:
+                    upload_status = "failed"
+            
+            return {
+                "filename": video_path.name,
+                "file_size_bytes": file_size_bytes,
+                "file_size_formatted": format_file_size(file_size_bytes),
+                "duration_seconds": duration_seconds,
+                "duration_formatted": format_duration(duration_seconds),
+                "source_folder": video_path.parent.name,
+                "created_at": created_at,
+                "modified_at": modified_at,
+                "upload_status": upload_status,
+                "upload_history": upload_history or [],
+                "thumbnail_url": None  # Thumbnails not implemented yet
+            }
+        except Exception as exc:
+            logger.error(f"Error getting video metadata for {video_path}: {exc}")
+            return None
+
+    async def get_folders_with_stats(self) -> List[Dict[str, Any]]:
+        """Get all folders with video counts and total sizes.
+        
+        Returns:
+            List of folder dictionaries with statistics
+        """
+        folders = []
+        
+        if not self.results_dir.exists():
+            return folders
+        
+        try:
+            for subreddit_dir in self.results_dir.iterdir():
+                if not subreddit_dir.is_dir():
+                    continue
+                
+                # Skip hidden directories
+                if subreddit_dir.name.startswith('.'):
+                    continue
+                
+                video_files = list(subreddit_dir.glob("*.mp4"))
+                if not video_files:
+                    continue
+                
+                total_size = 0
+                last_modified = None
+                
+                for video_file in video_files:
+                    try:
+                        stat = video_file.stat()
+                        total_size += stat.st_size
+                        file_modified = datetime.utcfromtimestamp(stat.st_mtime)
+                        if last_modified is None or file_modified > last_modified:
+                            last_modified = file_modified
+                    except Exception:
+                        continue
+                
+                folders.append({
+                    "name": subreddit_dir.name,
+                    "path": str(subreddit_dir),
+                    "video_count": len(video_files),
+                    "total_size_bytes": total_size,
+                    "total_size_formatted": format_file_size(total_size),
+                    "last_modified": last_modified
+                })
+            
+            # Sort by name
+            folders.sort(key=lambda x: x["name"])
+            
+        except Exception as exc:
+            logger.error(f"Error getting folders with stats: {exc}")
+        
+        return folders
+
+    async def get_explorer_videos(
+        self,
+        sort_by: str = "modified_at",
+        sort_order: str = "desc",
+        filter_folder: Optional[str] = None,
+        filter_status: Optional[str] = None,
+        search: Optional[str] = None,
+        page: int = 1,
+        per_page: int = 50,
+        upload_history_service: Optional[Any] = None
+    ) -> Dict[str, Any]:
+        """Get paginated list of videos with extended metadata for explorer view.
+        
+        Args:
+            sort_by: Field to sort by (filename, file_size_bytes, duration_seconds, created_at, modified_at)
+            sort_order: Sort order ('asc' or 'desc')
+            filter_folder: Filter by source folder name
+            filter_status: Filter by upload status
+            search: Search string for filename
+            page: Page number (1-based)
+            per_page: Items per page
+            upload_history_service: Upload history service instance
+            
+        Returns:
+            Dictionary with videos list, pagination info, and folders list
+        """
+        videos = []
+        
+        if not self.results_dir.exists():
+            return {
+                "videos": [],
+                "pagination": {
+                    "page": page,
+                    "per_page": per_page,
+                    "total_pages": 0,
+                    "total_count": 0
+                },
+                "folders": [],
+                "total_count": 0,
+                "filtered_count": 0
+            }
+        
+        try:
+            # Collect all videos
+            all_videos = []
+            
+            for subreddit_dir in self.results_dir.iterdir():
+                if not subreddit_dir.is_dir():
+                    continue
+                
+                # Skip hidden directories
+                if subreddit_dir.name.startswith('.'):
+                    continue
+                
+                # Apply folder filter
+                if filter_folder and subreddit_dir.name != filter_folder:
+                    continue
+                
+                for video_file in subreddit_dir.glob("*.mp4"):
+                    # Apply search filter
+                    if search and search.lower() not in video_file.name.lower():
+                        continue
+                    
+                    video_id = f"{subreddit_dir.name}:{video_file.stem}"
+                    
+                    # Get upload history
+                    upload_history = []
+                    if upload_history_service:
+                        upload_history = upload_history_service.get_upload_history(video_id)
+                    
+                    # Get metadata
+                    metadata = await self.get_video_metadata_with_history(video_file, upload_history)
+                    if metadata:
+                        metadata["id"] = video_id
+                        all_videos.append(metadata)
+            
+            # Apply status filter
+            if filter_status:
+                all_videos = [v for v in all_videos if v.get("upload_status") == filter_status]
+            
+            # Sort videos
+            reverse = sort_order.lower() == "desc"
+            sort_field = sort_by
+            
+            # Handle None values in sorting
+            def sort_key(video):
+                val = video.get(sort_field)
+                if val is None:
+                    # Put None values at the end
+                    return (1, "")
+                return (0, val)
+            
+            all_videos.sort(key=sort_key, reverse=reverse)
+            
+            # Get folders for response
+            folders = await self.get_folders_with_stats()
+            
+            # Paginate
+            total_count = len(all_videos)
+            start_idx = (page - 1) * per_page
+            end_idx = start_idx + per_page
+            paginated_videos = all_videos[start_idx:end_idx]
+            
+            total_pages = (total_count + per_page - 1) // per_page if per_page > 0 else 0
+            
+            return {
+                "videos": paginated_videos,
+                "pagination": {
+                    "page": page,
+                    "per_page": per_page,
+                    "total_pages": total_pages,
+                    "total_count": total_count
+                },
+                "folders": folders,
+                "total_count": total_count,
+                "filtered_count": total_count
+            }
+            
+        except Exception as exc:
+            logger.error(f"Error getting explorer videos: {exc}")
+            return {
+                "videos": [],
+                "pagination": {
+                    "page": page,
+                    "per_page": per_page,
+                    "total_pages": 0,
+                    "total_count": 0
+                },
+                "folders": [],
+                "total_count": 0,
+                "filtered_count": 0
+            }

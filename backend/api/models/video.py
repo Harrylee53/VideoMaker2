@@ -1,8 +1,90 @@
 """Video data models."""
 
 from datetime import datetime
+from enum import Enum
 from typing import List, Optional
 from pydantic import BaseModel, Field
+
+
+class UploadStatus(str, Enum):
+    """Upload status for videos."""
+    NEVER_UPLOADED = "never_uploaded"
+    UPLOADED = "uploaded"
+    PARTIALLY_UPLOADED = "partially_uploaded"
+    FAILED = "failed"
+
+
+class UploadHistoryEntry(BaseModel):
+    """Single upload attempt record."""
+    platform: str = Field(..., description="Platform name (e.g., 'youtube', 'tiktok')")
+    uploaded_at: datetime = Field(..., description="When the upload was attempted")
+    status: str = Field(..., description="Upload status: 'success', 'failed', 'pending'")
+    error_message: Optional[str] = Field(None, description="Error message if upload failed")
+
+
+class VideoExplorerMetadata(BaseModel):
+    """Extended metadata for explorer view."""
+    id: str = Field(..., description="Unique video identifier")
+    filename: str = Field(..., description="Video filename")
+    file_size_bytes: int = Field(..., description="File size in bytes")
+    file_size_formatted: str = Field(..., description="Human-readable file size")
+    duration_seconds: Optional[float] = Field(None, description="Video duration in seconds")
+    duration_formatted: Optional[str] = Field(None, description="Human-readable duration (MM:SS)")
+    source_folder: str = Field(..., description="Source folder (subreddit name)")
+    created_at: datetime = Field(..., description="File creation timestamp")
+    modified_at: datetime = Field(..., description="File modification timestamp")
+    upload_status: UploadStatus = Field(default=UploadStatus.NEVER_UPLOADED, description="Upload status")
+    upload_history: List[UploadHistoryEntry] = Field(default_factory=list, description="Upload history")
+    thumbnail_url: Optional[str] = Field(None, description="URL to video thumbnail")
+
+
+class VideoFolder(BaseModel):
+    """Folder with video statistics."""
+    name: str = Field(..., description="Folder name (subreddit)")
+    path: str = Field(..., description="Full folder path")
+    video_count: int = Field(default=0, description="Number of videos in folder")
+    total_size_bytes: int = Field(default=0, description="Total size in bytes")
+    total_size_formatted: str = Field(default="0 B", description="Human-readable total size")
+    last_modified: Optional[datetime] = Field(None, description="Most recent file modification")
+
+
+class UploadMetadata(BaseModel):
+    """Optional metadata for batch uploads."""
+    title: Optional[str] = Field(None, description="Custom title for upload")
+    description: Optional[str] = Field(None, description="Custom description")
+    tags: Optional[List[str]] = Field(None, description="Tags/hashtags")
+    scheduled_time: Optional[datetime] = Field(None, description="Scheduled upload time")
+
+
+class BatchUploadItem(BaseModel):
+    """Single item in a batch upload request."""
+    video_id: str = Field(..., description="Video ID to upload")
+    platforms: List[str] = Field(..., description="Target platforms for this video")
+    metadata: Optional[UploadMetadata] = Field(None, description="Optional upload metadata")
+
+
+class BatchUploadRequest(BaseModel):
+    """Request to upload multiple videos."""
+    videos: List[BatchUploadItem] = Field(..., description="Videos to upload")
+    default_platforms: Optional[List[str]] = Field(None, description="Default platforms if not specified per video")
+    default_metadata: Optional[UploadMetadata] = Field(None, description="Default metadata for all videos")
+
+
+class BatchUploadResponse(BaseModel):
+    """Response for batch upload request."""
+    success: bool = Field(..., description="Whether the batch was queued successfully")
+    queued_count: int = Field(..., description="Number of videos queued")
+    job_ids: List[str] = Field(..., description="Job IDs for tracking uploads")
+    message: str = Field(default="", description="Status message")
+
+
+class VideoExplorerListResponse(BaseModel):
+    """Response for video explorer list endpoint."""
+    videos: List[VideoExplorerMetadata] = Field(default_factory=list, description="List of videos")
+    pagination: dict = Field(default_factory=dict, description="Pagination info")
+    folders: List[VideoFolder] = Field(default_factory=list, description="Available folders")
+    total_count: int = Field(default=0, description="Total number of videos")
+    filtered_count: int = Field(default=0, description="Number of videos after filtering")
 
 
 class VideoMetadata(BaseModel):

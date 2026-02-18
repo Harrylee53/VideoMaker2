@@ -1,12 +1,13 @@
-import React, { useState, useRef } from 'react';
+import React, { useState, useRef, useEffect } from 'react';
 import { useNavigate } from 'react-router-dom';
 import { PLATFORMS, CAPTION_MODES } from '../utils/constants';
 import { formatFileSize } from '../utils/formatters';
 import { validateVideoFile } from '../utils/validators';
-import { getConfig } from '../api/config';
+import { getConfig, getCredentialStatus } from '../api/config';
 import { createVideoFromUpload } from '../api/videos';
 import { startUploads, queueUpload } from '../api/uploads';
 import { Toast, ToastContainer } from '../components/Toast';
+import PlatformPreview from '../components/PlatformPreview';
 
 // Helper: Parse hashtags from comma-separated string
 const parseHashtags = (hashtagString) => {
@@ -21,10 +22,17 @@ const normalizeTitle = (title) => {
   return title.trim().replace(/\s+/g, ' ');
 };
 
+// Platform icons and colors
+const PLATFORM_CONFIG = {
+  [PLATFORMS.YOUTUBE]: { icon: '▶️', color: '#FF0000', label: 'YouTube' },
+  [PLATFORMS.FACEBOOK]: { icon: '📘', color: '#1877F2', label: 'Facebook' },
+  [PLATFORMS.INSTAGRAM]: { icon: '📸', color: '#E4405F', label: 'Instagram' },
+  [PLATFORMS.TIKTOK]: { icon: '🎵', color: '#000000', label: 'TikTok' },
+};
+
 const Upload = () => {
   const navigate = useNavigate();
   const fileInputRef = useRef(null);
-  const dropZoneRef = useRef(null);
 
   const [files, setFiles] = useState([]);
   const [platforms, setPlatforms] = useState({
@@ -33,6 +41,7 @@ const Upload = () => {
     [PLATFORMS.INSTAGRAM]: false,
     [PLATFORMS.TIKTOK]: false,
   });
+  const [platformStatus, setPlatformStatus] = useState({});
   const [captionMode, setCaptionMode] = useState(CAPTION_MODES[0].value);
   const [scheduledTime, setScheduledTime] = useState('');
   const [sourceFolder, setSourceFolder] = useState('');
@@ -40,9 +49,9 @@ const Upload = () => {
   const [description, setDescription] = useState('');
   const [hashtags, setHashtags] = useState('');
   const [loading, setLoading] = useState(false);
-  const [dragOver, setDragOver] = useState(false);
   const [toasts, setToasts] = useState([]);
   const [availableFolders, setAvailableFolders] = useState([]);
+  const [showPreviews, setShowPreviews] = useState(true);
 
   const platformList = Object.keys(platforms).filter((p) => platforms[p]);
 
@@ -55,11 +64,19 @@ const Upload = () => {
     setToasts((prev) => prev.filter((t) => t.id !== id));
   };
 
+  // Load config and platform connection status
   const loadConfig = async () => {
     try {
-      const response = await getConfig();
-      const settings = response.data.settings || {};
+      const [configRes, statusRes] = await Promise.all([
+        getConfig(),
+        getCredentialStatus()
+      ]);
+      
+      const settings = configRes.data.settings || {};
       const uploadSettings = settings.upload || {};
+      
+      // Set platform connection status
+      setPlatformStatus(statusRes.data.credentials_configured || {});
       
       // Extract available folders from config
       const folders = [];
@@ -77,7 +94,7 @@ const Upload = () => {
     }
   };
 
-  React.useEffect(() => {
+  useEffect(() => {
     loadConfig();
   }, []);
 
@@ -101,24 +118,6 @@ const Upload = () => {
     });
 
     setFiles((prev) => [...prev, ...validFiles]);
-  };
-
-  const handleDragOver = (e) => {
-    e.preventDefault();
-    setDragOver(true);
-  };
-
-  const handleDragLeave = (e) => {
-    e.preventDefault();
-    setDragOver(false);
-  };
-
-  const handleDrop = (e) => {
-    e.preventDefault();
-    setDragOver(false);
-    
-    const droppedFiles = Array.from(e.dataTransfer.files || []);
-    handleFiles(droppedFiles);
   };
 
   const removeFile = (index) => {
@@ -212,69 +211,71 @@ const Upload = () => {
       </div>
 
       <form onSubmit={handleSubmit}>
-        <div
-          className="card"
-          style={{
-            marginBottom: '16px',
-            border: dragOver ? '2px dashed var(--primary-color)' : '2px dashed var(--border-color)',
-            transition: 'border-color 0.2s',
-          }}
-        >
-          <div className="card-header">
-            <h3 className="card-title">Select Video Files</h3>
+        {/* COMPACT FILE UPLOAD SECTION - Replaces large drag-drop area */}
+        <div className="card" style={{ marginBottom: '16px', padding: '12px' }}>
+          <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', flexWrap: 'wrap', gap: '12px' }}>
+            <div style={{ display: 'flex', alignItems: 'center', gap: '12px' }}>
+              {/* Compact browse button */}
+              <button
+                type="button"
+                className="btn btn-primary"
+                onClick={() => fileInputRef.current?.click()}
+                disabled={loading}
+                style={{ display: 'flex', alignItems: 'center', gap: '6px' }}
+              >
+                <span style={{ fontSize: '1.2rem' }}>📁</span>
+                <span>Browse</span>
+              </button>
+              
+              <input
+                ref={fileInputRef}
+                type="file"
+                multiple
+                accept="video/mp4,video/avi,video/mov,video/wmv"
+                onChange={onFileChange}
+                style={{ display: 'none' }}
+              />
+              
+              {/* Selected files display */}
+              {files.length > 0 && (
+                <div style={{ display: 'flex', alignItems: 'center', gap: '8px' }}>
+                  <span style={{ fontWeight: '500' }}>
+                    {files.length} file{files.length !== 1 ? 's' : ''} selected
+                  </span>
+                  <button
+                    type="button"
+                    className="btn btn-secondary"
+                    onClick={() => setFiles([])}
+                    style={{ padding: '4px 10px', fontSize: '0.8rem' }}
+                  >
+                    Clear
+                  </button>
+                </div>
+              )}
+              
+              {files.length === 0 && (
+                <span className="text-secondary" style={{ fontSize: '0.9rem' }}>
+                  MP4, AVI, MOV, WKV • Max 500MB
+                </span>
+              )}
+            </div>
+            
+            {/* Optional: View Queue button */}
             <button
               type="button"
               className="btn btn-secondary"
-              onClick={() => fileInputRef.current?.click()}
+              onClick={() => navigate('/queue')}
               disabled={loading}
+              style={{ padding: '6px 12px' }}
             >
-              Browse Files
+              View Queue
             </button>
           </div>
-
-          <div
-            ref={dropZoneRef}
-            style={{
-              borderRadius: 'var(--radius-lg)',
-              padding: '32px',
-              textAlign: 'center',
-              background: dragOver ? 'var(--bg-hover)' : 'var(--bg-primary)',
-              cursor: 'pointer',
-            }}
-            onClick={() => fileInputRef.current?.click()}
-            onDragOver={handleDragOver}
-            onDragLeave={handleDragLeave}
-            onDrop={handleDrop}
-          >
-            <div style={{ fontSize: '2rem', marginBottom: '12px' }}>📁</div>
-            <div style={{ fontWeight: 600, marginBottom: '8px' }}>Drag & drop video files here</div>
-            <div className="text-secondary">
-              or click to browse • Max 500MB per file • MP4, AVI, MOV, WMV
-            </div>
-            <input
-              ref={fileInputRef}
-              type="file"
-              multiple
-              accept="video/mp4,video/avi,video/mov,video/wmv"
-              onChange={onFileChange}
-              style={{ display: 'none' }}
-            />
-          </div>
-
+          
+          {/* File list when files are selected */}
           {files.length > 0 && (
-            <div style={{ padding: '16px' }}>
-              <div style={{ fontWeight: 600, marginBottom: '8px', display: 'flex', justifyContent: 'space-between' }}>
-                <span>Selected Files ({files.length})</span>
-                <button
-                  type="button"
-                  className="btn btn-secondary"
-                  onClick={() => setFiles([])}
-                  style={{ padding: '4px 12px', fontSize: '0.875rem' }}
-                >
-                  Clear All
-                </button>
-              </div>
-              <table className="table">
+            <div style={{ marginTop: '12px', maxHeight: '120px', overflowY: 'auto' }}>
+              <table className="table" style={{ fontSize: '0.85rem' }}>
                 <thead>
                   <tr>
                     <th>Name</th>
@@ -292,7 +293,7 @@ const Upload = () => {
                           type="button"
                           className="btn btn-secondary"
                           onClick={() => removeFile(idx)}
-                          style={{ padding: '4px 12px', fontSize: '0.875rem' }}
+                          style={{ padding: '2px 8px', fontSize: '0.75rem' }}
                         >
                           Remove
                         </button>
@@ -305,12 +306,14 @@ const Upload = () => {
           )}
         </div>
 
+        {/* UPLOAD SETTINGS */}
         <div className="card" style={{ marginBottom: '16px' }}>
           <div className="card-header">
             <h3 className="card-title">Upload Settings</h3>
           </div>
 
           <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(260px, 1fr))', gap: '16px' }}>
+            {/* Left Column: Title, Description, Hashtags */}
             <div>
               <div className="form-group">
                 <label className="form-label">Title</label>
@@ -348,31 +351,92 @@ const Upload = () => {
                   disabled={loading}
                 />
               </div>
+            </div>
 
+            {/* Right Column: Platforms and Scheduling */}
+            <div>
+              {/* TARGET PLATFORMS WITH CONNECTION STATUS */}
               <div className="form-group">
                 <label className="form-label">Target Platforms</label>
-                {Object.values(PLATFORMS).map((p) => (
-                  <label
-                    key={p}
-                    style={{
-                      display: 'flex',
-                      alignItems: 'center',
-                      gap: '8px',
-                      marginBottom: '8px',
-                      padding: '8px',
-                      borderRadius: 'var(--radius-md)',
-                      background: platforms[p] ? 'var(--bg-hover)' : 'transparent',
-                    }}
-                  >
-                    <input
-                      type="checkbox"
-                      checked={platforms[p]}
-                      onChange={(e) => setPlatforms((prev) => ({ ...prev, [p]: e.target.checked }))}
-                      disabled={loading}
-                    />
-                    <span style={{ fontWeight: platforms[p] ? 600 : 400 }}>{p}</span>
-                  </label>
-                ))}
+                <div style={{ display: 'grid', gridTemplateColumns: 'repeat(2, 1fr)', gap: '8px' }}>
+                  {Object.values(PLATFORMS).map((p) => {
+                    const config = PLATFORM_CONFIG[p];
+                    const isConnected = platformStatus[p];
+                    const isSelected = platforms[p];
+                    
+                    return (
+                      <label
+                        key={p}
+                        style={{
+                          display: 'flex',
+                          alignItems: 'center',
+                          gap: '8px',
+                          padding: '10px',
+                          borderRadius: 'var(--radius-md)',
+                          background: isSelected ? 'var(--bg-hover)' : 'transparent',
+                          border: '1px solid',
+                          borderColor: isSelected ? config.color : 'var(--border-color)',
+                          cursor: isConnected ? 'pointer' : 'not-allowed',
+                          opacity: isConnected ? 1 : 0.5,
+                        }}
+                      >
+                        <input
+                          type="checkbox"
+                          checked={platforms[p]}
+                          onChange={(e) => {
+                            if (!isConnected) {
+                              showToast('Not Connected', `Please connect ${config.label} first in Platforms settings`, 'warning');
+                              return;
+                            }
+                            setPlatforms((prev) => ({ ...prev, [p]: e.target.checked }));
+                          }}
+                          disabled={loading || !isConnected}
+                        />
+                        <span style={{ 
+                          fontWeight: isSelected ? 600 : 400,
+                          display: 'flex',
+                          alignItems: 'center',
+                          gap: '6px',
+                          flex: 1
+                        }}>
+                          <span>{config.icon}</span>
+                          <span>{config.label}</span>
+                        </span>
+                        {/* Connection Status Indicator */}
+                        <span 
+                          title={isConnected ? 'Connected' : 'Not connected'}
+                          style={{
+                            width: '8px',
+                            height: '8px',
+                            borderRadius: '50%',
+                            background: isConnected ? 'var(--success-color, #28a745)' : 'var(--error-color, #dc3545)',
+                            flexShrink: 0
+                          }}
+                        />
+                      </label>
+                    );
+                  })}
+                </div>
+                
+                {/* Link to Platforms page if none connected */}
+                {Object.keys(platformStatus).filter(p => platformStatus[p]).length === 0 && (
+                  <div style={{ marginTop: '8px', fontSize: '0.85rem' }}>
+                    <span className="text-secondary">No platforms connected. </span>
+                    <button
+                      type="button"
+                      className="btn-link"
+                      onClick={() => navigate('/platforms')}
+                      style={{ 
+                        padding: 0, 
+                        fontSize: '0.85rem',
+                        color: 'var(--primary-color)',
+                        textDecoration: 'underline'
+                      }}
+                    >
+                      Connect platforms
+                    </button>
+                  </div>
+                )}
               </div>
 
               <div className="form-group">
@@ -390,9 +454,7 @@ const Upload = () => {
                   ))}
                 </select>
               </div>
-            </div>
 
-            <div>
               <div className="form-group">
                 <label className="form-label">Scheduled Upload Time (Optional)</label>
                 <input
@@ -436,6 +498,59 @@ const Upload = () => {
               </div>
             </div>
           </div>
+
+          {/* OPTIONAL PREVIEW TOGGLE */}
+          <div style={{ marginTop: '20px', paddingTop: '16px', borderTop: '1px solid var(--border-color)' }}>
+            <label style={{ 
+              display: 'flex', 
+              alignItems: 'center', 
+              gap: '10px', 
+              cursor: 'pointer',
+              fontWeight: '500'
+            }}>
+              <input
+                type="checkbox"
+                checked={showPreviews}
+                onChange={(e) => setShowPreviews(e.target.checked)}
+                style={{ width: '18px', height: '18px' }}
+              />
+              <span>Show platform previews</span>
+              <span className="text-secondary" style={{ fontWeight: '400', fontSize: '0.85rem' }}>
+                (Disable for mass scheduling)
+              </span>
+            </label>
+          </div>
+
+          {/* PLATFORM PREVIEWS */}
+          {showPreviews && platformList.length > 0 && (title || description || hashtags) && (
+            <div style={{ marginTop: '20px' }}>
+              <div style={{ 
+                fontWeight: '600', 
+                marginBottom: '12px',
+                display: 'flex',
+                alignItems: 'center',
+                gap: '8px'
+              }}>
+                <span>👁️</span>
+                <span>Preview</span>
+              </div>
+              <div style={{ 
+                display: 'grid', 
+                gridTemplateColumns: 'repeat(auto-fit, minmax(240px, 1fr))', 
+                gap: '16px' 
+              }}>
+                {platformList.map((platform) => (
+                  <PlatformPreview
+                    key={platform}
+                    platform={platform}
+                    title={title}
+                    description={description}
+                    hashtags={hashtags}
+                  />
+                ))}
+              </div>
+            </div>
+          )}
 
           <div style={{ marginTop: '24px', display: 'flex', gap: '12px' }}>
             <button className="btn btn-primary" type="submit" disabled={loading || files.length === 0}>

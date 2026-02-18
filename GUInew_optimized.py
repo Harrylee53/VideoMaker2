@@ -23,6 +23,8 @@ import traceback
 from functools import partial
 from typing import Dict, Any, Tuple, Optional
 
+from utils.debug_logger import DebugLogger
+
 
 def get_base_dir() -> Path:
     """Get the base directory in a PyInstaller-safe way."""
@@ -332,6 +334,9 @@ class OptimizedRedditVideoMakerGUI:
         self.upload_manager = None
         self.upload_event_queue = queue.Queue()
         self._upload_event_after_id = None
+        
+        # Diagnostics buttons tracking
+        self.diagnostic_buttons = []
 
         # Current session queue (in-memory only)
         self.upload_queue_tree = None
@@ -391,6 +396,9 @@ class OptimizedRedditVideoMakerGUI:
                 self._check_piper_auto_download()
             except Exception as e:
                 self.add_log(f"Failed to initialize Voice Manager: {e}", level="error")
+
+        # Debug logging for video generation failures
+        self.debug_logger = DebugLogger()
 
         # Initialize UI
         self._setup_fonts()
@@ -2263,7 +2271,7 @@ class OptimizedRedditVideoMakerGUI:
 
     def _scan_changelog_files(self):
         """Scan ./changelogs/ directory for .md files and return file info."""
-        changelog_dir = Path("./changelogs")
+        changelog_dir = Path(BASE_DIR) / "changelogs"
         if not changelog_dir.exists():
             return []
 
@@ -2723,8 +2731,11 @@ class OptimizedRedditVideoMakerGUI:
         platform_check_frame.columnconfigure(0, weight=1)
         
         # Create platform checkboxes
-        self.upload_platform_vars = {}  # Reinitialize for uploads tab
-        platform_check_vars = {}
+        # Use existing self.upload_platform_vars from _setup_compact_platform_section if available,
+        # otherwise create new dict for upload tab
+        if not hasattr(self, 'upload_platform_vars') or self.upload_platform_vars is None:
+            self.upload_platform_vars = {}
+        platform_check_vars = self.upload_platform_vars
         
         platform_row = ttk.Frame(platform_check_frame)
         platform_row.grid(row=0, column=0, sticky="ew")
@@ -2733,7 +2744,7 @@ class OptimizedRedditVideoMakerGUI:
         
         for platform in UPLOAD_PLATFORM_ORDER:
             var = tk.BooleanVar(value=False)
-            platform_check_vars[platform] = var
+            self.upload_platform_vars[platform] = var
             cb = ttk.Checkbutton(
                 platform_row,
                 text=UPLOAD_PLATFORM_DISPLAY[platform],
@@ -6143,16 +6154,24 @@ Note: Page tokens have specific expiration policies."""
         controls_frame1.pack(fill=tk.X, padx=5, pady=5)
 
         # Run diagnostics button
-        ttk.Button(controls_frame1, text="Run Full Diagnostics", command=self.run_full_diagnostics).pack(side=tk.LEFT, padx=5)
+        diag_btn = ttk.Button(controls_frame1, text="Run Full Diagnostics", command=self.run_full_diagnostics)
+        diag_btn.pack(side=tk.LEFT, padx=5)
+        self.diagnostic_buttons.append(diag_btn)
 
         # Run tests button
-        ttk.Button(controls_frame1, text="Run Tests", command=self.run_tests_only).pack(side=tk.LEFT, padx=5)
+        test_btn = ttk.Button(controls_frame1, text="Run Tests", command=self.run_tests_only)
+        test_btn.pack(side=tk.LEFT, padx=5)
+        self.diagnostic_buttons.append(test_btn)
 
         # Run all button
-        ttk.Button(controls_frame1, text="Run All (Diagnostics + Tests)", command=self.run_all_diagnostics).pack(side=tk.LEFT, padx=5)
+        all_btn = ttk.Button(controls_frame1, text="Run All (Diagnostics + Tests)", command=self.run_all_diagnostics)
+        all_btn.pack(side=tk.LEFT, padx=5)
+        self.diagnostic_buttons.append(all_btn)
 
         # Validate videos button
-        ttk.Button(controls_frame1, text="Validate Background Videos", command=self.validate_background_videos).pack(side=tk.LEFT, padx=5)
+        validate_btn = ttk.Button(controls_frame1, text="Validate Background Videos", command=self.validate_background_videos)
+        validate_btn.pack(side=tk.LEFT, padx=5)
+        self.diagnostic_buttons.append(validate_btn)
 
         # Controls - Row 2
         controls_frame2 = ttk.Frame(diagnostics_frame)
@@ -7107,6 +7126,8 @@ Note: Page tokens have specific expiration policies."""
         # --- END MODIFIED ---
         self.status_var.set("Starting video generation...")
         self.output_text.delete(1.0, tk.END)
+        # Start debug logging capture
+        self.debug_logger.start_capture()
         with profiler.measure("Launch generator thread"):
             self.execution_thread = threading.Thread(target=self.run_main_process)
             self.execution_thread.daemon = True
@@ -7150,6 +7171,9 @@ Note: Page tokens have specific expiration policies."""
                     if not hasattr(self, '_last_adv_line') or self._last_adv_line != msg_data:
                         self.add_log_to_advanced(msg_data)
                         self._last_adv_line = msg_data
+                    # Capture output for debug logging
+                    if hasattr(self, 'debug_logger'):
+                        self.debug_logger.add_output(msg_data)
                     # --- NEW: Enhanced Progress Parsing (from previous update) ---
                     if "BATCH_START:" in msg_data:
                         try:
@@ -7322,6 +7346,10 @@ Note: Page tokens have specific expiration policies."""
                     # Surface error prominently in status bar
                     self.status_bar.config(text=error_msg)
                     self.status_label.config(text=f"Status: {error_msg}")
+                    # Save debug log for failure
+                    if hasattr(self, 'debug_logger'):
+                        log_path = self.debug_logger.save_failure_log(msg_data)
+                        self.append_output(f"📝 Debug log saved to: {log_path}", "info")
                     self.execution_finished()
                     return
                 elif msg_type == 'finished':
@@ -7341,6 +7369,10 @@ Note: Page tokens have specific expiration policies."""
                         self.status_var.set(f"Failed with code: {msg_data}")
                         self.add_log(fail_msg, level="error")
                         self.add_log_to_advanced(fail_msg, tag="error")
+                        # Save debug log for failure
+                        if hasattr(self, 'debug_logger'):
+                            log_path = self.debug_logger.save_failure_log(f"Process exited with code: {msg_data}")
+                            self.append_output(f"📝 Debug log saved to: {log_path}", "info")
                     # -----------------------------------------------------
                     self.execution_finished()
                     return # Exit the monitoring loop for this process
@@ -8419,8 +8451,16 @@ Note: Page tokens have specific expiration policies."""
         background_data = self.load_background_videos()
         for key, value in background_data.items():
             if key != "__comment":  # Skip the comment
-                # value is a list [url, filename, credit, position], match to columns
-                if isinstance(value, list) and len(value) >= 4:
+                # Support both object format (new) and list format (legacy)
+                if isinstance(value, dict):
+                    # New object format: {url, filename, credit, position}
+                    url = value.get("url", value.get("youtube_url", ""))
+                    filename = value.get("filename", "")
+                    credit = value.get("credit", value.get("citation", ""))
+                    position = value.get("position", "center")
+                    self.bg_tree.insert("", tk.END, values=(key, url, filename, credit, position))
+                elif isinstance(value, list) and len(value) >= 4:
+                    # Legacy list format: [url, filename, credit, position]
                     self.bg_tree.insert("", tk.END, values=(key, value[0], value[1], value[2], value[3]))
                 else:
                     self.add_log(f"Warning: Skipping invalid background entry for key '{key}': {value}", level="warning")
@@ -8509,11 +8549,33 @@ Note: Page tokens have specific expiration policies."""
         """This method runs in a separate thread to avoid freezing the GUI."""
         try:
             # --- Download Logic ---
+            # Comprehensive options to bypass YouTube's anti-bot measures
             ydl_opts = {
                 'format': 'bestvideo[ext=mp4]+bestaudio[ext=m4a]/best[ext=mp4]/best', # Prioritize mp4
                 'outtmpl': str(full_file_path), # Save to the specific path
                 'noplaylist': True, # Ensure only the video is downloaded
                 'quiet': False, # Set to True if you want less output from yt-dlp in the logs
+                # HTTP headers to bypass YouTube's anti-bot measures
+                'http_headers': {
+                    'User-Agent': 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36',
+                    'Accept': 'text/html,application/xhtml+xml,application/xml;q=0.9,image/avif,image/webp,image/apng,*/*;q=0.8,application/signed-exchange;v=b3;q=0.7',
+                    'Accept-Language': 'en-US,en;q=0.9',
+                    'Accept-Encoding': 'gzip, deflate, br',
+                    'Cache-Control': 'no-cache',
+                    'Pragma': 'no-cache',
+                    'Sec-Ch-Ua': '"Not_A Brand";v="8", "Chromium";v="120", "Google Chrome";v="120"',
+                    'Sec-Ch-Ua-Mobile': '?0',
+                    'Sec-Ch-Ua-Platform': '"Windows"',
+                    'Sec-Fetch-Dest': 'document',
+                    'Sec-Fetch-Mode': 'navigate',
+                    'Sec-Fetch-Site': 'none',
+                    'Sec-Fetch-User': '?1',
+                    'Upgrade-Insecure-Requests': '1',
+                },
+                # Use multiple player clients to bypass YouTube restrictions
+                'extractor_args': {'youtube': {'player_client': ['android', 'web', 'ios']}},
+                'socket_timeout': 30,
+                'retries': 3,
             }
             with yt_dlp.YoutubeDL(ydl_opts) as ydl:
                 ydl.download([youtube_uri])
@@ -8667,8 +8729,13 @@ Note: Page tokens have specific expiration policies."""
                 filename = values[2]
                 credit = values[3]
                 position = values[4]
-                # Store as list [url, filename, credit, position]
-                new_data[key] = [url, filename, credit, position]
+                # Store as object {url, filename, credit, position}
+                new_data[key] = {
+                    "url": url,
+                    "filename": filename,
+                    "credit": credit,
+                    "position": position
+                }
             else:
                 self.add_log(f"Warning: Skipping item with insufficient data during save: {values}", level="warning")
 
@@ -9294,9 +9361,9 @@ Note: Page tokens have specific expiration policies."""
                     # Get upload status (from history if available)
                     upload_status = self._get_video_upload_status(str(video_file))
                     
-                    # Insert into tree
+                    # Insert into tree with 8 columns: filename, size, age, platforms, caption_mode, scheduled_time, upload_status, source_folder
                     item_id = self.upload_videos_tree.insert("", tk.END, values=(
-                        filename, size_str, age_str, upload_status, str(folder)
+                        filename, size_str, age_str, "", "", "", upload_status, str(folder)
                     ))
                     
                     # Store full path mapping
@@ -9873,18 +9940,13 @@ Note: Page tokens have specific expiration policies."""
 
     def _set_diagnostics_buttons_state(self, state):
         """Enable or disable diagnostics buttons."""
-        # Find all diagnostic buttons by their commands
-        for widget in self.notebook.winfo_children():
-            if hasattr(widget, 'winfo_children'):
-                for child in widget.winfo_children():
-                    if hasattr(child, 'winfo_children'):
-                        for grandchild in child.winfo_children():
-                            # Check if this is a button with a diagnostics command
-                            if isinstance(grandchild, ttk.Button):
-                                if hasattr(grandchild, 'cget') and grandchild.cget('command'):
-                                    cmd = grandchild.cget('command')
-                                    if cmd and ('diagnostics' in str(cmd) or 'run_full_diagnostics' in str(cmd) or 'run_tests_only' in str(cmd) or 'run_all_diagnostics' in str(cmd)):
-                                        grandchild.config(state=state)
+        # Use tracked diagnostic buttons list
+        for btn in self.diagnostic_buttons:
+            try:
+                if btn.winfo_exists():
+                    btn.config(state=state)
+            except tk.TclError:
+                pass  # Button may have been destroyed
 
     def _run_tests_with_progress(self, runner, total_tests):
         """Run the actual test suite with live progress updates."""
@@ -10377,10 +10439,31 @@ Note: Page tokens have specific expiration policies."""
                     # Initialize the manual TikTok session flow
                     flow = TikTokManualCredentialFlow(flow_config)
                     
-                    self.root.after(0, lambda: self.add_log("TikTok: Opening manual session ID entry dialog...", level="info"))
+                    # Event to signal dialog completion
+                    dialog_done = threading.Event()
+                    dialog_result = [None]  # Use list to allow mutation in closure
                     
-                    # Show manual entry dialog
-                    self._show_tiktok_manual_session_dialog(flow)
+                    def show_dialog_on_main_thread():
+                        """Run the dialog on the main thread and signal when done."""
+                        try:
+                            self._show_tiktok_manual_session_dialog(flow)
+                            dialog_result[0] = True
+                        except Exception as e:
+                            dialog_result[0] = e
+                        finally:
+                            dialog_done.set()
+                    
+                    # Schedule dialog on main thread and wait for it
+                    self.root.after(0, show_dialog_on_main_thread)
+                    dialog_done.wait()  # Block until dialog is closed
+                    
+                    # Check if dialog had an error
+                    if dialog_result[0] is not True:
+                        if isinstance(dialog_result[0], Exception):
+                            raise dialog_result[0]
+                        return  # User cancelled or dialog closed
+                    
+                    self.root.after(0, lambda: self.add_log("TikTok: Opening manual session ID entry dialog...", level="info"))
                     
                     # Run the flow
                     result = manager.run_flow(flow)
@@ -10676,7 +10759,7 @@ IMPORTANT: The sessionid is sensitive information. Keep it secure and don't shar
                             # Apply config updates
                             if hasattr(self, 'config_manager'):
                                 from uploads.credential_automation import persist_config_updates
-                                persist_config_updates(self.config_manager, config_updates)
+                                persist_config_updates(config_updates, self.config_manager)
                                 self.config_manager.save()
                             else:
                                 # Legacy config update

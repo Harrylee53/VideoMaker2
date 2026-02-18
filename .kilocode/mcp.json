@@ -1,0 +1,1 @@
+{"mcpServers":{"filesystem":{"command":"npx","args":["-y","@modelcontextprotocol/server-filesystem","F:/My Files/SocialMedia/Program/RedditVideoMakerBotV0.4"],"alwaysAllow":["create_directory","move_file","search_files","read_text_file","read_file"]}}}

@@ -1,5 +1,5 @@
 from datetime import datetime
-from typing import Optional
+from typing import Literal, Optional, Union
 from pydantic import BaseModel, Field
 
 class Background(BaseModel):
@@ -7,7 +7,7 @@ class Background(BaseModel):
     youtube_url: str = Field(..., alias="youtube_url")
     filename: str
     citation: str = ""
-    position: int = 0
+    position: Union[int, Literal["center"]] = 0
     downloaded: bool = False
     file_size: Optional[int] = None
     duration: Optional[str] = None
