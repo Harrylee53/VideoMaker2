@@ -1,8 +1,12 @@
-import { useEffect, useMemo, useRef, useState, useCallback } from 'react';
+import { useEffect, useRef, useState, useCallback, useMemo } from 'react';
 import WebSocketManager from '../api/websocket';
 
+// Create a new WebSocketManager instance for each hook call
+// This prevents connection interference between components
+const createManager = () => new WebSocketManager();
+
 export const useWebSocket = (path, { autoConnect = true, reconnect = true } = {}) => {
-  const manager = useMemo(() => new WebSocketManager(), []);
+  const manager = useMemo(() => createManager(), []);
   const [connected, setConnected] = useState(false);
   const [lastMessage, setLastMessage] = useState(null);
 

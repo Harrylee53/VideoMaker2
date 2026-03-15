@@ -7,6 +7,19 @@ import tomlkit
 from flask import flash
 
 
+def safe_type_convert(type_name: str, value: str):
+    if type_name == "int":
+        return int(value)
+    elif type_name == "str":
+        return str(value)
+    elif type_name == "bool":
+        return True if value in ("True", "true", "1") else False
+    elif type_name == "float":
+        return float(value)
+    else:
+        raise ValueError(f"Unknown type: {type_name}")
+
+
 # Get validation checks from template
 def get_checks():
     template = toml.load("utils/.config.template.toml")
@@ -44,7 +57,7 @@ def check(value, checks):
 
     if not incorrect and "type" in checks:
         try:
-            value = eval(checks["type"])(value)
+            value = safe_type_convert(checks["type"], value)
         except Exception:
             incorrect = True
 

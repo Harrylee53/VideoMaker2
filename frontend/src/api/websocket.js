@@ -21,13 +21,17 @@ class WebSocketManager {
 
     this.reconnectAttempts = 0;
     this.maxReconnectAttempts = 8;
-    this.baseReconnectDelay = 1000;
+    this.baseReconnectDelay = 3000; // Increased from 1000 to 3000ms
     this.maxReconnectDelay = 30000;
 
     this.messageQueue = [];
     this._reconnectTimer = null;
     this._destroyed = false;
     this._shouldReconnect = true;
+    
+    // Heartbeat mechanism
+    this._heartbeatTimer = null;
+    this._heartbeatInterval = 30000; // 30 seconds
   }
 
   connect(path, { reconnect = true } = {}) {
@@ -63,6 +67,8 @@ class WebSocketManager {
           this.reconnectAttempts = 0;
           this.flushMessageQueue();
           this._notifyConnectionChange(true);
+          // Start heartbeat when connection opens
+          this.startHeartbeat();
           resolve();
         };
 
@@ -73,6 +79,18 @@ class WebSocketManager {
           try {
             data = JSON.parse(event.data);
           } catch {
+            return;
+          }
+
+          // Handle ping messages from server (JSON format)
+          if (data?.type === 'ping') {
+            // Respond with pong to keep connection alive
+            this.send({ type: 'pong' });
+            return;
+          }
+
+          if (data?.type === 'pong') {
+            // Server acknowledged our ping - connection is healthy
             return;
           }
 
@@ -105,6 +123,8 @@ class WebSocketManager {
         this.ws.onclose = () => {
           if (this._destroyed) return;
           this.isConnected = false;
+          // Stop heartbeat when connection closes
+          this.stopHeartbeat();
           this._notifyConnectionChange(false);
           if (this._shouldReconnect) {
             this.attemptReconnect();
@@ -203,9 +223,28 @@ class WebSocketManager {
     this.send({ type: 'ping' });
   }
 
+  startHeartbeat() {
+    this.stopHeartbeat();
+    this._heartbeatTimer = setInterval(() => {
+      if (this.ws && this.ws.readyState === WebSocket.OPEN) {
+        this.ping();
+      }
+    }, this._heartbeatInterval);
+  }
+
+  stopHeartbeat() {
+    if (this._heartbeatTimer) {
+      clearInterval(this._heartbeatTimer);
+      this._heartbeatTimer = null;
+    }
+  }
+
   close() {
     this._destroyed = true;
     this._shouldReconnect = false;
+
+    // Stop heartbeat when closing
+    this.stopHeartbeat();
 
     if (this._reconnectTimer) {
       clearTimeout(this._reconnectTimer);

@@ -12,10 +12,17 @@ Modes:
 from __future__ import annotations
 
 import argparse
+import logging
 import os
 import runpy
 from pathlib import Path
 from typing import List, Optional
+
+logging.basicConfig(
+    level=logging.INFO,
+    format="%(levelname)s: %(message)s",
+)
+logger = logging.getLogger(__name__)
 
 
 def _configure_runtime_environment() -> None:
@@ -28,6 +35,7 @@ def _configure_runtime_environment() -> None:
             resource_path,
         )
     except Exception:
+        logger.debug("Optional runtime utils not available, skipping runtime config")
         return
 
     def _looks_like_frontend_build(path: Path) -> bool:
@@ -43,12 +51,10 @@ def _configure_runtime_environment() -> None:
     if _looks_like_frontend_build(frontend_dir):
         os.environ.setdefault("VIDEOMAKER2_FRONTEND_DIR", str(frontend_dir))
     elif not is_frozen():
-        # In source checkouts the build output may not exist. Fall back to a
-        # minimal placeholder page instead of serving a broken build.
-        print(
-            "Warning: React build not found (frontend/build). "
-            "Run: cd frontend && npm install && npm run build\n"
-            "Or for development: cd frontend && npm start\n"
+        logger.warning(
+            "React build not found (frontend/build). "
+            "Run: cd frontend && npm install && npm run build, "
+            "or for development: cd frontend && npm start"
         )
 
     ffmpeg_exe = resolve_bundled_ffmpeg()
@@ -63,12 +69,12 @@ def _configure_runtime_environment() -> None:
 
 
 def _print_menu() -> None:
-    print("VideoMaker2 - Choose Interface")
-    print("=============================")
-    print("1. Launch GUI (tkinter) - Original interface")
-    print("2. Launch Web Interface (FastAPI + React)")
-    print("3. Exit")
-    print()
+    logger.info("VideoMaker2 - Choose Interface")
+    logger.info("=============================")
+    logger.info("1. Launch GUI (tkinter) - Original interface")
+    logger.info("2. Launch Web Interface (FastAPI + React)")
+    logger.info("3. Exit")
+    logger.info("")
 
 
 def _launch_gui() -> int:
@@ -76,7 +82,10 @@ def _launch_gui() -> int:
         runpy.run_module("GUInew_optimized", run_name="__main__")
         return 0
     except ModuleNotFoundError:
-        print("Error: GUI module GUInew_optimized.py not found in this build")
+        logger.error(
+            "GUI module 'GUInew_optimized' not found. "
+            "Ensure GUInew_optimized.py exists in the project root directory."
+        )
         return 1
 
 
@@ -87,9 +96,10 @@ def _launch_web(*, open_browser: bool) -> int:
         start_server(open_browser=open_browser)
         return 0
     except ImportError as exc:
-        print(f"Error starting backend (missing dependency?): {exc}")
-        print("Install backend dependencies with:")
-        print("  pip install -r backend/requirements.txt")
+        logger.error(
+            f"Failed to import backend module: {exc}. "
+            "Ensure backend dependencies are installed: pip install -r backend/requirements.txt"
+        )
         return 1
 
 
@@ -125,7 +135,7 @@ def main(argv: Optional[List[str]] = None) -> int:
         try:
             choice = input("Enter choice (1-3): ").strip()
         except (KeyboardInterrupt, EOFError):
-            print()
+            logger.info("")
             return 0
 
         if choice == "1":
@@ -135,7 +145,7 @@ def main(argv: Optional[List[str]] = None) -> int:
         if choice == "3":
             return 0
 
-        print("Invalid choice. Please enter 1, 2, or 3.\n")
+        logger.warning("Invalid choice. Please enter 1, 2, or 3.")
 
 
 if __name__ == "__main__":

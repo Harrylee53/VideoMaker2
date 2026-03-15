@@ -6,6 +6,7 @@ ai_similarity_keywords = ""
 allow_nsfw = false
 theme = "transparent"
 times_to_run = 1
+max_parallel = 1
 opacity = 1.0
 storymode = true
 storymodemethod = 1
@@ -26,7 +27,6 @@ selected_files = "[]"
 respect_chronological = true
 max_clips = 0
 intro_default_path = "assets/intro/default_intro.mp4"
-intro_custom_path = ""
 pause_seconds = 0.2
 target_width = 1080
 target_height = 1920
@@ -55,6 +55,9 @@ tv_noise_intensity = 30
 tv_beep_frequency = 1000
 tv_beep_duration = 0.2
 tv_transition_duration = 0.5
+video_codec = "libx264"
+width = 1080
+height = 1920
 
 [paths]
 uploaded_dir = "uploaded"

@@ -250,7 +250,7 @@ class ConfigManager:
     def _save_legacy(self, config: Dict) -> bool:
         """Save configuration to legacy config.toml file."""
         try:
-            # Create backup
+            # Create backup if file exists
             if self.config_path.exists():
                 backup_path = self.config_path.with_suffix('.toml.backup')
                 shutil.copy2(self.config_path, backup_path)
@@ -258,6 +258,11 @@ class ConfigManager:
             # Write config
             with open(self.config_path, 'w') as f:
                 toml.dump(config, f)
+            
+            # For new files, create backup after initial write
+            if not self.config_path.with_suffix('.toml.backup').exists():
+                backup_path = self.config_path.with_suffix('.toml.backup')
+                shutil.copy2(self.config_path, backup_path)
                 
             console.print(f"[green]Saved legacy config to {self.config_path}")
             return True
@@ -275,7 +280,7 @@ class ConfigManager:
         Returns:
             True if all saves successful, False otherwise.
         """
-        success = True
+        failed_modules: list = []
         
         # Ensure config directory exists
         self.config_dir.mkdir(parents=True, exist_ok=True)
@@ -290,7 +295,8 @@ class ConfigManager:
                         app_data["settings"][key] = config["settings"][key]
             if "paths" in config:
                 app_data["paths"] = config["paths"]
-            success &= self._save_module("app", app_data)
+            if not self._save_module("app", app_data):
+                failed_modules.append("app")
             
             # VideoGeneratorConfig.toml: playwright + gpu
             video_gen_data = {}
@@ -299,11 +305,13 @@ class ConfigManager:
                     video_gen_data["playwright"] = config["settings"]["playwright"]
                 if "gpu" in config["settings"]:
                     video_gen_data["gpu"] = config["settings"]["gpu"]
-            success &= self._save_module("video_generator", video_gen_data)
+            if not self._save_module("video_generator", video_gen_data):
+                failed_modules.append("video_generator")
             
             # TTSConfig.toml: all tts settings
             if "settings" in config and "tts" in config["settings"]:
-                success &= self._save_module("tts", config["settings"]["tts"])
+                if not self._save_module("tts", config["settings"]["tts"]):
+                    failed_modules.append("tts")
                 
             # RedditConfig.toml: reddit.* + ai
             reddit_data = {}
@@ -314,25 +322,33 @@ class ConfigManager:
                     reddit_data["thread"] = config["reddit"]["thread"]
             if "ai" in config:
                 reddit_data["ai"] = config["ai"]
-            success &= self._save_module("reddit", reddit_data)
+            if not self._save_module("reddit", reddit_data):
+                failed_modules.append("reddit")
             
             # BackgroundConfig.toml: settings.background
             if "settings" in config and "background" in config["settings"]:
-                success &= self._save_module("background", config["settings"]["background"])
+                if not self._save_module("background", config["settings"]["background"]):
+                    failed_modules.append("background")
                 
             # CompilationsConfig.toml
             if "compilations" in config:
-                success &= self._save_module("compilations", config["compilations"])
+                if not self._save_module("compilations", config["compilations"]):
+                    failed_modules.append("compilations")
                 
             # UploadConfig.toml
             if "uploads" in config:
-                success &= self._save_module("upload", config["uploads"])
+                if not self._save_module("upload", config["uploads"]):
+                    failed_modules.append("upload")
                 
         except Exception as e:
             console.print(f"[red]Error saving modular config: {e}")
             return False
             
-        return success
+        if failed_modules:
+            console.print(f"[red]Failed to save modules: {', '.join(failed_modules)}")
+            return False
+        
+        return True
         
     def _save_module(self, module_key: str, data: Dict) -> bool:
         """
@@ -346,11 +362,11 @@ class ConfigManager:
             True if successful, False otherwise.
         """
         module_file = self.config_dir / MODULE_FILES[module_key]
+        backup_path = module_file.with_suffix('.toml.backup')
         
         try:
             # Create backup if file exists
             if module_file.exists():
-                backup_path = module_file.with_suffix('.toml.backup')
                 shutil.copy2(module_file, backup_path)
                 
             # Write to temp file first (atomic write)
@@ -360,6 +376,10 @@ class ConfigManager:
                 
             # Move temp to actual file
             temp_file.replace(module_file)
+            
+            # For new files, create backup after initial write
+            if not backup_path.exists():
+                shutil.copy2(module_file, backup_path)
             
             console.print(f"[green]Saved module: {module_file}")
             return True

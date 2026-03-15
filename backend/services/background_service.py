@@ -61,14 +61,14 @@ class BackgroundService(BaseService):
             # DEBUG: Log the path check for diagnosing "not downloaded" issue
             import logging
             logger = logging.getLogger(__name__)
-            logger.warning(f"[DEBUG] Background video check: key={key}, filename={filename}")
-            logger.warning(f"[DEBUG] Checking path: {file_path} (exists={file_path.exists()})")
-            logger.warning(f"[DEBUG] assets_dir: {self.assets_dir}")
+            logger.debug(f"Background video check: key={key}, filename={filename}")
+            logger.debug(f"Checking path: {file_path} (exists={file_path.exists()})")
+            logger.debug(f"assets_dir: {self.assets_dir}")
             
             # Also check video subdirectory as fallback
             video_subdir = self.assets_dir / "video" / filename
             if video_subdir.exists():
-                logger.warning(f"[DEBUG] Found in video subdirectory: {video_subdir}")
+                logger.debug(f"Found in video subdirectory: {video_subdir}")
             
             file_size = file_path.stat().st_size if downloaded else None
             
@@ -184,13 +184,13 @@ class BackgroundService(BaseService):
         # DEBUG: Log the path check for diagnosing "not downloaded" issue
         import logging
         logger = logging.getLogger(__name__)
-        logger.warning(f"[DEBUG] Background video check (get): key={key}, filename={filename}")
-        logger.warning(f"[DEBUG] Checking path: {file_path} (exists={file_path.exists()})")
+        logger.debug(f"Background video check (get): key={key}, filename={filename}")
+        logger.debug(f"Checking path: {file_path} (exists={file_path.exists()})")
         
         # Also check video subdirectory as fallback
         video_subdir = self.assets_dir / "video" / filename
         if video_subdir.exists():
-            logger.warning(f"[DEBUG] Found in video subdirectory: {video_subdir}")
+            logger.debug(f"Found in video subdirectory: {video_subdir}")
         
         file_size = file_path.stat().st_size if downloaded else None
         

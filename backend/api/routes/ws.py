@@ -29,6 +29,21 @@ async def _ws_loop(websocket: WebSocket, connection_type: str) -> None:
     await websocket.accept()
     await manager.connect(websocket, connection_type)
 
+    # Send periodic pings to keep connection alive
+    import asyncio
+    
+    async def send_periodic_pings():
+        try:
+            while True:
+                await asyncio.sleep(25)  # Send ping every 25 seconds
+                await websocket.send_json({"type": "ping"})
+        except Exception:
+            # Connection closed or error, stop sending pings
+            pass
+    
+    # Start the ping task
+    ping_task = asyncio.create_task(send_periodic_pings())
+    
     try:
         while True:
             raw = await websocket.receive_text()
@@ -37,9 +52,16 @@ async def _ws_loop(websocket: WebSocket, connection_type: str) -> None:
             if data.get("type") == "ping":
                 await websocket.send_json({"type": "pong"})
     except WebSocketDisconnect:
-        await manager.disconnect(websocket, connection_type)
+        pass
     except Exception as exc:
         logger.debug("WebSocket error (%s): %s", connection_type, exc)
+    finally:
+        # Cancel the ping task when the loop ends
+        ping_task.cancel()
+        try:
+            await ping_task
+        except asyncio.CancelledError:
+            pass
         await manager.disconnect(websocket, connection_type)
 
 

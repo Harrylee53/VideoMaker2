@@ -27,6 +27,36 @@ logger = logging.getLogger("backend.api.videos")
 router = APIRouter(prefix="/videos", tags=["videos"])
 
 
+def parse_timestamp(value, default=None):
+    """Parse timestamp from int, float, string, or None to datetime.
+    
+    Args:
+        value: The timestamp value to parse. Can be:
+            - int/float: Unix timestamp (seconds since epoch)
+            - str: ISO format string (with optional 'Z' suffix)
+            - None: Returns the default value
+        default: Default value to return if parsing fails or value is None.
+                 If None, returns datetime.utcnow() on failure.
+    
+    Returns:
+        datetime: Parsed datetime or default value
+    """
+    if default is None:
+        default = datetime.utcnow()
+    
+    if isinstance(value, (int, float)):
+        return datetime.utcfromtimestamp(value)
+    elif isinstance(value, str):
+        try:
+            return datetime.fromisoformat(value.replace('Z', '+00:00'))
+        except ValueError:
+            return default
+    elif value is None:
+        return default
+    
+    return default
+
+
 @router.get("/explorer", response_model=VideoExplorerListResponse)
 async def get_video_explorer(
     request: Request,
@@ -67,14 +97,7 @@ async def get_video_explorer(
         # Convert upload history entries
         upload_history = []
         for entry in video_data.get("upload_history", []):
-            uploaded_at = entry.get("uploaded_at")
-            if isinstance(uploaded_at, str):
-                try:
-                    uploaded_at = datetime.fromisoformat(uploaded_at.replace('Z', '+00:00'))
-                except ValueError:
-                    uploaded_at = datetime.utcnow()
-            elif uploaded_at is None:
-                uploaded_at = datetime.utcnow()
+            uploaded_at = parse_timestamp(entry.get("uploaded_at"))
             
             upload_history.append(UploadHistoryEntry(
                 platform=entry.get("platform", ""),
@@ -83,28 +106,8 @@ async def get_video_explorer(
                 error_message=entry.get("error_message")
             ))
         
-        # Convert timestamps
-        created_at = video_data.get("created_at")
-        if isinstance(created_at, (int, float)):
-            created_at = datetime.utcfromtimestamp(created_at)
-        elif isinstance(created_at, str):
-            try:
-                created_at = datetime.fromisoformat(created_at.replace('Z', '+00:00'))
-            except ValueError:
-                created_at = datetime.utcnow()
-        elif created_at is None:
-            created_at = datetime.utcnow()
-        
-        modified_at = video_data.get("modified_at")
-        if isinstance(modified_at, (int, float)):
-            modified_at = datetime.utcfromtimestamp(modified_at)
-        elif isinstance(modified_at, str):
-            try:
-                modified_at = datetime.fromisoformat(modified_at.replace('Z', '+00:00'))
-            except ValueError:
-                modified_at = datetime.utcnow()
-        elif modified_at is None:
-            modified_at = datetime.utcnow()
+        created_at = parse_timestamp(video_data.get("created_at"))
+        modified_at = parse_timestamp(video_data.get("modified_at"))
         
         # Map upload status string to enum
         status_str = video_data.get("upload_status", "never_uploaded")
@@ -131,14 +134,7 @@ async def get_video_explorer(
     # Convert folders
     folders = []
     for folder_data in result.get("folders", []):
-        last_modified = folder_data.get("last_modified")
-        if isinstance(last_modified, (int, float)):
-            last_modified = datetime.utcfromtimestamp(last_modified)
-        elif isinstance(last_modified, str):
-            try:
-                last_modified = datetime.fromisoformat(last_modified.replace('Z', '+00:00'))
-            except ValueError:
-                last_modified = None
+        last_modified = parse_timestamp(folder_data.get("last_modified"), default=None)
         
         folders.append(VideoFolder(
             name=folder_data.get("name", ""),
@@ -171,14 +167,7 @@ async def get_video_folders(request: Request):
     
     folders = []
     for folder_data in folders_data:
-        last_modified = folder_data.get("last_modified")
-        if isinstance(last_modified, (int, float)):
-            last_modified = datetime.utcfromtimestamp(last_modified)
-        elif isinstance(last_modified, str):
-            try:
-                last_modified = datetime.fromisoformat(last_modified.replace('Z', '+00:00'))
-            except ValueError:
-                last_modified = None
+        last_modified = parse_timestamp(folder_data.get("last_modified"), default=None)
         
         folders.append(VideoFolder(
             name=folder_data.get("name", ""),
@@ -254,11 +243,7 @@ async def list_videos(request: Request):
 
     videos: List[VideoMetadata] = []
     for item in raw:
-        created_at = item.get("created_at")
-        if isinstance(created_at, (int, float)):
-            created_at = datetime.utcfromtimestamp(created_at)
-        elif created_at is None:
-            created_at = datetime.utcnow()
+        created_at = parse_timestamp(item.get("created_at"))
 
         videos.append(
             VideoMetadata(
@@ -279,6 +264,8 @@ async def list_videos(request: Request):
 class GenerateVideosRequest(BaseModel):
     subreddit: Optional[str] = None
     post_id: Optional[str] = None
+    video_count: Optional[int] = None
+    max_parallel: Optional[int] = None
 
 
 @router.post("/generate", response_model=dict)
@@ -303,15 +290,29 @@ async def generate_videos(payload: GenerateVideosRequest, request: Request):
         logger.warning("Generation failed: Subreddit is not configured")
         raise HTTPException(status_code=400, detail="Subreddit is not configured")
 
-    app_cfg = await service.get_config("app")
-    times_to_run = 1
-    if isinstance(app_cfg, dict):
-        try:
-            times_to_run = int(app_cfg.get("times_to_run") or 1)
-        except Exception:
-            times_to_run = 1
+    # Use payload video_count if provided, otherwise fall back to config
+    times_to_run = payload.video_count if payload.video_count else 1
+    if not times_to_run or times_to_run < 1:
+        app_cfg = await service.get_config("app")
+        if isinstance(app_cfg, dict):
+            try:
+                times_to_run = int(app_cfg.get("times_to_run") or 1)
+            except Exception:
+                times_to_run = 1
     
     logger.debug(f"times_to_run set to {times_to_run}")
+
+    # Get max_parallel from payload or config
+    max_parallel = payload.max_parallel if payload.max_parallel else 1
+    if not max_parallel or max_parallel < 1:
+        app_cfg = await service.get_config("app")
+        if isinstance(app_cfg, dict):
+            try:
+                max_parallel = int(app_cfg.get("max_parallel") or 1)
+            except Exception:
+                max_parallel = 1
+    
+    logger.debug(f"max_parallel set to {max_parallel}")
 
     video_id = f"gen_{uuid.uuid4().hex}"
     logger.info(f"Triggering generation for video_id={video_id}")
@@ -320,6 +321,7 @@ async def generate_videos(payload: GenerateVideosRequest, request: Request):
         subreddit=subreddit,
         post_id=post_id,
         times_to_run=times_to_run,
+        max_parallel=max_parallel,
     )
 
 
@@ -348,23 +350,25 @@ async def clear_generation_history(
     """
     logger.info("[API] [INFO] Clearing generation history request received")
 
-    # Authorization check
-    user = getattr(request.state, "user", None)
-    if not user:
-        logger.warning("[API] [WARNING] Unauthorized access attempt to clear history")
-        raise HTTPException(
-            status_code=403,
-            detail="Authentication required to clear generation history"
-        )
-
-    # Check user roles/permissions if available
-    user_roles = getattr(user, "roles", [])
-    if "admin" not in user_roles and "superuser" not in user_roles:
-        logger.warning(f"[API] [WARNING] User {user} lacks permission to clear history")
-        raise HTTPException(
-            status_code=403,
-            detail="Insufficient permissions to clear generation history"
-        )
+    # TODO: Auth placeholder - Authentication middleware not yet implemented.
+    # When auth is added, middleware should set request.state.user with a user
+    # object containing a 'roles' attribute (e.g., ["admin", "superuser"]).
+    # Uncomment the following block once auth middleware is in place:
+    #
+    # user = getattr(request.state, "user", None)
+    # if not user:
+    #     logger.warning("[API] [WARNING] Unauthorized access attempt to clear history")
+    #     raise HTTPException(
+    #         status_code=403,
+    #         detail="Authentication required to clear generation history"
+    #     )
+    # user_roles = getattr(user, "roles", [])
+    # if "admin" not in user_roles and "superuser" not in user_roles:
+    #     logger.warning(f"[API] [WARNING] User {user} lacks permission to clear history")
+    #     raise HTTPException(
+    #         status_code=403,
+    #         detail="Insufficient permissions to clear generation history"
+    #     )
 
     # Confirmation check
     if not confirm:
@@ -433,11 +437,7 @@ async def get_video(video_id: str, request: Request):
     if not item:
         raise HTTPException(status_code=404, detail="Video not found")
 
-    created_at = item.get("created_at")
-    if isinstance(created_at, (int, float)):
-        created_at = datetime.utcfromtimestamp(created_at)
-    elif created_at is None:
-        created_at = datetime.utcnow()
+    created_at = parse_timestamp(item.get("created_at"))
 
     return VideoMetadata(
         id=str(item.get("id")),

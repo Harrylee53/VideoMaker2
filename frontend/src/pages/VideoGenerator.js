@@ -9,27 +9,33 @@ import Error from '../components/Error';
 import { Toast, ToastContainer } from '../components/Toast';
 import { useVideoGeneration } from '../hooks/useVideoGeneration';
 import { useWebSocketProgress } from '../hooks/useWebSocketProgress';
+import { useSystemInfo } from '../hooks/useSystemInfo';
 import '../styles/videoGenerator.css';
 
 const VideoGenerator = () => {
-  const {
-    config,
-    configIssues,
-    configLoading,
-    configError,
-    isConfigured,
-    generationState,
-    history,
-    historyLoading,
-    hasMoreHistory,
-    loadConfig,
-    loadHistory,
-    startGeneration,
-    stopGeneration,
-    clearHistory,
-    openResultsFolder,
-    handleGenerationEvent,
-  } = useVideoGeneration();
+   const {
+     config,
+     configIssues,
+     configLoading,
+     configError,
+     isConfigured,
+     generationState,
+     history,
+     historyLoading,
+     hasMoreHistory,
+     loadConfig,
+     loadHistory,
+     startGeneration,
+     stopGeneration,
+     clearHistory,
+     openResultsFolder,
+     handleGenerationEvent,
+     videoCount,
+     setVideoCount,
+     maxParallel,
+     setMaxParallel,
+   } = useVideoGeneration();
+   const { systemInfo, loading: systemInfoLoading, error: systemInfoError } = useSystemInfo();
 
   const [toasts, setToasts] = useState([]);
 
@@ -83,7 +89,7 @@ const VideoGenerator = () => {
 
   const handleGenerate = async () => {
     try {
-      const data = await startGeneration();
+      const data = await startGeneration(videoCount, maxParallel);
       showToast('Started', `Generation started (Job ${data.job_id})`, 'info');
     } catch (err) {
       showToast('Cannot Generate', err.message || 'Failed to start generation', 'error');
@@ -176,6 +182,10 @@ const VideoGenerator = () => {
           onGenerate={handleGenerate}
           onStop={handleStop}
           onOpenResults={handleOpenResults}
+          videoCount={videoCount}
+          onVideoCountChange={setVideoCount}
+          maxParallel={maxParallel}
+          onMaxParallelChange={setMaxParallel}
         />
 
         {history.length > 0 && (

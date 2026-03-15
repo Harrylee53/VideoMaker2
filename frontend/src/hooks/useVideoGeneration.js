@@ -61,6 +61,7 @@ const deriveConfig = (configData) => {
     subreddit,
     postId,
     videoCount: settings?.app?.times_to_run ?? 1,
+    maxParallel: settings?.app?.max_parallel ?? 1,
     backgroundVideo: settings?.background?.background_video || null,
     backgroundAudio: settings?.background?.background_audio || null,
     ttsProvider: settings?.tts?.voice_choice || null,
@@ -79,21 +80,25 @@ export const useVideoGeneration = () => {
   const [historyOffset, setHistoryOffset] = useState(0);
 
   const [generationState, setGenerationState] = useState(() => {
-  const persisted = loadPersistedState();
-  if (persisted?.isRunning && persisted.startTimeMs) {
-    return persisted;
-  }
-  return {
-    jobId: null,
-    isRunning: false,
-    videos: [],
-    completedCount: 0,
-    totalCount: 0,
-    startTimeMs: null,
-    elapsedMs: 0,
-    etaMs: null,
-  };
-});
+    const persisted = loadPersistedState();
+    if (persisted?.isRunning && persisted.startTimeMs) {
+      return persisted;
+    }
+    return {
+      jobId: null,
+      isRunning: false,
+      videos: [],
+      completedCount: 0,
+      totalCount: 0,
+      startTimeMs: null,
+      elapsedMs: 0,
+      etaMs: null,
+    };
+  });
+
+  const [videoCount, setVideoCount] = useState(1);
+  const [maxParallel, setMaxParallel] = useState(1);
+  const { optimalCount, loading: optimalLoading, refetch: refetchOptimalCount } = useOptimalParallelCount();
 
   const isConfigured = useMemo(() => configIssues.length === 0 && !!config, [config, configIssues.length]);
 
@@ -171,19 +176,28 @@ export const useVideoGeneration = () => {
     },
     [generationState.jobId, historyOffset]
   );
-  const startGeneration = useCallback(async () => {
-    logger.info(`[startGeneration] Starting generation with subreddit=${config.subreddit}, times_to_run=${config.videoCount}`);
+  const startGeneration = useCallback(async (overrideVideoCount) => {
+    logger.info(`[startGeneration] Starting generation with subreddit=${config.subreddit}, times_to_run=${overrideVideoCount ?? config.videoCount}, max_parallel=${maxParallel ?? 1}`);
     if (!config?.subreddit) {
       logger.warn('[startGeneration] Subreddit not configured');
       throw new Error('Subreddit is not configured');
     }
 
     try {
-      const response = await startVideoGeneration({ subreddit: config.subreddit, post_id: config.postId });
+      // Use overrideVideoCount if provided, otherwise fall back to config.videoCount
+      const countToUse = overrideVideoCount ?? config.videoCount ?? 1;
+      // Use maxParallel from state
+      const parallelToUse = maxParallel ?? 1;
+      const response = await startVideoGeneration({ 
+        subreddit: config.subreddit, 
+        post_id: config.postId, 
+        video_count: countToUse,
+        max_parallel: parallelToUse,
+      });
       const data = response.data || {};
-      logger.debug(`[startGeneration] Generation state updated: jobId=${data.job_id}, isRunning=true, totalCount=${data.video_count ?? config.videoCount ?? 1}`);
+      logger.debug(`[startGeneration] Generation state updated: jobId=${data.job_id}, isRunning=true, totalCount=${data.video_count ?? countToUse}`);
 
-      const totalCount = Number(data.video_count ?? config.videoCount ?? 1) || 1;
+      const totalCount = Number(data.video_count ?? countToUse) || 1;
 
       setGenerationState({
         jobId: data.job_id,
@@ -201,7 +215,7 @@ export const useVideoGeneration = () => {
       logger.error('[startGeneration] Failed:', err);
       throw err;
     }
-  }, [config]);
+  }, [config, maxParallel]);
 
   const stopGeneration = useCallback(async () => {
     logger.info(`[stopGeneration] Stopping generation with jobId=${generationState.jobId}`);
@@ -492,5 +506,9 @@ export const useVideoGeneration = () => {
     openResultsFolder,
     handleGenerationEvent,
     resetGeneration,
+    videoCount,
+    setVideoCount,
+    maxParallel,
+    setMaxParallel,
   };
 };

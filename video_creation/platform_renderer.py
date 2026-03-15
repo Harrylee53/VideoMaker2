@@ -15,13 +15,9 @@ import json
 import multiprocessing
 
 import ffmpeg
-from rich.console import Console
-from rich.progress import track
 
 from .platform_profiles import VideoProfile, get_profile, get_master_profile
-from utils.console import print_step, print_substep
-
-console = Console()
+from utils.console import console, thread_safe_track as track, print_step, print_substep
 
 
 class PlatformRenderer:

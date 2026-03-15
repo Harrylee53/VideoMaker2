@@ -12,6 +12,7 @@ const Logs = () => {
   const [error, setError] = useState(null);
   const [logs, setLogs] = useState([]);
   const [filterLevel, setFilterLevel] = useState('all');
+  const [sourceFilter, setSourceFilter] = useState('all');
   const [searchQuery, setSearchQuery] = useState('');
   const [autoScroll, setAutoScroll] = useState(true);
   const [paused, setPaused] = useState(false);
@@ -21,30 +22,66 @@ const Logs = () => {
   const logsEndRef = useRef(null);
   const logsContainerRef = useRef(null);
 
+  // FIX: Refs to hold current values - avoids recreating interval when filters change
+  const filterLevelRef = useRef(filterLevel);
+  const sourceFilterRef = useRef(sourceFilter);
+  const pausedRef = useRef(paused);
+
   const { connected: wsConnected, lastMessage } = useWebSocket('/ws/logs', { autoConnect: true });
+
+  // Keep refs synchronized with state
+  useEffect(() => { filterLevelRef.current = filterLevel; }, [filterLevel]);
+  useEffect(() => { sourceFilterRef.current = sourceFilter; }, [sourceFilter]);
+  useEffect(() => { pausedRef.current = paused; }, [paused]);
 
   useEffect(() => {
     fetchLogs();
-  }, [filterLevel]);
+  }, [filterLevel, sourceFilter]);
 
   useEffect(() => {
     if (lastMessage && lastMessage.type === 'log_entry' && !paused) {
       const newLog = lastMessage.data;
-      if (filterLevel === 'all' || newLog.level?.toLowerCase() === filterLevel.toLowerCase()) {
+      const matchesLevel = filterLevel === 'all' || newLog.level?.toLowerCase() === filterLevel.toLowerCase();
+      const matchesSource = sourceFilter === 'all' || newLog.source === sourceFilter;
+      if (matchesLevel && matchesSource) {
         setLogs((prev) => [...prev.slice(-200), newLog]);
       }
     }
-  }, [lastMessage, paused, filterLevel]);
+  }, [lastMessage, paused, filterLevel, sourceFilter]);
 
+  // FIX: Polling effect - only runs when WebSocket connection state changes
+  // Uses refs to get current filter values without recreating the interval
   useEffect(() => {
-    if (wsConnected) return undefined;
+    // Only poll as fallback when WebSocket is NOT connected
+    if (wsConnected) {
+      return;
+    }
 
     const interval = setInterval(() => {
-      fetchLogs();
+      // Use refs to get current values without triggering effect re-run
+      const currentFilterLevel = filterLevelRef.current;
+      const currentSourceFilter = sourceFilterRef.current;
+      const isPaused = pausedRef.current;
+
+      if (isPaused) {
+        return;
+      }
+
+      getLogs(
+        currentFilterLevel === 'all' ? null : currentFilterLevel,
+        200,
+        currentSourceFilter === 'all' ? null : currentSourceFilter
+      )
+        .then((response) => {
+          setLogs(response.data || []);
+        })
+        .catch((err) => {
+          console.error('[Logs] Polling error:', err);
+        });
     }, 10000);
 
     return () => clearInterval(interval);
-  }, [wsConnected, filterLevel]);
+  }, [wsConnected]);
 
   useEffect(() => {
     if (autoScroll && logsEndRef.current && !paused) {
@@ -65,7 +102,11 @@ const Logs = () => {
     try {
       setLoading(true);
       setError(null);
-      const response = await getLogs(filterLevel === 'all' ? null : filterLevel, 200);
+      const response = await getLogs(
+        filterLevel === 'all' ? null : filterLevel,
+        200,
+        sourceFilter === 'all' ? null : sourceFilter
+      );
       setLogs(response.data || []);
     } catch (err) {
       setError(err.response?.data?.message || err.message || 'Failed to load logs');
@@ -97,7 +138,17 @@ const Logs = () => {
   };
 
   const handleCopyLog = (log) => {
-    const text = `[${log.level}] ${log.timestamp}: ${log.message}`;
+    let text = `[${log.level}] ${log.timestamp}`;
+    if (log.module) {
+      text += `\nModule: ${log.module}`;
+    }
+    text += `\nMessage: ${log.message}`;
+    if (log.stack_trace) {
+      text += `\n\nStack Trace:\n${log.stack_trace}`;
+    }
+    if (log.extra && Object.keys(log.extra).length > 0) {
+      text += `\n\nExtra Data:\n${JSON.stringify(log.extra, null, 2)}`;
+    }
     navigator.clipboard.writeText(text);
     showToast('Copied', 'Log entry copied to clipboard', 'success');
   };
@@ -140,11 +191,12 @@ const Logs = () => {
   // Filter logs
   const filteredLogs = logs.filter((log) => {
     const matchesLevel = filterLevel === 'all' || log.level?.toLowerCase() === filterLevel.toLowerCase();
+    const matchesSource = sourceFilter === 'all' || log.source === sourceFilter;
     const matchesSearch =
       !searchQuery ||
       (log.message && log.message.toLowerCase().includes(searchQuery.toLowerCase())) ||
       (log.module && log.module.toLowerCase().includes(searchQuery.toLowerCase()));
-    return matchesLevel && matchesSearch;
+    return matchesLevel && matchesSource && matchesSearch;
   });
 
   const levelFilters = Object.values(LOG_LEVELS);
@@ -210,6 +262,15 @@ const Logs = () => {
                   {level}
                 </option>
               ))}
+            </select>
+          </div>
+
+          <div className="form-group">
+            <label className="form-label">Source</label>
+            <select className="select" value={sourceFilter} onChange={(e) => setSourceFilter(e.target.value)}>
+              <option value="all">All Sources</option>
+              <option value="http">HTTP Requests</option>
+              <option value="application">Application</option>
             </select>
           </div>
 

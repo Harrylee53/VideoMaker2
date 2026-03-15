@@ -4,6 +4,7 @@ Upload manager for coordinating multi-platform video uploads.
 
 import json
 import logging
+import traceback
 import uuid
 import threading
 from datetime import datetime
@@ -621,9 +622,8 @@ class UploadManager:
                 self._process_job(job)
 
             except Exception as e:
-                # Worker should never crash; move on to next job
                 self.logger.error(f"Worker {worker_name}: Error processing job {job_id}: {e}")
-                pass
+                self.logger.error(traceback.format_exc())
             finally:
                 # Ensure task_done is always called
                 try:

@@ -238,7 +238,7 @@ def test_port_conflict_handling():
     finally:
         try:
             sock.close()
-        except:
+        except OSError:
             pass
 
 

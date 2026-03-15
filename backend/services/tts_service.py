@@ -52,24 +52,23 @@ class TTSService(BaseService):
     async def download_voice(self, voice_id: str):
         await self.emit_event("voice:download:started", {"voice_id": voice_id}, channel="progress")
         
+        loop = asyncio.get_running_loop()
+        
         def progress_callback(current, total):
             progress = (current / total) * 100 if total > 0 else 0
-            # We can't use async emit_event here easily as it's a sync callback
-            # But the PiperVoiceManager runs this in a thread if we use download_voice_async
-            # Actually, we'll wrap it ourselves.
-            asyncio.run_coroutine_threadsafe(
-                self.emit_event("voice:download:progress", {
-                    "voice_id": voice_id,
-                    "progress": progress,
-                    "current_bytes": current,
-                    "total_bytes": total,
-                    "status": "downloading"
-                }, channel="progress"),
-                asyncio.get_event_loop()
-            )
+            if loop.is_running():
+                asyncio.run_coroutine_threadsafe(
+                    self.emit_event("voice:download:progress", {
+                        "voice_id": voice_id,
+                        "progress": progress,
+                        "current_bytes": current,
+                        "total_bytes": total,
+                        "status": "downloading"
+                    }, channel="progress"),
+                    loop
+                )
 
         try:
-            loop = asyncio.get_event_loop()
             success = await loop.run_in_executor(None, self.voice_manager.download_voice, voice_id, progress_callback)
             
             if success:

@@ -96,6 +96,8 @@ def start_server(*, host: Optional[str] = None, port: Optional[int] = None, open
         "log_level": log_level,
         "reload": False,
         "timeout_graceful_shutdown": 5.0,
+        # Disable access log to reduce WebSocket connection noise
+        "access_log": False,
     }
     
     # Try to use sock parameter (uvicorn >= 0.23.0), fall back to host/port for older versions

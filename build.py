@@ -73,11 +73,11 @@ def _run_command(
     if env:
         merged_env.update(env)
     
-    # On Windows, use shell=True for npm commands if not already using shell
+    # On Windows, resolve npm/npx to full path to avoid needing shell=True
     if sys.platform == "win32" and not shell and cmd and cmd[0] in ("npm", "npx"):
-        shell = True
-        # Convert list to string when shell is True to avoid incorrect argument handling
-        cmd = ' '.join(cmd) if isinstance(cmd, list) else cmd
+        resolved_path = shutil.which(cmd[0])
+        if resolved_path:
+            cmd = [resolved_path] + cmd[1:]
     
     return subprocess.run(
         cmd,

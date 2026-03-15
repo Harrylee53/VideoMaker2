@@ -9,19 +9,19 @@ const GenerationHistory = ({ generations = [], onLoadMore, hasMore = false, load
       </div>
 
       {generations.length > 0 ? (
-        <div className="history-list">
+        <div className="history-grid">
           {generations.map((generation) => (
             <GenerationHistoryItem key={generation.id} generation={generation} />
           ))}
         </div>
       ) : (
-        <div className="text-secondary" style={{ padding: '24px 0' }}>
+        <div className="text-secondary" style={{ padding: '24px 0', textAlign: 'center' }}>
           No generations yet.
         </div>
       )}
 
       {hasMore && (
-        <div style={{ marginTop: '12px' }}>
+        <div style={{ marginTop: '12px', textAlign: 'center' }}>
           <button className="btn btn-secondary" type="button" onClick={onLoadMore} disabled={loading}>
             {loading ? 'Loading…' : 'View older generations'}
           </button>

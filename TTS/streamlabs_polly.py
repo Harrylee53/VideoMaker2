@@ -1,4 +1,5 @@
 import random
+import time
 
 import requests
 from requests.exceptions import JSONDecodeError
@@ -34,7 +35,9 @@ class StreamlabsPolly:
         self.max_chars = 550
         self.voices = voices
 
-    def run(self, text, filepath, random_voice: bool = False):
+    def run(self, text, filepath, random_voice: bool = False, retry_count: int = 0):
+        max_retries = 3
+
         if random_voice:
             voice = self.randomvoice()
         else:
@@ -49,7 +52,10 @@ class StreamlabsPolly:
         response = requests.post(self.url, headers=headers, data=body)
 
         if not check_ratelimit(response):
-            self.run(text, filepath, random_voice)
+            if retry_count >= max_retries:
+                raise Exception("Max retries exceeded for Streamlabs Polly TTS")
+            time.sleep(2)
+            self.run(text, filepath, random_voice, retry_count + 1)
 
         else:
             try:

@@ -360,8 +360,8 @@ const VideoLibrary = () => {
         <div
           style={{
             display: 'grid',
-            gridTemplateColumns: 'repeat(auto-fill, minmax(320px, 1fr))',
-            gap: '16px',
+            gridTemplateColumns: 'repeat(auto-fill, minmax(180px, 1fr))',
+            gap: '12px',
           }}
         >
           {filteredVideos.map((video) => (
@@ -370,13 +370,13 @@ const VideoLibrary = () => {
               <div
                 style={{
                   width: '100%',
-                  aspectRatio: '9/16',
+                  aspectRatio: '16/9',
                   background: 'var(--bg-secondary)',
                   borderRadius: 'var(--radius-md)',
                   display: 'flex',
                   alignItems: 'center',
                   justifyContent: 'center',
-                  marginBottom: '12px',
+                  marginBottom: '8px',
                   border: '1px solid var(--border-color)',
                   cursor: 'pointer',
                   overflow: 'hidden',
@@ -493,27 +493,28 @@ const VideoLibrary = () => {
               </div>
               
               {/* Video Info */}
-              <div style={{ marginBottom: '12px' }}>
+              <div style={{ marginBottom: '8px' }}>
                 <div
                   style={{
                     fontWeight: 600,
-                    marginBottom: '4px',
+                    marginBottom: '2px',
                     overflow: 'hidden',
                     textOverflow: 'ellipsis',
                     whiteSpace: 'nowrap',
+                    fontSize: '0.8125rem',
                   }}
                   title={video.filename}
                 >
                   {video.filename}
                 </div>
-                <div className="text-secondary" style={{ fontSize: '0.875rem' }}>
+                <div className="text-secondary" style={{ fontSize: '0.75rem' }}>
                   {formatDateTime(video.created_at)}
                 </div>
               </div>
               
               {/* Status Badge */}
-              <div style={{ marginBottom: '12px' }}>
-                <span className={`badge ${getStatusBadgeClass(video.upload_status)}`}>
+              <div style={{ marginBottom: '8px' }}>
+                <span className={`badge ${getStatusBadgeClass(video.upload_status)}`} style={{ fontSize: '0.7rem' }}>
                   {video.upload_status}
                 </span>
               </div>
@@ -535,33 +536,33 @@ const VideoLibrary = () => {
               )}
               
               {/* Actions */}
-              <div style={{ display: 'flex', gap: '8px', flexWrap: 'wrap' }}>
+              <div style={{ display: 'flex', gap: '4px', flexWrap: 'wrap' }}>
                 <button
                   className="btn btn-primary"
-                  style={{ flex: 1, fontSize: '0.875rem', padding: '6px 12px' }}
+                  style={{ flex: 1, fontSize: '0.75rem', padding: '4px 8px' }}
                   onClick={() => handleDownload(video)}
                 >
                   Download
                 </button>
                 <button
                   className="btn btn-secondary"
-                  style={{ fontSize: '0.875rem', padding: '6px 12px' }}
+                  style={{ fontSize: '0.75rem', padding: '4px 8px' }}
                   onClick={() => setUploadModal({ isOpen: true, video })}
                 >
                   Upload
                 </button>
                 <button
                   className="btn btn-secondary"
-                  style={{ fontSize: '0.875rem', padding: '6px 12px' }}
+                  style={{ fontSize: '0.75rem', padding: '4px 8px' }}
                   onClick={() => handleCopyLink(video)}
                 >
-                  Copy Link
+                  Copy
                 </button>
                 <button
                   className="btn btn-secondary"
                   style={{
-                    fontSize: '0.875rem',
-                    padding: '6px 12px',
+                    fontSize: '0.75rem',
+                    padding: '4px 8px',
                     background: 'var(--error-color)',
                   }}
                   onClick={() => setDeleteModal({ isOpen: true, video })}

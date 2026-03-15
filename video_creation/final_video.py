@@ -13,19 +13,28 @@ from typing import Dict, Final, Tuple, Optional, List
 import ffmpeg
 import translators
 from PIL import Image, ImageDraw, ImageFont
-from rich.console import Console
-from rich.progress import track
 
 from utils import settings
 from utils.cleanup import cleanup
-from utils.console import print_step, print_substep
+from utils.console import console, thread_safe_track as track, print_step, print_substep
 from utils.fonts import getheight
 from utils.thumbnail import create_thumbnail
 from utils.videos import save_data
 from .platform_profiles import get_master_profile
 from .platform_renderer import render_platform_videos
 
-console = Console()
+
+def get_background_credit(background_config: dict) -> str:
+    """Extract the credit from a background video config.
+    
+    Supports both dict format (with 'credit' key) and tuple format (index 2).
+    """
+    video_config = background_config.get('video', {})
+    if isinstance(video_config, dict):
+        return video_config.get('credit', '')
+    else:
+        # Tuple format: (url, filename, credit, position)
+        return video_config[2] if len(video_config) > 2 else ''
 
 
 class ProgressFfmpeg(threading.Thread):
@@ -141,11 +150,33 @@ def name_normalize(name: str) -> str:
 # Helper function to get the video encoder based on settings
 def get_video_encoder():
     encoder_setting = settings.config.get("settings", {}).get("gpu", {}).get("encoder", "cpu")
-    if encoder_setting == "nvidia":
+    
+    # Check which encoders are available
+    available_encoders = []
+    try:
+        import subprocess
+        result = subprocess.run(
+            ["ffmpeg", "-hide_banner", "-encoders"],
+            capture_output=True,
+            text=True,
+            timeout=10
+        )
+        if "h264_nvenc" in result.stdout:
+            available_encoders.append("nvidia")
+        if "h264_amf" in result.stdout:
+            available_encoders.append("amd")
+        available_encoders.append("cpu")
+    except Exception:
+        # If we can't check, assume CPU is available
+        available_encoders = ["cpu"]
+    
+    if encoder_setting == "nvidia" and "nvidia" in available_encoders:
         return "h264_nvenc"
-    elif encoder_setting == "amd":
+    elif encoder_setting == "amd" and "amd" in available_encoders:
         return "h264_amf"
-    else: # Default to CPU or if setting is invalid/missing
+    else:
+        # Default to CPU/libx264 if GPU encoder not available or setting is invalid
+        print(f"[INFO] Using CPU encoder (libx264). Available encoders: {available_encoders}")
         return "libx264"
 
 def prepare_background(reddit_id: str, W: int, H: int) -> str:
@@ -161,35 +192,85 @@ def prepare_background(reddit_id: str, W: int, H: int) -> str:
 
     for attempt in range(max_retries):
         try:
-            output = (
-                ffmpeg.input(input_path)
-                .filter("crop", f"ih*({W}/{H})", "ih")
-                .output(
-                    output_path,
-                    an=None,
-                    **{
-                    "c:v": get_video_encoder(),
-                    "b:v": "20M",
-                    "b:a": "192k",
-                    "threads": multiprocessing.cpu_count(),
-                    },
+            # Check input video dimensions first
+            import sys
+            probe = ffmpeg.probe(input_path)
+            video_info = probe['streams'][0]
+            input_width = int(video_info['width'])
+            input_height = int(video_info['height'])
+            sys.stderr.write(f"[DEBUG] Input video dimensions: {input_width}x{input_height}\n")
+            sys.stderr.write(f"[DEBUG] Target dimensions: {W}x{H}\n")
+            
+            # Build the ffmpeg command
+            if input_width == W and input_height == H:
+                sys.stderr.write(f"[DEBUG] Dimensions match - using copy mode\n")
+                output = (
+                    ffmpeg.input(input_path)
+                    .output(
+                        output_path,
+                        an=None,
+                        **{'c:v': 'copy'},
+                    )
+                    .overwrite_output()
                 )
-                .overwrite_output()
-            )
+            else:
+                sys.stderr.write(f"[DEBUG] Dimensions don't match - using scale+pad filter\n")
+                # Determine scaling direction based on aspect ratios
+                input_aspect = input_width / input_height
+                target_aspect = W / H
+                
+                if input_aspect > target_aspect:
+                    # Input is wider - scale to target width, then pad height
+                    scale_w = W
+                    scale_h = -1
+                else:
+                    # Input is taller - scale to target height, then pad width
+                    scale_w = -1
+                    scale_h = H
+                
+                sys.stderr.write(f"[DEBUG] Input aspect: {input_aspect:.3f}, Target aspect: {target_aspect:.3f}, Scale: {scale_w}x{scale_h}\n")
+                
+                # Scale to fit within target, then pad to exact dimensions
+                output = (
+                    ffmpeg.input(input_path)
+                    .filter('scale', scale_w, scale_h)
+                    .filter('pad', W, H, '(ow-iw)/2', '(oh-ih)/2')
+                    .output(
+                        output_path,
+                        an=None,
+                        **{
+                            'c:v': get_video_encoder(),
+                            'b:v': '20M',
+                            'b:a': '192k',
+                            'threads': multiprocessing.cpu_count(),
+                        },
+                    )
+                    .overwrite_output()
+                )
+                
+            # Print the command for debugging
+            try:
+                cmd = output.compile()
+                sys.stderr.write(f"[DEBUG] prepare_background FFmpeg command: {cmd}\n")
+            except Exception as ce:
+                sys.stderr.write(f"[DEBUG] Could not compile command: {ce}\n")
+            
             output.run(quiet=True)
             return output_path
         except ffmpeg.Error as e:
-            stderr_output = e.stderr.decode("utf8")
-            print(f"FFmpeg error (attempt {attempt + 1}/{max_retries}): {stderr_output}")
+            import sys
+            stderr_output = e.stderr.decode("utf8") if e.stderr else "No stderr available"
+            sys.stderr.write(f"[ERROR] FFmpeg error in prepare_background (attempt {attempt + 1}/{max_retries}): {stderr_output}\n")
 
             # Check for specific errors and retry
             if ("dts" in stderr_output.lower() or "corrupt" in stderr_output.lower()) and attempt < max_retries - 1:
                 error_type = "DTS" if "dts" in stderr_output.lower() else "corruption"
-                print(f"Retrying in {retry_delay} seconds due to {error_type} issues...")
+                sys.stderr.write(f"[INFO] Retrying in {retry_delay} seconds due to {error_type} issues...\n")
                 time.sleep(retry_delay)
                 retry_delay *= 2
                 continue
             else:
+                sys.stderr.write(f"[ERROR] Raising error after {attempt + 1} attempts\n")
                 raise e
 
     # If we get here, all retries failed
@@ -262,17 +343,33 @@ def merge_background_audio(audio: ffmpeg, reddit_id: str):
     """
     background_settings = settings.get_background_settings()
     background_audio_volume = background_settings.get("background_audio_volume", 0)
+    
+    # Check if background audio file exists
+    background_mp3_path = f"assets/temp/{reddit_id}/background.mp3"
+    if background_audio_volume > 0 and not os.path.exists(background_mp3_path):
+        print(f"[WARNING] Background audio file not found: {background_mp3_path}")
+        print(f"[WARNING] Returning original audio without background audio")
+        return audio
+    
     if background_audio_volume == 0:
         return audio  # Return the original audio
     else:
         # sets volume to config
-        bg_audio = ffmpeg.input(f"assets/temp/{reddit_id}/background.mp3").filter(
+        bg_audio = ffmpeg.input(background_mp3_path).filter(
             "volume",
             background_audio_volume,
         )
-        # Merges audio and background_audio
-        merged_audio = ffmpeg.filter([audio, bg_audio], "amix", duration="longest")
-        return merged_audio  # Return merged audio
+        # Merges audio and background_audio - use amix filter to avoid DTS issues
+        # Use 'aformat' with correct syntax to avoid escaping issues
+        audio_formatted = audio.filter("aformat", sample_fmts="fltp")
+        bg_audio_formatted = bg_audio.filter("aformat", sample_fmts="fltp")
+        merged_audio = ffmpeg.filter(
+            [audio_formatted, bg_audio_formatted], 
+            "amix", 
+            duration="longest",
+            dropout_transition=0
+        )
+        return merged_audio
 
 
 def make_final_video_with_platforms(
@@ -333,7 +430,7 @@ def make_final_video_with_platforms(
     
     # Create master timeline if it doesn't exist
     if not os.path.exists(master_video_path):
-        _create_master_timeline(reddit_id, background_config, reddit_obj, length)
+        _create_master_timeline(reddit_id, background_config, reddit_obj, length, number_of_clips)
     
     # Generate base filename
     title = name_normalize(reddit_obj["thread_title"])
@@ -387,7 +484,7 @@ def make_final_video_with_platforms(
         return None
 
 
-def _create_master_timeline(reddit_id: str, background_config: Dict[str, Tuple], reddit_obj: dict, length: int):
+def _create_master_timeline(reddit_id: str, background_config: Dict[str, Tuple], reddit_obj: dict, length: int, number_of_clips: int):
     """
     Create the master timeline for platform rendering.
     
@@ -399,6 +496,7 @@ def _create_master_timeline(reddit_id: str, background_config: Dict[str, Tuple],
         background_config: Background configuration
         reddit_obj: Reddit object with metadata
         length: Video length in seconds
+        number_of_clips: Number of clips/images to process
     """
     print_substep("Creating master timeline...")
     
@@ -440,7 +538,7 @@ def _create_master_timeline(reddit_id: str, background_config: Dict[str, Tuple],
     current_time = 0
     if storymode and storymodemethod == 1:
         # Story mode method 1
-        for i in range(0, number_of_clips if 'number_of_clips' in locals() else len(image_clips)):
+        for i in range(0, number_of_clips):
             img_path = f"assets/temp/{reddit_id}/png/img{i}.png"
             if os.path.exists(img_path):
                 image_clips.append(
@@ -476,7 +574,7 @@ def _create_master_timeline(reddit_id: str, background_config: Dict[str, Tuple],
             i += 1
     
     # Add background credit text
-    text = f"Background by {background_config['video'][2]}"
+    text = f"Background by {get_background_credit(background_config)}"
     background_clip = ffmpeg.drawtext(
         background_clip,
         text=text,
@@ -538,6 +636,9 @@ def make_final_video(
     W: Final[int] = int(app_settings.get("resolution_w", 1080))
     H: Final[int] = int(app_settings.get("resolution_h", 1920))
 
+    import sys
+    sys.stderr.write(f"[DEBUG] make_final_video: resolution_w={W}, resolution_h={H} (from app_settings)\n")
+
     opacity = app_settings.get("opacity", 0.8)
 
     reddit_id = re.sub(r"[^\w\s-]", "", reddit_obj["thread_id"])
@@ -595,10 +696,33 @@ def make_final_video(
             0,
             float(ffmpeg.probe(f"assets/temp/{reddit_id}/mp3/title.mp3")["format"]["duration"]),
         )
-    audio_concat = ffmpeg.concat(*audio_clips, a=1, v=0)
-    ffmpeg.output(
-        audio_concat, f"assets/temp/{reddit_id}/audio.mp3", **{"b:a": "192k"}
-    ).overwrite_output().run(quiet=True)
+    # Normalize audio clips to prevent DTS timestamp issues during concatenation
+    # Use aformat filter to ensure consistent sample format, sample rate, and channel layout
+    normalized_audio_clips = []
+    for clip in audio_clips:
+        normalized_clip = clip.filter('aformat', 
+                                       sample_fmts='s16',  # Use signed 16-bit PCM
+                                       sample_rates='44100',  # Standard sample rate
+                                       channel_layouts='stereo')  # Stereo output
+        normalized_audio_clips.append(normalized_clip)
+    
+    audio_concat = ffmpeg.concat(*normalized_audio_clips, a=1, v=0)
+    
+    # Verify all audio input files exist before concatenation
+    audio_dir = f"assets/temp/{reddit_id}/mp3"
+    mp3_files = os.listdir(audio_dir)
+    print(f"[DEBUG] Found {len(mp3_files)} files in {audio_dir}: {mp3_files}")
+    
+    audio_output_path = f"assets/temp/{reddit_id}/audio.mp3"
+    try:
+        ffmpeg.output(
+            audio_concat, audio_output_path,
+            **{"c:a": "libmp3lame", "b:a": "192k", "write_xing": "0", "ar": "44100"}
+        ).overwrite_output().run(quiet=True)
+    except ffmpeg.Error as e:
+        stderr = e.stderr.decode("utf8") if e.stderr else "No stderr"
+        print(f"[ERROR] Failed to create audio.mp3: {stderr}")
+        raise
 
     console.log(f"[bold green] Video Will Be: {length} Seconds Long")
 
@@ -768,7 +892,7 @@ def make_final_video(
             thumbnailSave.save(f"./assets/temp/{reddit_id}/thumbnail.png")
             print_substep(f"Thumbnail - Building Thumbnail in assets/temp/{reddit_id}/thumbnail.png")
 
-    text = f"Background by {background_config['video'][2]}"
+    text = f"Background by {get_background_credit(background_config)}"
     background_clip = ffmpeg.drawtext(
         background_clip,
         text=text,
@@ -797,43 +921,244 @@ def make_final_video(
     # --- NEW: Time the main rendering ---
     start_time = time.time()
     render_duration = None
+    
+    # --- NEW: Verify required files exist before rendering ---
+    background_video_path = f"assets/temp/{reddit_id}/background_noaudio.mp4"
+    final_audio_path = f"assets/temp/{reddit_id}/audio.mp3"
+    
+    if not os.path.exists(background_video_path):
+        raise FileNotFoundError(
+            f"Background video not found: {background_video_path}. "
+            f"Please ensure background video was downloaded successfully."
+        )
+    
+    if not os.path.exists(final_audio_path):
+        raise FileNotFoundError(
+            f"Final audio file not found: {final_audio_path}. "
+            f"Please ensure TTS audio was generated successfully."
+        )
+    
+    # --- DEBUG: Log video and audio durations to diagnose mismatches ---
+    background_settings = settings.get_background_settings()
+    background_audio_volume = background_settings.get("background_audio_volume", 0)
+    
+    # Check if background.mp3 exists when background audio is enabled
+    background_mp3_path = f"assets/temp/{reddit_id}/background.mp3"
+    if background_audio_volume > 0 and not os.path.exists(background_mp3_path):
+        print(f"[WARNING] Background audio file not found: {background_mp3_path}")
+        print(f"[WARNING] Disabling background audio since file is missing")
+        background_audio_volume = 0
+    
+    # Get durations for debugging
+    try:
+        bg_video_info = ffmpeg.probe(background_video_path)
+        bg_video_duration = float(bg_video_info.get('format', {}).get('duration', 0))
+        print(f"[DEBUG] Background video duration: {bg_video_duration:.2f} seconds")
+    except ffmpeg.Error as e:
+        print(f"[ERROR] Failed to probe background video: {e.stderr.decode('utf8') if e.stderr else str(e)}")
+        bg_video_duration = 0
+    
+    try:
+        audio_info = ffmpeg.probe(final_audio_path)
+        audio_duration = float(audio_info.get('format', {}).get('duration', 0))
+        print(f"[DEBUG] Audio duration: {audio_duration:.2f} seconds")
+    except ffmpeg.Error as e:
+        print(f"[ERROR] Failed to probe audio file: {e.stderr.decode('utf8') if e.stderr else str(e)}")
+        audio_duration = 0
+    
+    # Check for duration mismatch
+    if bg_video_duration > 0 and audio_duration > 0:
+        duration_diff = abs(bg_video_duration - audio_duration)
+        if duration_diff > 1.0:  # More than 1 second difference
+            print(f"[WARNING] Duration mismatch detected!")
+            print(f"[WARNING] Video: {bg_video_duration:.2f}s, Audio: {audio_duration:.2f}s, Diff: {duration_diff:.2f}s")
+            # Adjust audio duration to match video (shorten if needed)
+            if bg_video_duration < audio_duration:
+                print(f"[INFO] Trimming audio to match video duration ({bg_video_duration:.2f}s)")
+    
+    # Log encoder being used
+    encoder = get_video_encoder()
+    print(f"[DEBUG] Using video encoder: {encoder}")
+    print(f"[DEBUG] Using {multiprocessing.cpu_count()} CPU threads")
+    
+    # Debug: Log types of streams being passed to ffmpeg.output
+    print(f"[DEBUG] background_clip type: {type(background_clip)}")
+    print(f"[DEBUG] final_audio type: {type(final_audio)}")
+    
+    # --- NEW: Additional debugging for ffmpeg error diagnosis ---
+    # Verify font file exists for drawtext filter
+    font_path = os.path.join("fonts", "Roboto-Regular.ttf")
+    if not os.path.exists(font_path):
+        print(f"[ERROR] Font file not found: {font_path}")
+        raise FileNotFoundError(f"Required font file not found: {font_path}")
+    print(f"[DEBUG] Font file exists: {font_path}")
+    
+    # Probe background video to get detailed stream info
+    try:
+        bg_probe = ffmpeg.probe(background_video_path)
+        bg_streams = bg_probe.get('streams', [])
+        print(f"[DEBUG] Background video streams count: {len(bg_streams)}")
+        for i, stream in enumerate(bg_streams):
+            print(f"[DEBUG] Stream {i}: codec_type={stream.get('codec_type')}, codec_name={stream.get('codec_name')}")
+    except ffmpeg.Error as e:
+        print(f"[ERROR] Failed to probe background video: {e.stderr.decode('utf8') if e.stderr else str(e)}")
+    
+    # Probe final audio to get detailed stream info
+    try:
+        audio_probe = ffmpeg.probe(final_audio_path)
+        audio_streams = audio_probe.get('streams', [])
+        print(f"[DEBUG] Final audio streams count: {len(audio_streams)}")
+        for i, stream in enumerate(audio_streams):
+            print(f"[DEBUG] Stream {i}: codec_type={stream.get('codec_type')}, codec_name={stream.get('codec_name')}")
+    except ffmpeg.Error as e:
+        print(f"[ERROR] Failed to probe final audio: {e.stderr.decode('utf8') if e.stderr else str(e)}")
+    # --- END NEW ---
+    
     try:
         with ProgressFfmpeg(length, on_update_example) as progress:
             path = defaultPath + f"/{filename}"
             path = (
                 path[:251] + ".mp4"
             )  # Prevent a error by limiting the path length, do not change this.
-            ffmpeg.output(
-                background_clip,
-                final_audio,
+            print(f"[DEBUG] path: {path}")
+            
+            # --- NEW: Ensure output directory exists ---
+            output_dir = os.path.dirname(path)
+            if not os.path.exists(output_dir):
+                print(f"[DEBUG] Creating output directory: {output_dir}")
+                os.makedirs(output_dir, exist_ok=True)
+            # --- END NEW ---
+            
+            # Get the ffmpeg command for debugging
+            print("[DEBUG] Building ffmpeg command...")
+            
+            # --- NEW: Explicitly select video and audio streams ---
+            # This ensures ffmpeg knows which streams to use from complex filter chains
+            # NOTE: Don't use stream selectors ['v'] and ['a'] with filter outputs as they 
+            # add incorrect suffixes to the labels. Use the streams directly.
+            try:
+                video_input = background_clip
+                audio_input = final_audio
+                print(f"[DEBUG] Using filter output streams directly - video_input type: {type(video_input)}")
+                print(f"[DEBUG] Using filter output streams directly - audio_input type: {type(audio_input)}")
+            except Exception as e:
+                print(f"[WARNING] Stream selection failed: {e}")
+                print(f"[DEBUG] Using original streams without explicit selection")
+                video_input = background_clip
+                audio_input = final_audio
+            
+            ffmpeg_command = ffmpeg.output(
+                video_input,
+                audio_input,
                 path,
                 f="mp4",
-                **{
-            "c:v": get_video_encoder(),
-            "b:v": "20M",
-            "b:a": "192k",
-            "threads": multiprocessing.cpu_count(),
+                **{  # Fixed: Use ** for keyword argument unpacking
+                    "c:v": get_video_encoder(),
+                    "b:v": "20M",
+                    "b:a": "192k",
+                    "threads": multiprocessing.cpu_count(),
+                    "shortest": True,  # Ensure output ends when shortest input ends
                 },
-            ).overwrite_output().global_args("-progress", progress.output_file.name).run(
-                quiet=True,
-                overwrite_output=True,
-                capture_stdout=True,
-                capture_stderr=True,
-            )
+            ).overwrite_output().global_args("-nostdin", "-progress", progress.output_file.name)
+            
+            # --- DEBUG: Print the actual ffmpeg command for diagnosis ---
+            import sys
+            try:
+                cmd_str = ffmpeg_command.compile()
+                sys.stderr.write(f"[DEBUG] FFmpeg command: {cmd_str}\n")
+            except Exception as ce:
+                sys.stderr.write(f"[DEBUG] Could not compile command: {ce}\n")
+            
+            # --- DEBUG: Validate inputs before running ---
+            sys.stderr.write(f"[DEBUG] Video input type: {type(video_input)}, Audio input type: {type(audio_input)}\n")
+            sys.stderr.write(f"[DEBUG] Output path: {path}\n")
+            sys.stderr.write(f"[DEBUG] Encoder: {get_video_encoder()}, threads: {multiprocessing.cpu_count()}\n")
+            
+            sys.stderr.write(f"[DEBUG] FFmpeg command prepared\n")
+            
+            # Run the command
+            try:
+                ffmpeg_command.run(
+                    quiet=False,  # Changed to False to capture full ffmpeg output
+                    overwrite_output=True,
+                    capture_stdout=True,
+                    capture_stderr=True,
+                )
+            except ffmpeg.Error as e_pre_run:
+                # Print any pre-run errors (before the main error handler)
+                pre_stderr = e_pre_run.stderr.decode("utf8") if e_pre_run.stderr else "No stderr"
+                pre_stdout = e_pre_run.stdout.decode("utf8") if e_pre_run.stdout else "No stdout"
+                import sys
+                sys.stderr.write(f"[ERROR] Pre-run FFmpeg error:\n")
+                sys.stderr.write(f"[ERROR] STDERR: {pre_stderr}\n")
+                sys.stderr.write(f"[ERROR] STDOUT: {pre_stdout}\n")
+                sys.stderr.write(f"[ERROR] Exception: {str(e_pre_run)}\n")
+                raise
         end_time = time.time()
         render_duration = end_time - start_time
         print_substep(f"Main video rendered in {render_duration:.2f} seconds.")
     except ffmpeg.Error as e:
-        print(e.stderr.decode("utf8"))
-        render_duration = None  # Or handle as "Error"
-        raise  # Re-raise to propagate error
+        import sys
+        stderr_text = e.stderr.decode("utf8") if e.stderr else "No stderr available"
+        stdout_text = e.stdout.decode("utf8") if e.stdout else "No stdout available"
+        sys.stderr.write(f"[ERROR] FFmpeg error occurred:\n")
+        sys.stderr.write(f"[ERROR] STDERR: {stderr_text}\n")
+        sys.stderr.write(f"[ERROR] STDOUT: {stdout_text}\n")
+        # Also write exception details
+        sys.stderr.write(f"[ERROR] Exception message: {str(e)}\n")
+        
+        # --- NEW: Try alternative approach with simpler parameters ---
+        print("[INFO] Attempting fallback with simpler parameters...")
+        try:
+            # Try with libx264 explicitly and simpler settings
+            # --- DEBUG: Print fallback command ---
+            import sys
+            fallback_cmd = ffmpeg.output(
+                background_clip,
+                final_audio,
+                path,
+                vcodec='libx264',
+                acodec='aac',
+                bitrate='2000k',
+                audio_bitrate='128k',
+                **{'threads': multiprocessing.cpu_count()},
+            ).overwrite_output()
+            
+            try:
+                fallback_cmd_str = fallback_cmd.compile()
+                sys.stderr.write(f"[DEBUG] Fallback FFmpeg command: {fallback_cmd_str}\n")
+            except Exception as ce:
+                sys.stderr.write(f"[DEBUG] Could not compile fallback command: {ce}\n")
+            
+            sys.stderr.write(f"[DEBUG] Running fallback FFmpeg command...\n")
+            fallback_cmd.run(
+                quiet=False,
+                overwrite_output=True,
+                capture_stdout=True,
+                capture_stderr=True,
+            )
+            print("[INFO] Fallback approach succeeded!")
+            end_time = time.time()
+            render_duration = end_time - start_time
+            print_substep(f"Main video rendered in {render_duration:.2f} seconds (fallback).")
+        except ffmpeg.Error as e2:
+            import sys
+            stderr_text2 = e2.stderr.decode("utf8") if e2.stderr else "No stderr available"
+            stdout_text2 = e2.stdout.decode("utf8") if e2.stdout else "No stdout available"
+            sys.stderr.write(f"[ERROR] Fallback also failed:\n")
+            sys.stderr.write(f"[ERROR] STDERR: {stderr_text2}\n")
+            sys.stderr.write(f"[ERROR] STDOUT: {stdout_text2}\n")
+            sys.stderr.write(f"[ERROR] Exception: {str(e2)}\n")
+            render_duration = None
+            raise  # Re-raise original error
+        # --- END NEW ---
     # --- END NEW ---
 
     old_percentage = pbar.n
     pbar.update(100 - old_percentage)
 
     # --- MODIFIED: Pass render_duration to save_data ---
-    save_data(subreddit, filename + ".mp4", title, idx, background_config["video"][2], render_duration=render_duration)
+    save_data(subreddit, filename + ".mp4", title, idx, get_background_credit(background_config), render_duration=render_duration)
 
     if allowOnlyTTSFolder:
         path = defaultPath + f"/OnlyTTS/{filename}"
@@ -845,6 +1170,12 @@ def make_final_video(
         # --- NEW: Time the TTS rendering ---
         start_time = time.time()
         tts_render_duration = None
+        
+        # Debug: Log types for TTS rendering
+        print(f"[DEBUG] TTS - background_clip type: {type(background_clip)}")
+        print(f"[DEBUG] TTS - audio type: {type(audio)}")
+        print(f"[DEBUG] TTS - path: {path}")
+        
         try:
             with ProgressFfmpeg(length, on_update_example) as progress:
                 ffmpeg.output(
@@ -857,9 +1188,10 @@ def make_final_video(
                         "b:v": "20M",
                         "b:a": "192k",
                         "threads": multiprocessing.cpu_count(),
+                        "shortest": True,  # Ensure output ends when shortest input ends
                     },
-                ).overwrite_output().global_args("-progress", progress.output_file.name).run(
-                    quiet=True,
+                ).overwrite_output().global_args("-nostdin", "-progress", progress.output_file.name).run(
+                    quiet=False,  # Changed to False to capture full ffmpeg output for debugging
                     overwrite_output=True,
                     capture_stdout=True,
                     capture_stderr=True,
@@ -868,7 +1200,11 @@ def make_final_video(
             tts_render_duration = end_time - start_time
             print_substep(f"TTS video rendered in {tts_render_duration:.2f} seconds.")
         except ffmpeg.Error as e:
-            print(e.stderr.decode("utf8"))
+            stderr_text = e.stderr.decode("utf8") if e.stderr else "No stderr available"
+            stdout_text = e.stdout.decode("utf8") if e.stdout else "No stdout available"
+            print(f"[ERROR] FFmpeg TTS error occurred:")
+            print(f"[ERROR] STDERR: {stderr_text}")
+            print(f"[ERROR] STDOUT: {stdout_text}")
             tts_render_duration = None
             raise
         # --- END NEW ---
@@ -878,7 +1214,7 @@ def make_final_video(
 
         # --- NEW: Save the TTS video with its own render time (modify filename to avoid dupes) ---
         tts_filename = filename + "_TTS.mp4"  # Or whatever naming convention you want
-        save_data(subreddit, tts_filename, title + " (TTS Only)", idx, background_config["video"][2], render_duration=tts_render_duration)
+        save_data(subreddit, tts_filename, title + " (TTS Only)", idx, get_background_credit(background_config), render_duration=tts_render_duration)
         # --- END NEW ---
 
     pbar.close()

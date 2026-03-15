@@ -88,21 +88,23 @@ class CompilationService(BaseService):
             }, channel="progress")
 
             loop = asyncio.get_event_loop()
-            await loop.run_in_executor(None, assemble_compilation,
-                Path(config.intro_custom_path) if config.intro_custom_path else None,
-                content_paths,
-                output_path,
-                temp_dir,
-                width=config.width,
-                height=config.height,
-                fps=config.target_fps,
-                pause_seconds=config.pause_seconds,
-                use_crf=True,
-                crf=23,
-                bitrate="8M",
-                audio_bitrate="192k",
-                preset=config.encoder_preset,
-                video_codec=config.video_codec
+            await loop.run_in_executor(None, 
+                lambda: assemble_compilation(
+                    Path(config.intro_custom_path) if config.intro_custom_path else None,
+                    content_paths,
+                    output_path,
+                    temp_dir,
+                    width=config.width,
+                    height=config.height,
+                    fps=config.target_fps,
+                    pause_seconds=config.pause_seconds,
+                    use_crf=True,
+                    crf=23,
+                    bitrate="8M",
+                    audio_bitrate="192k",
+                    preset=config.encoder_preset,
+                    video_codec=config.video_codec
+                )
             )
             
             job.status = "completed"

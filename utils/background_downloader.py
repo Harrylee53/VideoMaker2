@@ -224,9 +224,10 @@ def _download_direct_file(url: str, temp_file: Path, headers: Dict[str, str], pr
                     try:
                         response = requests.get(url, headers=headers, stream=True, timeout=30, verify=True)
                     except requests.exceptions.SSLError:
-                        # Last resort: disable verification with warning
-                        logger.error(f"All certificate verification methods failed for {url}, disabling verification (INSECURE)...")
-                        response = requests.get(url, headers=headers, stream=True, timeout=30, verify=False)
+                        raise BackgroundDownloadError(
+                            f"SSL certificate verification failed for {url}. "
+                            f"All certificate verification methods failed."
+                        )
             else:
                 # Do not allow insecure fallback - raise exception instead
                 raise BackgroundDownloadError(
@@ -517,7 +518,6 @@ def _download_youtube_video(url: str, temp_file: Path, progress_callback: Option
                     'Referer': 'https://www.youtube.com/',
                 },
                 'retries': 3,
-                'nocheckcertificate': True,  # Allow self-signed as last resort
             }
             
             # Add extractor args to bypass restrictions

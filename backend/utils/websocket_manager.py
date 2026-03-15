@@ -63,7 +63,7 @@ class ConnectionManager:
             self.active_connections[connection_type].add(websocket)
             count = len(self.active_connections[connection_type])
 
-        logger.info("Client connected to %s. Total: %s", connection_type, count)
+        logger.debug("Client connected to %s. Total: %s", connection_type, count)
 
         with self._backlog_lock:
             backlog_snapshot = list(self._backlog[connection_type])
@@ -81,7 +81,7 @@ class ConnectionManager:
             self.active_connections[connection_type].discard(websocket)
             count = len(self.active_connections[connection_type])
 
-        logger.info("Client disconnected from %s. Total: %s", connection_type, count)
+        logger.debug("Client disconnected from %s. Total: %s", connection_type, count)
 
     async def broadcast(self, message: Dict[str, Any], connection_type: str) -> None:
         """Broadcast a message to all clients of a specific type."""
@@ -212,6 +212,7 @@ class ConnectionManager:
         timestamp: Optional[str] = None,
         module: Optional[str] = None,
         stack_trace: Optional[str] = None,
+        source: Optional[str] = None,
         extra: Optional[Dict[str, Any]] = None,
     ) -> None:
         payload: Dict[str, Any] = {
@@ -226,6 +227,8 @@ class ConnectionManager:
             payload["data"]["module"] = module
         if stack_trace is not None:
             payload["data"]["stack_trace"] = stack_trace
+        if source is not None:
+            payload["data"]["source"] = source
         if extra:
             payload["data"]["extra"] = extra
 

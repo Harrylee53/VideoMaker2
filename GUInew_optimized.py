@@ -406,7 +406,7 @@ class OptimizedRedditVideoMakerGUI:
         self._load_initial_data()
 
         # Bind tab change event to update session status
-        self.notebook.bind("<<NotebookTabChanged>>", self._on_tab_changed)
+        self.notebook.bind("<<NotebookTabChanged>>", self._on_tab_changed, add="+")
 
     def _setup_gui_logging(self):
         """Attach a logging handler so internal logs show up in the GUI Logs tab."""
@@ -1381,6 +1381,21 @@ class OptimizedRedditVideoMakerGUI:
 
         self.open_results_btn = ttk.Button(btn_frame, text="Open Results Folder", command=self.open_results_folder)
         self.open_results_btn.pack(side=tk.RIGHT)
+        
+        # Parallel generation option
+        parallel_frame = ttk.Frame(control_frame)
+        parallel_frame.pack(fill=tk.X, pady=(8, 0))
+        ttk.Label(parallel_frame, text="Parallel Videos:").pack(side=tk.LEFT, padx=(0, 5))
+        self.max_parallel_var = tk.IntVar(value=1)
+        self.max_parallel_spin = ttk.Spinbox(
+            parallel_frame,
+            from_=1,
+            to=10,
+            textvariable=self.max_parallel_var,
+            width=5
+        )
+        self.max_parallel_spin.pack(side=tk.LEFT, padx=(0, 5))
+        ttk.Label(parallel_frame, text="(1 = sequential, 2+ = parallel generation)", font=("Arial", 8)).pack(side=tk.LEFT)
 
     def _setup_tts_test_controls(self, parent):
         """Setup TTS testing controls."""
@@ -4094,13 +4109,13 @@ class OptimizedRedditVideoMakerGUI:
                             continue
                         resolved = self._resolve_secret_path(token_path)
                         if resolved and resolved.exists() and resolved.stat().st_size > 0:
-                            self.root.after(0, lambda: progress_var.set(f"{label} found!"))
+                            self.root.after(0, lambda l=label: progress_var.set(f"{l} found!"))
                             time.sleep(0.5)
                             self.root.after(
                                 0,
-                                lambda: complete_connection(
+                                lambda l=label: complete_connection(
                                     True,
-                                    f"Facebook {label.lower()} is present and ready to use.",
+                                    f"Facebook {l.lower()} is present and ready to use.",
                                 ),
                             )
                             return
@@ -4533,6 +4548,7 @@ Note: Page tokens have specific expiration policies."""
                     tt_chain_token = resolved_tt.read_text(encoding="utf-8").strip() or None
             
             try:
+                # Import inside function: optional dependency for TikTok session validation
                 from uploads.credential_flows import TikTokSessionCredentialFlow
                 # Validate session by checking if we can read it and it's properly formatted
                 session_id_path = settings.get("session_id_path", "secrets/tiktok_session.txt")
@@ -5110,7 +5126,6 @@ Note: Page tokens have specific expiration policies."""
                 return
 
             try:
-                import webbrowser
                 webbrowser.open(video_path)
             except Exception as exc:  # pylint: disable=broad-except
                 self.add_log(f"Error opening video file: {exc}", level="error")
@@ -5127,7 +5142,6 @@ Note: Page tokens have specific expiration policies."""
                 return
 
             try:
-                import subprocess
                 if sys.platform == "win32":
                     subprocess.run(["explorer", "/select,", video_path])
                 elif sys.platform == "darwin":
@@ -6439,6 +6453,13 @@ Note: Page tokens have specific expiration policies."""
             voice_choice = self.config.get("settings", {}).get("tts", {}).get("voice_choice", "unknown")
             self.add_log(f"Loaded config: times_to_run={times_to_run}, voice_choice={voice_choice}", level="info")
             
+            # Load max_parallel setting into GUI control
+            try:
+                max_parallel = self.config.get("settings", {}).get("max_parallel", 1)
+                self.max_parallel_var.set(max_parallel)
+            except Exception:
+                pass  # Use default if not set
+            
         except Exception as e:
             self.add_log(f"Error reloading config before generation: {e}", level="error")
             # Don't block video generation, use existing in-memory config
@@ -7180,7 +7201,7 @@ Note: Page tokens have specific expiration policies."""
                             self.batch_size = int(msg_data.split(":")[1].strip())
                             self.progress["maximum"] = self.batch_size * 100
                             self.current_video = 0
-                            print(f"DEBUG: Batch size set to {self.batch_size}") # Debug print
+                            logger.debug(f"Batch size set to {self.batch_size}")
                             # --- NEW: Update status label ---
                             self.status_label.config(text="Status: Batch started")
                             # -----------------------------
@@ -7188,7 +7209,7 @@ Note: Page tokens have specific expiration policies."""
                             # self.process_queue.put(('progress_update', 0)) # Optional: explicit reset
                             # -----------------------------
                         except (ValueError, IndexError):
-                            print(f"DEBUG: Failed to parse BATCH_START: {msg_data}") # Debug print
+                            logger.debug(f"Failed to parse BATCH_START: {msg_data}")
                     elif "RENDER_PROGRESS:" in msg_data:
                         try:
                             prog = float(msg_data.split(":")[1].strip())
@@ -7222,10 +7243,10 @@ Note: Page tokens have specific expiration policies."""
                                 # --- NEW: Update status label with rendering info ---
                                 self.process_queue.put(('status_update', f"Rendering Video {self.current_video + 1}/{self.batch_size}"))
                                 # --------------------------------------------------
-                                print(f"DEBUG: Render progress {prog}%, total {total_prog}") # Debug print
+                                logger.debug(f"Render progress {prog}%, total {total_prog}")
                             # --- END MODIFIED ---
                         except (ValueError, IndexError):
-                            print(f"DEBUG: Failed to parse RENDER_PROGRESS: {msg_data}") # Debug print
+                            logger.debug(f"Failed to parse RENDER_PROGRESS: {msg_data}")
                     elif "VIDEO_COMPLETE:" in msg_data:
                         try:
                             # --- MODIFIED: Correct indexing logic ---
@@ -7260,13 +7281,13 @@ Note: Page tokens have specific expiration policies."""
                                     # --- NEW: Put time left update in queue ---
                                     self.process_queue.put(('time_left_update', f"Time left: {left_str} (Video {completed}/{self.batch_size})"))
                                     # ------------------------------------------
-                            print(f"DEBUG: Video {completed_index} complete") # Debug print
+                            logger.debug(f"Video {completed_index} complete")
                             # --- NEW: Update status label ---
                             # self.status_label.config(text=f"Status: Video {completed_index} complete") # Handled by progress update or time left
                             # -----------------------------
                             # --- END MODIFIED ---
                         except (ValueError, IndexError):
-                            print(f"DEBUG: Failed to parse VIDEO_COMPLETE: {msg_data}") # Debug print
+                            logger.debug(f"Failed to parse VIDEO_COMPLETE: {msg_data}")
                     # --- NEW: Handle STEP_COMPLETE messages for granular status ---
                     elif "STEP_COMPLETE:" in msg_data:
                         try:
@@ -7276,7 +7297,7 @@ Note: Page tokens have specific expiration policies."""
                             if len(parts) > 1:
                                 try:
                                     percent = int(parts[1])
-                                except:
+                                except (ValueError, IndexError):
                                     percent = None
                             # Update status label with step name
                             self.process_queue.put(('status_update', f"Completed {step_name.replace('_', ' ').title()}"))
@@ -7406,6 +7427,15 @@ Note: Page tokens have specific expiration policies."""
                 self.add_log(f"Launching video generation with config source: {config_path}", level="info")
             else:
                 self.add_log("Launching video generation with default config path", level="warning")
+            
+            # Get max_parallel setting from GUI control
+            try:
+                max_parallel = self.max_parallel_var.get()
+                if max_parallel > 1:
+                    cmd.extend(["--max-parallel", str(max_parallel)])
+                    self.add_log(f"Parallel generation enabled: {max_parallel} videos at once", level="info")
+            except Exception:
+                pass  # Use default sequential if not set
             # Post ID override logic removed.
             # The main.py script will read configuration from the provided path.
             # --- MODIFIED: Added bufsize=0 for real-time output ---
@@ -8959,18 +8989,18 @@ Note: Page tokens have specific expiration policies."""
                     if 'total_clips' in fields:
                         try:
                             total = int(fields['total_clips'])
-                        except:
+                        except (ValueError, TypeError):
                             pass
                     if 'selected' in fields and total == 0:
                         # Preflight selected count fallback
                         try:
                             total = int(fields['selected'])
-                        except:
+                        except (ValueError, TypeError, KeyError):
                             pass
                     if phase == 'added':
                         try:
                             processed = int(fields.get('processed', processed))
-                        except:
+                        except (ValueError, TypeError, KeyError):
                             pass
                     if total > 0:
                         # Update progress and ETA on main thread using helper functions
@@ -9177,7 +9207,7 @@ Note: Page tokens have specific expiration policies."""
         if mode == "dark":
             try:
                 s.theme_use('clam')
-            except:
+            except tk.TclError:
                 pass
             # Higher-contrast dark palette
             bg = "#121212"; fg = "#eaeaea"; panel = "#1f1f1f"; tab_bg = "#2a2a2a"; entry_bg = "#262626"; entry_fg = fg
@@ -9231,7 +9261,7 @@ Note: Page tokens have specific expiration policies."""
         elif mode == "light":
             try:
                 s.theme_use('default')
-            except:
+            except tk.TclError:
                 pass
             bg = "#f5f5f5"; fg = "#222222"; panel = "#ffffff"; tab_bg = "#e2e2e2"
             s.configure('.', background=bg, foreground=fg)
@@ -9276,7 +9306,7 @@ Note: Page tokens have specific expiration policies."""
             # system/default
             try:
                 s.theme_use('vista' if sys.platform == 'win32' else 'default')
-            except:
+            except tk.TclError:
                 pass
 
     def adjust_font(self, delta, reset=False):
@@ -9442,7 +9472,7 @@ Note: Page tokens have specific expiration policies."""
                         return float(size_str.replace("GB", "")) * 1024 * 1024 * 1024
                     else:
                         return float(size_str.replace("B", ""))
-                except:
+                except (ValueError, IndexError):
                     return 0
             items.sort(key=lambda x: size_to_bytes(x[1][1]), reverse=reverse)
         elif col == "age":
@@ -9461,7 +9491,7 @@ Note: Page tokens have specific expiration policies."""
                         return float(age_str.split()[0]) * 2592000
                     elif "year" in age_str:
                         return float(age_str.split()[0]) * 31536000
-                except:
+                except (ValueError, IndexError):
                     return 0
             items.sort(key=lambda x: age_to_seconds(x[1][2]), reverse=reverse)
         else:

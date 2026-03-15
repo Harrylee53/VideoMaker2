@@ -590,10 +590,69 @@ class DiagnosticsService:
 
     async def get_system_info(self) -> Dict[str, Any]:
         """Get system information."""
+        # Get RAM information
+        ram_info = {}
+        try:
+            import psutil
+            memory = psutil.virtual_memory()
+            ram_info = {
+                "total_gb": round(memory.total / (1024**3), 2),
+                "available_gb": round(memory.available / (1024**3), 2),
+                "used_gb": round(memory.used / (1024**3), 2),
+                "percentage": memory.percent
+            }
+        except ImportError:
+            ram_info = {"error": "psutil not available"}
+        
+        # Get CPU information
+        cpu_info = {}
+        try:
+            import psutil
+            cpu_info = {
+                "physical_cores": psutil.cpu_count(logical=False),
+                "total_cores": psutil.cpu_count(logical=True),
+                "max_frequency_mhz": psutil.cpu_freq().max if psutil.cpu_freq() else None,
+                "current_frequency_mhz": psutil.cpu_freq().current if psutil.cpu_freq() else None,
+                "usage_percentage": psutil.cpu_percent(interval=0.1)
+            }
+        except ImportError:
+            cpu_info = {"error": "psutil not available"}
+        
+        # Get GPU information
+        gpu_info = {}
+        try:
+            import GPUtil
+            gpus = GPUtil.getGPUs()
+            if gpus:
+                gpu_info = {
+                    "count": len(gpus),
+                    "gpus": [
+                        {
+                            "id": gpu.id,
+                            "name": gpu.name,
+                            "memory_total_mb": gpu.memoryTotal,
+                            "memory_free_mb": gpu.memoryFree,
+                            "memory_used_mb": gpu.memoryUsed,
+                            "utilization_percentage": gpu.load * 100,
+                            "temperature_celsius": gpu.temperature
+                        }
+                        for gpu in gpus
+                    ]
+                }
+            else:
+                gpu_info = {"count": 0, "gpus": []}
+        except ImportError:
+            gpu_info = {"error": "GPUtil not available"}
+        except Exception:
+            gpu_info = {"error": "GPU detection failed"}
+        
         return {
             "python_version": sys.version,
             "os": platform.system(),
             "os_version": platform.version(),
             "architecture": platform.architecture(),
             "hostname": platform.node(),
+            "ram": ram_info,
+            "cpu": cpu_info,
+            "gpu": gpu_info
         }

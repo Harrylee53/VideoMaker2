@@ -36,11 +36,12 @@ const BackgroundVideos = () => {
       setVideos(response.data);
     } catch (error) {
       console.error('Failed to fetch backgrounds:', error);
-      showToast('Error', 'Failed to load backgrounds', 'error');
+      // Use setToasts directly to avoid dependency on showToast
+      setToasts((prev) => [...prev, { id: Date.now(), title: 'Error', message: 'Failed to load backgrounds', type: 'error' }]);
     } finally {
       setLoading(false);
     }
-  }, [showToast]);
+  }, []);
 
   // Initial fetch on mount
   useEffect(() => {

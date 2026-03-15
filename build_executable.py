@@ -16,11 +16,15 @@ Notes:
 from __future__ import annotations
 
 import argparse
+import logging
 import shutil
 import subprocess
 import sys
 from pathlib import Path
 from typing import List, Optional
+
+logging.basicConfig(level=logging.INFO, format="%(levelname)s: %(message)s")
+logger = logging.getLogger(__name__)
 
 
 def _run(cmd: List[str], *, cwd: Optional[Path] = None) -> None:
@@ -42,6 +46,30 @@ def _build_frontend(frontend_dir: Path) -> None:
         _run([npm, "install"], cwd=frontend_dir)
 
     _run([npm, "run", "build"], cwd=frontend_dir)
+
+
+def _verify_executable(root: Path, exe_name: str = "VideoMaker2") -> Path:
+    exe_filename = f"{exe_name}.exe" if sys.platform == "win32" else exe_name
+    dist_dir = root / "dist"
+    exe_path = dist_dir / exe_filename
+
+    if not exe_path.exists():
+        raise RuntimeError(f"Build verification failed: executable not found at {exe_path}")
+
+    file_size = exe_path.stat().st_size
+    if file_size == 0:
+        raise RuntimeError(f"Build verification failed: executable has 0 bytes at {exe_path}")
+
+    min_reasonable_size = 1024 * 1024
+    if file_size < min_reasonable_size:
+        logger.warning(
+            f"Executable size ({file_size:,} bytes) is smaller than expected. "
+            f"This may indicate an incomplete build."
+        )
+
+    logger.info(f"Build verification successful: {exe_path}")
+    logger.info(f"Executable size: {file_size:,} bytes ({file_size / (1024 * 1024):.2f} MB)")
+    return exe_path
 
 
 def build(*, rebuild_frontend: bool, clean: bool) -> None:
@@ -70,6 +98,8 @@ def build(*, rebuild_frontend: bool, clean: bool) -> None:
 
     PyInstaller.__main__.run(args)
 
+    _verify_executable(root)
+
 
 def main(argv: Optional[List[str]] = None) -> int:
     parser = argparse.ArgumentParser(description="Build VideoMaker2 standalone executable")
@@ -88,8 +118,9 @@ def main(argv: Optional[List[str]] = None) -> int:
 
     try:
         build(rebuild_frontend=args.frontend, clean=args.clean)
+        logger.info("Build completed successfully!")
     except Exception as exc:
-        print(f"Build failed: {exc}", file=sys.stderr)
+        logger.error(f"Build failed: {exc}")
         return 1
 
     return 0

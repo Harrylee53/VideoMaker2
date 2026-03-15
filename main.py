@@ -12,6 +12,7 @@ from typing import NoReturn, Optional, List
 import re
 import threading
 import ssl
+import traceback
 import warnings
 
 # =============================================================================
@@ -36,6 +37,18 @@ except ImportError:
     print("Warning: certifi not installed. SSL verification may fail on Windows.")
     print("Install with: pip install certifi")
 
+# =============================================================================
+# PIL Compatibility Patch for Pillow 10.0.0+
+# moviepy 1.0.3 uses PIL.Image.ANTIALIAS which was removed in Pillow 10.0.0
+# This patch adds ANTIALIAS as an alias for Resampling.LANCZOS
+# =============================================================================
+try:
+    from PIL import Image
+    if not hasattr(Image, 'ANTIALIAS'):
+        Image.ANTIALIAS = Image.Resampling.LANCZOS
+except ImportError:
+    pass
+
 from config.migrate import migrate_config, check_needs_migration
 
 __VERSION__ = "3.3.0"
@@ -51,10 +64,35 @@ logger = logging.getLogger(__name__)
 from utils.debug_logger import DebugLogger
 debug_logger = DebugLogger()
 
+# Progress step percentages
+PROGRESS_SCREENSHOT = 10
+PROGRESS_COMMENT = 30
+PROGRESS_VOICE = 50
+PROGRESS_BACKGROUND = 70
+
 # Print simple welcome message instead of ASCII art
 print("Reddit Video Maker Bot")
 
-# Lazy-loaded pipeline modules
+# =============================================================================
+# LAZY-LOADED PIPELINE MODULES (Module Cache Pattern)
+# =============================================================================
+# These module-level variables implement a lazy-loading pattern for heavy
+# dependencies. This architecture is required because:
+#
+# 1. STARTUP PERFORMANCE: Importing video processing libraries (PIL, moviepy,
+#    ffmpeg, etc.) takes 2-5 seconds. By deferring these imports, the CLI
+#    can parse arguments and validate config before loading heavy modules.
+#
+# 2. OPTIONAL DEPENDENCIES: Some modules are only needed for specific features
+#    (e.g., upload workflow). Users who don't use uploads won't load those deps.
+#
+# 3. THREAD SAFETY: The _PIPELINE_IMPORT_LOCK ensures thread-safe initialization
+#    when the GUI preloads modules while CLI validates settings.
+#
+# This pattern is a deliberate trade-off: global state for significant startup
+# performance gains. The alternative (dependency injection) would require
+# restructuring the entire pipeline and GUI integration.
+# =============================================================================
 ResponseException = None
 get_subreddit_threads = None
 save_text_to_mp3 = None
@@ -67,12 +105,24 @@ make_final_video = None
 make_final_video_with_platforms = None
 BackgroundVideoDownloadError = None
 
-# Upload workflow (lazy-loaded)
 UploadWorkflow = None
 
 _PIPELINE_IMPORT_LOCK = threading.Lock()
 
-# Global state
+# =============================================================================
+# GLOBAL RUNTIME STATE
+# =============================================================================
+# These variables hold runtime state during video generation. They are used
+# for cleanup operations in shutdown(). Initialized to None to make the
+# uninitialized state explicit and catch access-before-assignment bugs.
+#
+# Note: These cannot be easily passed as parameters because shutdown() is
+# called from signal handlers and atexit callbacks where parameter passing
+# is not feasible.
+# =============================================================================
+redditid: Optional[int] = None
+reddit_object: Optional[dict] = None
+
 upload_workflow = None
 upload_worker_thread = None
 
@@ -177,6 +227,47 @@ def _initialize_upload_workflow(settings):
         return None
 
 
+_SENSITIVE_FIELDS = frozenset([
+    "tiktok_sessionid",
+    "elevenlabs_api_key", 
+    "api_key",
+    "access_token",
+    "refresh_token",
+    "client_secret",
+    "client_id",
+    "password",
+    "secret",
+])
+
+
+def _redact_sensitive_data(app_settings: dict, tts_settings: dict, reddit_settings: dict) -> dict:
+    """
+    Create a redacted copy of settings for safe error reporting.
+    
+    Recursively redacts all known sensitive field names to prevent
+    accidental exposure of API keys, tokens, and credentials in logs
+    and error reports.
+    """
+    def redact_dict(d: dict) -> dict:
+        result = {}
+        for key, value in d.items():
+            if key.lower() in _SENSITIVE_FIELDS or any(
+                sensitive in key.lower() for sensitive in ["key", "token", "secret", "password", "credential"]
+            ):
+                result[key] = "***REDACTED***"
+            elif isinstance(value, dict):
+                result[key] = redact_dict(value)
+            else:
+                result[key] = value
+        return result
+    
+    return {
+        "app": redact_dict(app_settings) if app_settings else {},
+        "tts": redact_dict(tts_settings) if tts_settings else {},
+        "reddit": redact_dict(reddit_settings) if reddit_settings else {},
+    }
+
+
 def _queue_video_uploads(
     reddit_object,
     upload_workflow,
@@ -253,19 +344,19 @@ def main(POST_ID=None, upload_workflow=None, target_platforms: Optional[List[str
     _ensure_video_dependencies_loaded()
     print("STATUS: Getting subreddit threads...")
     reddit_object = get_subreddit_threads(POST_ID)
-    print("STEP_COMPLETE: GET_THREADS 10")
+    print(f"STEP_COMPLETE: GET_THREADS {PROGRESS_SCREENSHOT}")
     redditid = id(reddit_object)
     print("STATUS: Generating TTS...")
     length, number_of_comments = save_text_to_mp3(reddit_object)
     length = math.ceil(length)
-    print("STEP_COMPLETE: TTS 30")
+    print(f"STEP_COMPLETE: TTS {PROGRESS_COMMENT}")
 
     # Get the actual number of screenshots/images created
     # This will be different in story mode due to the "End of Post" frame
     print("STATUS: Downloading screenshots...")
     actual_screenshot_count = get_screenshots_of_reddit_posts(reddit_object, number_of_comments)
     print(f"DEBUG: actual_screenshot_count = {actual_screenshot_count}")
-    print("STEP_COMPLETE: SCREENSHOTS 50")
+    print(f"STEP_COMPLETE: SCREENSHOTS {PROGRESS_VOICE}")
 
     print("STATUS: Preparing background...")
     bg_config = {
@@ -280,8 +371,8 @@ def main(POST_ID=None, upload_workflow=None, target_platforms: Optional[List[str
         print("ERROR: The background video could not be downloaded because it was not found (404). "
               "Please check the video URL or select a different background.")
         log_path = debug_logger.save_failure_log(error_msg=error_msg, exception_obj=e)
-        print(f"📝 Debug log saved to: {log_path}")
-        sys.exit(1)
+        print(f"[INFO] Debug log saved to: {log_path}")
+        raise
     try:
         download_background_audio(bg_config["audio"])
     except BackgroundVideoDownloadError as e:
@@ -291,9 +382,9 @@ def main(POST_ID=None, upload_workflow=None, target_platforms: Optional[List[str
               "Please check the audio URL or select a different background.")
         log_path = debug_logger.save_failure_log(error_msg=error_msg, exception_obj=e)
         print(f"📝 Debug log saved to: {log_path}")
-        sys.exit(1)
+        raise
     chop_background(bg_config, length, reddit_object)
-    print("STEP_COMPLETE: BACKGROUND 70")
+    print(f"STEP_COMPLETE: BACKGROUND {PROGRESS_BACKGROUND}")
 
     # Use the actual screenshot count for final video creation
     # Check if platform rendering is enabled
@@ -328,7 +419,7 @@ def main(POST_ID=None, upload_workflow=None, target_platforms: Optional[List[str
         _queue_video_uploads(reddit_object, upload_workflow, target_platforms, disable_uploads)
 
 def run_many(times, upload_workflow=None, target_platforms: Optional[List[str]] = None, 
-             disable_uploads: bool = False) -> None:
+             disable_uploads: bool = False, max_parallel: int = 1) -> None:
     """
     Run video generation multiple times.
     
@@ -337,6 +428,7 @@ def run_many(times, upload_workflow=None, target_platforms: Optional[List[str]] 
         upload_workflow: Optional UploadWorkflow instance
         target_platforms: Override target platforms for upload
         disable_uploads: Disable upload workflow
+        max_parallel: Maximum number of videos to generate in parallel (default: 1 for sequential)
     """
     try:
         from utils.subreddit import clear_session_tracking
@@ -345,6 +437,61 @@ def run_many(times, upload_workflow=None, target_platforms: Optional[List[str]] 
         pass
 
     print(f"BATCH_START: {times}")
+    
+    # For parallel execution, use ThreadPoolExecutor
+    if max_parallel > 1:
+        from concurrent.futures import ThreadPoolExecutor, as_completed
+        import threading
+        
+        # Enable parallel mode for thread-safe Rich progress
+        try:
+            from utils.console import set_parallel_mode
+            set_parallel_mode(True)
+        except ImportError:
+            pass
+        
+        # Thread-local storage for each worker
+        local_storage = threading.local()
+        
+        def run_single_video(x):
+            """Run a single video generation in a thread."""
+            thread_id = threading.current_thread().name
+            if sys.platform == "win32":
+                print(f"[Thread-{thread_id}] Starting video {x}/{times}")
+            else:
+                print_step(f"[Thread-{thread_id}] Starting video {x}/{times}")
+            
+            try:
+                main(upload_workflow=upload_workflow, target_platforms=target_platforms, 
+                     disable_uploads=disable_uploads)
+                print(f"VIDEO_COMPLETE: {x}")
+                return (x, True, None)
+            except Exception as e:
+                print_step(f"[Thread-{thread_id}] Iteration {x} failed: {e}")
+                logger.exception(f"Iteration {x} failed with traceback:")
+                log_path = debug_logger.save_failure_log(
+                    error_msg=f"Iteration {x} failed: {e}",
+                    exception_obj=e
+                )
+                print(f"📝 Debug log saved to: {log_path}")
+                return (x, False, str(e))
+        
+        # Run videos in parallel using ThreadPoolExecutor
+        with ThreadPoolExecutor(max_workers=max_parallel) as executor:
+            futures = {executor.submit(run_single_video, x): x for x in range(1, times + 1)}
+            
+            completed = 0
+            for future in as_completed(futures):
+                x, success, error = future.result()
+                completed += 1
+                if sys.platform == "win32":
+                    Popen("cls" if name == "nt" else "clear", shell=True).wait()
+                print(f"Batch Progress: {completed}/{times} videos completed")
+        
+        print("All videos completed!")
+        return
+    
+    # Original sequential execution
     for x in range(1, times + 1):
         if sys.platform == "win32":
             print(f"On the {x}{'th' if x % 10 not in [1, 2, 3] or x % 100 in [11, 12, 13] else ('st' if x % 10 == 1 else ('nd' if x % 10 == 2 else 'rd'))} iteration of {times}")
@@ -361,6 +508,7 @@ def run_many(times, upload_workflow=None, target_platforms: Optional[List[str]] 
                  disable_uploads=disable_uploads)
         except Exception as e:
             print_step(f"Iteration {x} failed: {e}")
+            logger.exception("Iteration failed with traceback:")
             log_path = debug_logger.save_failure_log(
                 error_msg=f"Iteration {x} failed: {e}",
                 exception_obj=e
@@ -392,6 +540,7 @@ if __name__ == "__main__":
     parser = argparse.ArgumentParser(description="Reddit Video Maker Bot")
     parser.add_argument("--config", default="config.toml", help="Path to config.toml or config directory")
     parser.add_argument("--times-to-run", type=int, help="Number of videos to generate")
+    parser.add_argument("--max-parallel", type=int, default=1, help="Maximum number of videos to generate in parallel (default: 1 for sequential)")
     parser.add_argument("--migrate-config", action="store_true", help="Migrate legacy config.toml to modular format")
     parser.add_argument("--no-migration-prompt", action="store_true", help="Skip migration prompt and use existing config")
     
@@ -421,7 +570,11 @@ if __name__ == "__main__":
     config_path_obj = Path(config_input)
     if not config_path_obj.is_absolute():
         config_path_obj = directory / config_path_obj
-    config_dir_obj = config_path_obj.parent / "config" if config_path_obj.suffix == ".toml" else config_path_obj
+    config_dir_obj = (
+        config_path_obj.parent / "config"
+        if config_path_obj.suffix == ".toml"
+        else config_path_obj
+    )
     
     # Handle migration flag
     if args.migrate_config:
@@ -621,7 +774,8 @@ if __name__ == "__main__":
                 Popen("cls" if name == "nt" else "clear", shell=True).wait()
         elif times_to_run and times_to_run > 1:
             run_many(times_to_run, upload_workflow=local_upload_workflow, 
-                    target_platforms=target_platforms, disable_uploads=args.disable_uploads)
+                    target_platforms=target_platforms, disable_uploads=args.disable_uploads,
+                    max_parallel=args.max_parallel)
         else:
             print("BATCH_START: 1")
             main(upload_workflow=local_upload_workflow, 
@@ -638,32 +792,27 @@ if __name__ == "__main__":
                 local_upload_workflow.stop_upload_workers()
     except KeyboardInterrupt:
         print("\nReceived interrupt signal (Ctrl+C).")
-        shutdown()
+        raise KeyboardInterrupt()
     except Exception as err:
         if ResponseException and isinstance(err, ResponseException):
             safe_print_markdown("## Invalid credentials")
             safe_print_markdown("## Please check your credentials in the config.toml file")
             shutdown()
         else:
-            # Redact sensitive information for error reporting
-            tts_settings_copy = tts_settings.copy()
-            tts_settings_copy["tiktok_sessionid"] = "REDACTED"
-            tts_settings_copy["elevenlabs_api_key"] = "REDACTED"
-            app_settings_copy = app_settings.copy()
-            app_settings_copy["tts"] = tts_settings_copy
+            redacted_config = _redact_sensitive_data(app_settings, tts_settings, reddit_settings)
             
             try:
                 print_step(
                     f"Sorry, something went wrong with this version! Try again, and feel free to report this issue at GitHub or the Discord community.\n"
                     f"Version: {__VERSION__} \n"
                     f"Error: {err} \n"
-                    f'Config: {app_settings_copy}'
+                    f'Config: {redacted_config}'
                 )
             except UnicodeEncodeError:
                 print(
                     f"Sorry, something went wrong with this version! Try again, and feel free to report this issue at GitHub or the Discord community.\n"
                     f"Version: {__VERSION__}\n"
                     f"Error: {err}\n"
-                    f"Config: {app_settings_copy}"
+                    f"Config: {redacted_config}"
                 )
             raise err

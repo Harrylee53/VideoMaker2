@@ -19,13 +19,16 @@ class LogsService:
     def __init__(self, max_buffer_size: int = 1000):
         self.log_buffer: deque[Dict[str, Any]] = deque(maxlen=max_buffer_size)
 
-    async def get_recent_logs(self, level: Optional[str] = None, limit: int = 100) -> List[Dict[str, Any]]:
+    async def get_recent_logs(self, level: Optional[str] = None, source: Optional[str] = None, limit: int = 100) -> List[Dict[str, Any]]:
         """Get recent logs from buffer."""
         logs = list(self.log_buffer)
 
         if level:
             level_upper = level.upper()
             logs = [log for log in logs if log.get("level") == level_upper]
+
+        if source:
+            logs = [log for log in logs if log.get("source") == source]
 
         return logs[-limit:]
 
@@ -59,6 +62,8 @@ class WebSocketLogHandler(logging.Handler):
             if record.exc_info:
                 stack_trace = "".join(traceback.format_exception(*record.exc_info))
 
+            source = getattr(record, "source", "application")
+
             extra: Dict[str, Any] = {}
             # Preserve structured extras when present (our middleware uses `extra={...}`)
             for key in ("method", "path", "status", "duration_ms"):
@@ -70,6 +75,7 @@ class WebSocketLogHandler(logging.Handler):
                 "message": message,
                 "timestamp": timestamp,
                 "module": record.name,
+                "source": source,
             }
             if stack_trace:
                 entry["stack_trace"] = stack_trace
@@ -83,6 +89,7 @@ class WebSocketLogHandler(logging.Handler):
                 timestamp=timestamp,
                 module=record.name,
                 stack_trace=stack_trace,
+                source=source,
                 extra=extra or None,
             )
         except Exception:

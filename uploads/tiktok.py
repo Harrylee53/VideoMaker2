@@ -3,11 +3,14 @@ TikTok API upload adapter.
 """
 
 import json
+import logging
 import time
 from pathlib import Path
 from typing import Dict, Any, Optional
 
 import requests
+
+logger = logging.getLogger(__name__)
 
 from uploads.base import BaseUploadAdapter
 from uploads.models import UploadJob, UploadStatus
@@ -90,6 +93,7 @@ class TikTokAdapter(BaseUploadAdapter):
         Returns:
             True (no-op for TikTok)
         """
+        logger.warning("TikTok token refresh is not implemented - session IDs are long-lived")
         return True
     
     def prepare_payload(self, job: UploadJob) -> Dict[str, Any]:
@@ -215,9 +219,11 @@ class TikTokAdapter(BaseUploadAdapter):
                 data = result.get("data", {})
                 video_id = data.get("share_id", "")
                 
-                # TikTok doesn't provide direct video URL immediately
-                # Video needs to be processed first
-                video_url = ""
+                username = self.config.get("username", "")
+                if username and video_id:
+                    video_url = f"https://www.tiktok.com/@{username}/video/{video_id}"
+                else:
+                    video_url = ""
                 
                 job.update_progress(
                     file_size,

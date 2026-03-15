@@ -84,8 +84,12 @@ PROGRESS_STEPS = {
     "VIDEO_COMPLETE": 100
 }
 
-SUBPROCESS_TIMEOUT = 3600  # 1 hour max
+# Timeout for video processing subprocess (1 hour)
+SUBPROCESS_TIMEOUT_SECONDS = 3600  # 60 minutes
+
 SUBPROCESS_POLL_INTERVAL = 0.1
+
+# Maximum number of videos to keep in history
 DEFAULT_MAX_HISTORY_SIZE = 500
 
 
@@ -439,19 +443,26 @@ class VideoService(BaseService):
             pass
         return None
 
-    async def _create_generation_process(self, times_to_run: int) -> asyncio.subprocess.Process:
+    async def _create_generation_process(self, times_to_run: int, max_parallel: int = 1) -> asyncio.subprocess.Process:
         """Create the video generation subprocess.
         
         Args:
             times_to_run: Number of videos to generate
+            max_parallel: Number of videos to generate in parallel
             
         Returns:
             The created subprocess
         """
-        args = ["main.py"]
+        args = ["main.py", "--no-migration-prompt"]
         if times_to_run > 1:
             args.extend(["--times-to-run", str(times_to_run)])
+        if max_parallel > 1:
+            args.extend(["--max-parallel", str(max_parallel)])
             
+        # Create environment with UTF-8 encoding to fix Unicode errors on Windows
+        env = os.environ.copy()
+        env["PYTHONIOENCODING"] = "utf-8"
+        
         logger.info(f"[VideoService] Creating subprocess: {sys.executable} {' '.join(args)}")
         
         return await asyncio.create_subprocess_exec(
@@ -459,7 +470,8 @@ class VideoService(BaseService):
             *args,
             cwd=str(import_root),
             stdout=asyncio.subprocess.PIPE,
-            stderr=asyncio.subprocess.PIPE
+            stderr=asyncio.subprocess.PIPE,
+            env=env
         )
 
     async def _monitor_stdout(self, stream: asyncio.StreamReader, job_id: str, times_to_run: int, baseline_time: float) -> None:
@@ -471,6 +483,10 @@ class VideoService(BaseService):
             times_to_run: Total number of videos
             baseline_time: Baseline time for new file detection
         """
+        # Increase buffer limit to handle large FFmpeg output lines
+        # Default limit is 64KB, increase to 1MB to handle verbose FFmpeg output
+        stream._limit = 1024 * 1024  # 1MB buffer limit
+        
         try:
             while True:
                 line = await stream.readline()
@@ -521,6 +537,9 @@ class VideoService(BaseService):
             stream: The stderr stream to monitor
             job_id: Job identifier
         """
+        # Increase buffer limit to handle large FFmpeg error output
+        stream._limit = 1024 * 1024  # 1MB buffer limit
+        
         try:
             while True:
                 line = await stream.readline()
@@ -528,6 +547,10 @@ class VideoService(BaseService):
                     break
                 line_str = line.decode('utf-8', errors='replace').strip()
                 if line_str:
+                    # Filter out common FFmpeg DTS warnings that don't affect output
+                    if 'non monotonically increasing dts' in line_str.lower():
+                        logger.warning(f"[VideoService] [{job_id}] FFmpeg DTS warning (non-critical): {line_str[:200]}...")
+                        continue
                     logger.error(f"[VideoService] [{job_id}] [main.py Error] {line_str}")
         except Exception as exc:
             logger.error(f"[VideoService] [{job_id}] Error monitoring stderr: {exc}", exc_info=True)
@@ -539,6 +562,7 @@ class VideoService(BaseService):
         times_to_run: int,
         subreddit: Optional[str] = None,
         post_id: Optional[str] = None,
+        max_parallel: int = 1,
     ) -> None:
         """Run real video generation using main.py.
 
@@ -548,11 +572,12 @@ class VideoService(BaseService):
             times_to_run: Number of videos to generate
             subreddit: Target subreddit
             post_id: Specific post ID
+            max_parallel: Number of videos to generate in parallel
         """
         start_time = time.perf_counter()
         baseline_time = time.time()  # Track files created after this time
 
-        logger.info(f"[VideoService] [{job_id}] Starting generation: subreddit={subreddit}, post_id={post_id}, times_to_run={times_to_run}")
+        logger.info(f"[VideoService] [{job_id}] Starting generation: subreddit={subreddit}, post_id={post_id}, times_to_run={times_to_run}, max_parallel={max_parallel}")
 
         process = None
         try:
@@ -566,7 +591,7 @@ class VideoService(BaseService):
                 logger.warning(f"[VideoService] [{job_id}] Invalid or missing 'settings' in config")
 
             # Start the subprocess
-            process = await self._create_generation_process(times_to_run)
+            process = await self._create_generation_process(times_to_run, max_parallel)
             logger.info(f"[VideoService] [{job_id}] Subprocess started with PID={process.pid}")
 
             # Run monitors and wait for process
@@ -619,7 +644,7 @@ class VideoService(BaseService):
                     logger.warning(f"[VideoService] [{job_id}] Error terminating process: {e}")
                     try:
                         process.kill()
-                    except:
+                    except (OSError, ProcessLookupError):
                         pass
 
             await self.emit_event(
@@ -650,7 +675,7 @@ class VideoService(BaseService):
             if process and process.returncode is None:
                 try:
                     process.terminate()
-                except:
+                except (OSError, ProcessLookupError):
                     pass
             raise
 
@@ -718,6 +743,7 @@ class VideoService(BaseService):
         subreddit: Optional[str] = None,
         post_id: Optional[str] = None,
         times_to_run: int = 1,
+        max_parallel: int = 1,
     ) -> Dict[str, Any]:
         """Trigger video generation.
 
@@ -729,11 +755,12 @@ class VideoService(BaseService):
             subreddit: Target subreddit
             post_id: Specific post ID
             times_to_run: Number of videos to generate
+            max_parallel: Number of videos to generate in parallel
             
         Returns:
             Dictionary with job information
         """
-        logger.info(f"[VideoService] generate_video() called with subreddit='{subreddit}', post_id='{post_id}', times_to_run={times_to_run}")
+        logger.info(f"[VideoService] generate_video() called with subreddit='{subreddit}', post_id='{post_id}', times_to_run={times_to_run}, max_parallel={max_parallel}")
 
         job_id = str(uuid.uuid4())
         logger.debug(f"[VideoService] Initializing generation record: job_id={job_id}, video_count={times_to_run}")
@@ -752,7 +779,8 @@ class VideoService(BaseService):
                 video_id, 
                 int(times_to_run),
                 subreddit=subreddit,
-                post_id=post_id
+                post_id=post_id,
+                max_parallel=max_parallel,
             )
         )
         self._jobs[job_id] = task
@@ -762,6 +790,7 @@ class VideoService(BaseService):
             "job_id": job_id,
             "video_id": video_id,
             "video_count": int(times_to_run),
+            "max_parallel": int(max_parallel),
             "message": "Video generation started",
         }
         logger.info(f"[VideoService] generate_video() returning: {response}")

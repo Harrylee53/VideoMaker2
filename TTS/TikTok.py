@@ -111,11 +111,11 @@ class TikTok:
         # decode data from base64 to binary
         try:
             raw_voices = data["data"]["v_str"]
-        except:
+        except (KeyError, TypeError) as e:
             print(
                 "The TikTok TTS returned an invalid response. Please try again later, and report this bug."
             )
-            raise TikTokTTSException(0, "Invalid response")
+            raise TikTokTTSException(0, f"Invalid response: {e}")
         decoded_voices = base64.b64decode(raw_voices)
 
         # write voices to specified filepath

@@ -14,6 +14,18 @@ from datetime import datetime
 from typing import Dict, List, Any, Optional
 import logging
 
+# =============================================================================
+# PIL Compatibility Patch for Pillow 10.0.0+
+# moviepy 1.0.3 uses PIL.Image.ANTIALIAS which was removed in Pillow 10.0.0
+# This patch adds ANTIALIAS as an alias for Resampling.LANCZOS
+# =============================================================================
+try:
+    from PIL import Image
+    if not hasattr(Image, 'ANTIALIAS'):
+        Image.ANTIALIAS = Image.Resampling.LANCZOS
+except ImportError:
+    pass
+
 logger = logging.getLogger(__name__)
 
 

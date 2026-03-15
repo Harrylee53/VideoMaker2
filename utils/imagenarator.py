@@ -2,8 +2,8 @@ import os
 import re
 import textwrap
 from PIL import Image, ImageDraw, ImageFont
-from rich.progress import track
 from TTS.engine_wrapper import process_text
+from utils.console import thread_safe_track as track
 from utils.fonts import getheight, getsize
 
 def draw_multiline_text(image, text, font, text_color, padding, wrap=30, transparent=False):

@@ -210,7 +210,7 @@ def test_error_handling():
         finally:
             try:
                 test_sock.close()
-            except:
+            except OSError:
                 pass
         
         # Test missing session ID in persist

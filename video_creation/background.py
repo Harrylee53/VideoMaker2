@@ -5,6 +5,18 @@ from pathlib import Path
 from random import randrange
 from typing import Any, Dict, Tuple, Union
 
+# =============================================================================
+# PIL Compatibility Patch for Pillow 10.0.0+
+# moviepy 1.0.3 uses PIL.Image.ANTIALIAS which was removed in Pillow 10.0.0
+# This patch adds ANTIALIAS as an alias for Resampling.LANCZOS
+# =============================================================================
+try:
+    from PIL import Image
+    if not hasattr(Image, 'ANTIALIAS'):
+        Image.ANTIALIAS = Image.Resampling.LANCZOS
+except ImportError:
+    pass
+
 import yt_dlp
 from moviepy.editor import AudioFileClip, VideoFileClip
 from moviepy.video.io.ffmpeg_tools import ffmpeg_extract_subclip
@@ -125,7 +137,10 @@ def download_background_video(background_config: Union[Dict[str, Any], Tuple[str
     ydl_opts = {
         "outtmpl": f"./assets/backgrounds/video/{credit}-{filename}",
         "quiet": app_settings.get("theme") == "debug",
-        "format": "bestvideo",
+        # Robust format selection with fallbacks:
+        # 1. Try best video + best audio (separate streams, merged)
+        # 2. Fall back to best combined format if separate streams not available
+        "format": "bestvideo[ext=mp4]+bestaudio[ext=m4a]/bestvideo+bestaudio/best[ext=mp4]/best",
         "continuedl": False,
         "no_warnings": True,
         # Use certifi for SSL certificate verification
@@ -306,16 +321,41 @@ def chop_background(background_config: Dict[str, Tuple], video_length: int, redd
     else:
         text = "Finding a spot in the backgrounds audio to chop..." + ("" if tts_config.get("no_emojis", False) else "\u2702\ufe0f")
         print_step(text)
-        audio_choice = f"{background_config['audio'][2]}-{background_config['audio'][1]}"
+        # Support both dict and tuple formats for audio config
+        audio_config = background_config['audio']
+        if isinstance(audio_config, dict):
+            audio_credit = audio_config.get('credit', '')
+            audio_filename = audio_config.get('filename', '')
+        else:
+            # Tuple/list format: [url, filename, credit]
+            audio_credit = audio_config[2]
+            audio_filename = audio_config[1]
+        audio_choice = f"{audio_credit}-{audio_filename}"
         background_audio = AudioFileClip(f"assets/backgrounds/audio/{audio_choice}")
         start_time_audio, end_time_audio = get_start_and_end_times(
             video_length, background_audio.duration
         )
         background_audio = background_audio.subclip(start_time_audio, end_time_audio)
-        background_audio.write_audiofile(f"assets/temp/{id}/background.mp3")
+        # Write audio with proper encoding to avoid DTS errors
+        background_audio.write_audiofile(
+            f"assets/temp/{id}/background.mp3",
+            codec="libmp3lame",
+            bitrate="192k",
+            verbose=False,
+            logger=None
+        )
 
     print_step("Finding a spot in the backgrounds video to chop...\u2702\ufe0f")
-    video_choice = f"{background_config['video'][2]}-{background_config['video'][1]}"
+    # Support both dict and tuple formats for video config
+    video_config = background_config['video']
+    if isinstance(video_config, dict):
+        video_credit = video_config.get('credit', '')
+        video_filename = video_config.get('filename', '')
+    else:
+        # Tuple format: (url, filename, credit, position)
+        video_credit = video_config[2]
+        video_filename = video_config[1]
+    video_choice = f"{video_credit}-{video_filename}"
     video_path = f"assets/backgrounds/video/{video_choice}"
 
     # Validate background video file before processing
@@ -371,7 +411,7 @@ def chop_background(background_config: Dict[str, Tuple], video_length: int, redd
                 )
                 print_substep("Background video chopped successfully via FFmpeg!", style="bold green")
                 background_video.close()
-                return background_config["video"][2]
+                return video_credit
 
             except (OSError, IOError, ValueError) as e:
                 extraction_attempts += 1
@@ -420,10 +460,10 @@ def chop_background(background_config: Dict[str, Tuple], video_length: int, redd
         # Ensure video clip is properly closed
         try:
             background_video.close()
-        except:
+        except Exception:
             pass
 
-    return background_config["video"][2]
+    return video_credit
 
 
 # Create a tuple for downloads background (background_audio_options, background_video_options)

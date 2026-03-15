@@ -49,10 +49,12 @@ export const deleteVideo = (id) => client.delete(`/videos/${id}`).catch(err => {
 
 export const generateVideo = (id, options) => client.post(`/videos/${id}/generate`, options).catch(err => { logError('generateVideo', err); throw err; });
 
-export const startVideoGeneration = ({ subreddit, post_id } = {}) => {
+export const startVideoGeneration = ({ subreddit, post_id, video_count, max_parallel } = {}) => {
   return client.post('/videos/generate', {
     subreddit,
     post_id: post_id || null,
+    video_count: video_count || null,
+    max_parallel: max_parallel || null,
   }).catch(err => { logError('startVideoGeneration', err); throw err; });
 };
 

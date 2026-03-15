@@ -17,8 +17,8 @@ toml==0.10.2                    # TOML config file parsing (legacy config)
 tomlkit==0.12.5                 # TOML with comment preservation (modular config)
 
 # Reddit API
-praw==7.7.1                     # Python Reddit API Wrapper
-prawcore==2.3.0                 # Core Reddit API functionality (error handling)
+praw==7.8.1                     # Python Reddit API Wrapper
+prawcore>=2.3.1                 # Core Reddit API functionality (error handling)
 
 # Video & Image Processing - Core for Video Generation
 moviepy==1.0.3                  # Video composition and editing
@@ -47,6 +47,12 @@ tqdm==4.67.1                    # Progress bars for long operations
 google-api-python-client==2.108.0    # Google API client library (YouTube uploads)
 google-auth-oauthlib==1.2.0          # OAuth2 authentication for Google APIs
 google-auth-httplib2==0.2.0          # httplib2 authentication plugin
+
+# ============================================================================
+# SYSTEM MONITORING - For resource detection and auto-parallel calculation
+# ============================================================================
+psutil==5.9.8                  # System and process utilities (CPU, memory, disk, network)
+GPUtil==1.4.0                  # GPU monitoring utilities
 
 # ============================================================================
 # TEXT-TO-SPEECH (TTS) ENGINES - At least one is required for audio narration

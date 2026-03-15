@@ -1,14 +1,85 @@
 import sys
 import re
+import threading
 from rich.console import Console
 from rich.markdown import Markdown
 from rich.padding import Padding
 from rich.panel import Panel
 from rich.columns import Columns
 from rich.text import Text
+from rich.progress import Progress, track
 from utils import settings
 
+# Create a console instance for rich output with default settings
 console = Console()
+
+# Thread-safe progress bar manager
+_progress_lock = threading.Lock()
+_shared_progress = None
+# Flag to indicate parallel execution mode
+_parallel_mode = False
+
+def set_parallel_mode(enabled: bool):
+    """Set parallel mode flag for thread-safe progress bars."""
+    global _parallel_mode
+    _parallel_mode = enabled
+
+def get_thread_safe_progress():
+    """Get or create a thread-safe Progress instance for parallel execution."""
+    global _shared_progress
+    with _progress_lock:
+        if _shared_progress is None:
+            _shared_progress = Progress(
+                console=console,
+                transient=True,
+                auto_refresh=True,
+            )
+        return _shared_progress
+
+def thread_safe_track(iterable, description=None, **kwargs):
+    """
+    Thread-safe wrapper for rich.progress.track.
+    
+    When running in parallel mode (multiple threads), this function
+    uses simple iteration to avoid Rich Live display conflicts.
+    The parallel mode can be set explicitly via set_parallel_mode() or
+    detected automatically based on thread count.
+    """
+    # Check if parallel mode is explicitly set
+    if _parallel_mode:
+        # Explicit parallel mode - use simple iteration
+        if description:
+            print(f"[{description}]")
+        for item in iterable:
+            yield item
+    elif threading.current_thread().name != 'MainThread':
+        # We're in a worker thread - use simple iteration to avoid Rich conflicts
+        if description:
+            print(f"[{description}]")
+        for item in iterable:
+            yield item
+    else:
+        # Single-threaded mode - use normal track
+        for item in track(iterable, description=description, **kwargs):
+            yield item
+
+# Alias for convenience
+thread_safe_track = thread_safe_track
+
+def _safe_type_convert(user_input: str, check_type):
+    """Safely convert user input to the specified type without using eval()."""
+    if check_type == bool:
+        if user_input.lower() in ('true', 'yes', '1', 'y'):
+            return True
+        elif user_input.lower() in ('false', 'no', '0', 'n'):
+            return False
+        raise ValueError(f"Cannot convert '{user_input}' to bool")
+    elif check_type in (int, float):
+        return check_type(user_input)
+    elif check_type == str:
+        return user_input
+    else:
+        raise ValueError(f"Unsupported type: {check_type}")
 
 def _clean_text(text: str) -> str:
     """Helper function to clean emoji shortcodes and Unicode emojis from text."""
@@ -128,9 +199,8 @@ def handle_input(
         user_input = input("").strip()
         if check_type is not False:
             try:
-                isinstance(eval(user_input), check_type)
-                return check_type(user_input)
-            except:
+                return _safe_type_convert(user_input, check_type)
+            except (ValueError, TypeError):
                 console.print(
                     "[red bold]"
                     + err_message

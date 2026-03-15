@@ -16,6 +16,7 @@ from __future__ import annotations
 import logging
 import os
 import sys
+import threading
 from datetime import datetime
 from pathlib import Path
 from typing import Any, Dict, List
@@ -27,15 +28,6 @@ project_root = app_root()
 sys.path.insert(0, str(project_root))
 
 logger = logging.getLogger("backend.config_service")
-
-# Import services for background options
-from backend.services.background_service import BackgroundService
-from backend.services.music_service import MusicService
-
-# Lazy initialization placeholders - will be instantiated on first access
-_background_service = None
-_music_service = None
-
 
 UPLOAD_PLATFORM_DEFAULTS: Dict[str, Dict[str, Any]] = {
     "youtube": {
@@ -143,16 +135,18 @@ class ConfigService:
     """Service for configuration management."""
 
     _instance = None
-    _lock = None
+    _lock = threading.Lock()
 
     def __new__(cls, background_service=None, music_service=None):
         """
         Singleton pattern to ensure only one ConfigService instance exists.
         This prevents multiple stateful config instances and helps avoid circular imports.
+        Uses double-checked locking for thread safety.
         """
         if cls._instance is None:
-            cls._instance = super(ConfigService, cls).__new__(cls)
-            cls._lock = None  # Initialize lock for thread safety if needed
+            with cls._lock:
+                if cls._instance is None:
+                    cls._instance = super(ConfigService, cls).__new__(cls)
         return cls._instance
 
     def __init__(self, background_service=None, music_service=None):
@@ -194,12 +188,14 @@ class ConfigService:
     def _get_background_service(self):
         """Lazy initialization for background service."""
         if self._background_service is None:
+            from backend.services.background_service import BackgroundService
             self._background_service = BackgroundService()
         return self._background_service
 
     def _get_music_service(self):
         """Lazy initialization for music service."""
         if self._music_service is None:
+            from backend.services.music_service import MusicService
             self._music_service = MusicService()
         return self._music_service
 

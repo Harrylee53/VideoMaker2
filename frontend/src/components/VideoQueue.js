@@ -5,12 +5,17 @@ import { formatDurationMs } from '../utils/formatTime';
 const VideoQueue = ({ videos = [], totalCount = 0, completedCount = 0, elapsedMs = 0, etaMs = null }) => {
   const [expanded, setExpanded] = useState(false);
 
+  // For grid layout, we'll show more items when expanded
+  const videosPerRow = 3;
   const visibleVideos = useMemo(() => {
     if (expanded) return videos;
-    return videos.slice(0, 3);
+    // Show first row when not expanded
+    return videos.slice(0, videosPerRow);
   }, [expanded, videos]);
 
   const hiddenCount = Math.max(0, videos.length - visibleVideos.length);
+  const totalRows = Math.ceil(videos.length / videosPerRow);
+  const visibleRows = Math.ceil(visibleVideos.length / videosPerRow);
 
   return (
     <div className="card" style={{ marginTop: '16px' }}>
@@ -30,7 +35,7 @@ const VideoQueue = ({ videos = [], totalCount = 0, completedCount = 0, elapsedMs
         </div>
       </div>
 
-      <div className="video-queue-list">
+      <div className="video-queue-grid">
         {visibleVideos.map((video) => (
           <VideoQueueItem
             key={video.index}
@@ -44,17 +49,19 @@ const VideoQueue = ({ videos = [], totalCount = 0, completedCount = 0, elapsedMs
         ))}
 
         {hiddenCount > 0 && (
-          <button
-            className="video-queue-expand"
-            type="button"
-            onClick={() => setExpanded((prev) => !prev)}
-          >
-            {expanded ? `Hide ${hiddenCount} videos` : `Show ${hiddenCount} more videos…`}
-          </button>
+          <div className="video-queue-grid-footer" style={{ textAlign: 'center', marginTop: '12px' }}>
+            <button
+              className="btn btn-secondary"
+              type="button"
+              onClick={() => setExpanded((prev) => !prev)}
+            >
+              {expanded ? `Hide ${hiddenCount} videos` : `Show ${hiddenCount} more videos…`}
+            </button>
+          </div>
         )}
 
         {videos.length === 0 && (
-          <div className="text-secondary" style={{ padding: '16px 0' }}>
+          <div className="text-secondary" style={{ padding: '24px 0', textAlign: 'center' }}>
             No generation in progress.
           </div>
         )}

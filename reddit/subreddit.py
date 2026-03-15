@@ -1,5 +1,9 @@
+import getpass
+import logging
 import re
 import threading
+
+logger = logging.getLogger(__name__)
 
 import praw
 from praw.models import MoreComments
@@ -33,7 +37,7 @@ def get_subreddit_threads(POST_ID: str):
 
     if reddit_creds.get("2fa"):
         print("\nEnter your two-factor authentication code from your authenticator app.\n")
-        code = input("> ")
+        code = getpass.getpass("> ")
         print()
         pw = reddit_creds.get("password")
         passkey = f"{pw}:{code}"
@@ -54,8 +58,9 @@ def get_subreddit_threads(POST_ID: str):
     except ResponseException as e:
         if e.response.status_code == 401:
             print("Invalid credentials - please check them in config.toml")
-    except:
-        print("Something went wrong...")
+    except Exception as e:
+        logger.error(f"Failed to authenticate with Reddit: {e}")
+        raise
 
     # Ask user for subreddit input
     print_step("Getting subreddit threads...")

@@ -24,9 +24,10 @@ logger = logging.getLogger("backend.upload_service")
 class UploadService:
     """Service for upload queue management."""
 
-    def __init__(self) -> None:
+    def __init__(self, video_service: Optional[Any] = None) -> None:
         self._workflow: Any = None
         self._ws_callback_registered = False
+        self._video_service = video_service
 
     def _ensure_workflow(self) -> Any:
         """Lazy initialize UploadWorkflow."""
@@ -177,8 +178,10 @@ class UploadService:
             # For simplicity, we'll re-implement the logic here or assume video_id
             # contains enough info (subreddit:filename).
             
-            from backend.services.video_service import VideoService
-            video_service = VideoService()
+            if self._video_service is None:
+                from backend.services.video_service import VideoService
+                self._video_service = VideoService()
+            video_service = self._video_service
             video = await video_service.get_video(video_id)
             
             if not video:

@@ -18,7 +18,7 @@ def ffmpeg_install_windows():
             os.remove(ffmpeg_zip_filename)
 
         # Download FFmpeg
-        r = requests.get(ffmpeg_url)
+        r = requests.get(ffmpeg_url, verify=True)
         with open(ffmpeg_zip_filename, "wb") as f:
             f.write(r.content)
 

@@ -69,6 +69,8 @@ async def get_video_file(subreddit: str, filename: str):
         
         video_path = results_dir / subreddit / filename
         
+        video_path = video_path.resolve()
+        
         if not video_path.exists():
             raise HTTPException(status_code=404, detail="Video not found")
         
@@ -76,7 +78,9 @@ async def get_video_file(subreddit: str, filename: str):
             raise HTTPException(status_code=400, detail="Path is not a file")
         
         # Validate that the path is within the results directory for security
-        if not str(video_path).startswith(str(results_dir)):
+        try:
+            video_path.relative_to(results_dir)
+        except ValueError:
             raise HTTPException(status_code=403, detail="Access denied")
         
         return FileResponse(
@@ -114,10 +118,16 @@ async def get_video_metadata(subreddit: str, filename: str) -> Dict[str, object]
         if override:
             results_dir = Path(override).expanduser().resolve()
         
-        video_path = results_dir / subreddit / filename
+        video_path = (results_dir / subreddit / filename).resolve()
         
         if not video_path.exists():
             raise HTTPException(status_code=404, detail="Video not found")
+        
+        # Validate that the path is within the results directory for security
+        try:
+            video_path.relative_to(results_dir)
+        except ValueError:
+            raise HTTPException(status_code=403, detail="Access denied")
         
         metadata = extract_video_metadata(video_path)
         if not metadata:

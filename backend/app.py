@@ -21,9 +21,11 @@ logger = logging.getLogger("backend.app")
 
 try:
     from fastapi import APIRouter, FastAPI, HTTPException, Request
+    from fastapi.exceptions import RequestValidationError
     from fastapi.middleware.cors import CORSMiddleware
     from fastapi.responses import JSONResponse, Response
     from fastapi.staticfiles import StaticFiles
+    from pydantic import ValidationError
 
     _FASTAPI_AVAILABLE = True
 except ImportError:  # pragma: no cover
@@ -53,6 +55,14 @@ def create_app() -> Any:
         openapi_url="/openapi.json",
     )
 
+    @app.exception_handler(RequestValidationError)
+    async def validation_exception_handler(request: Request, exc: RequestValidationError):
+        logger.warning(f"Validation error: {exc.errors()}")
+        return JSONResponse(
+            status_code=422,
+            content={"error": "validation_error", "details": exc.errors()},
+        )
+
     frontend_url = os.getenv("FRONTEND_URL", "http://localhost:3000")
 
     app.add_middleware(
@@ -75,11 +85,13 @@ def create_app() -> Any:
             if response is not None:
                 status_code = response.status_code
                 logger.info(
-                    f"Request: {request.method} {request.url.path} - Status: {status_code} - Duration: {duration_ms:.2f}ms"
+                    f"Request: {request.method} {request.url.path} - Status: {status_code} - Duration: {duration_ms:.2f}ms",
+                    extra={"source": "http", "method": request.method, "path": request.url.path, "status": status_code, "duration_ms": duration_ms}
                 )
             else:
                 logger.info(
-                    f"Request: {request.method} {request.url.path} - Status: error - Duration: {duration_ms:.2f}ms"
+                    f"Request: {request.method} {request.url.path} - Status: error - Duration: {duration_ms:.2f}ms",
+                    extra={"source": "http", "method": request.method, "path": request.url.path, "status": "error", "duration_ms": duration_ms}
                 )
 
     @app.exception_handler(Exception)
@@ -87,7 +99,7 @@ def create_app() -> Any:
         logger.exception("Unhandled exception", exc_info=exc)
         return JSONResponse(
             status_code=500,
-            content={"error": "internal_server_error", "detail": str(exc)},
+            content={"error": "internal_server_error", "message": "An unexpected error occurred"},
         )
 
     @app.get("/api/health")
@@ -143,32 +155,34 @@ def create_app() -> Any:
     from backend.utils.runtime import resolve_backend_static_dir, resolve_frontend_dir
 
     class SPAStaticFiles(StaticFiles):
+        """Custom StaticFiles that serves index.html for any SPA route."""
+
         async def get_response(self, path: str, scope):  # type: ignore[override]
+            # First try to serve the requested file normally
             try:
                 response = await super().get_response(path, scope)
-                if response.status_code == 404:
-                    raise HTTPException(status_code=404)
-            except HTTPException as exc:
-                if exc.status_code != 404:
-                    raise
+                # If file exists and is not 404, return it
+                if response.status_code != 404:
+                    return response
+            except HTTPException:
+                pass  # Continue to fallback
+            except FileNotFoundError:
+                pass  # Continue to fallback
 
-                # Try with static/ prefix if not already present
-                if not path.startswith("static/"):
-                    try:
-                        static_path = f"static/{path}"
-                        return await super().get_response(static_path, scope)
-                    except HTTPException as static_exc:
-                        if static_exc.status_code != 404:
-                            raise
+            # For all other routes (including results-viewer, generate, etc.), serve index.html for SPA
+            index_path = self.directory / "index.html" if self.directory else None
+            if index_path and index_path.exists():
+                from fastapi.responses import FileResponse
+                return FileResponse(
+                    str(index_path),
+                    status_code=200,
+                    media_type="text/html",
+                    headers={"Cache-Control": "no-cache"}
+                )
 
-                # Fallback to index.html for SPA routing
-                index = Path(self.directory) / "index.html"
-                if index.exists():
-                    return await super().get_response("index.html", scope)
-                
-                raise exc
-
-            return response
+            # No index.html found - return plain text 404
+            from fastapi.responses import PlainTextResponse
+            return PlainTextResponse("Not Found", status_code=404, media_type="text/plain")
 
     backend_static_dir = resolve_backend_static_dir()
     frontend_dir = resolve_frontend_dir()
@@ -206,7 +220,21 @@ def create_app() -> Any:
             name="static",
         )
 
+    # Mount frontend SPA first (at "/") to handle all routes
+    # SPAStaticFiles will serve index.html for any path that isn't a file
+    if frontend_dir is not None:
+        logger.info(f"Mounting frontend SPA from: {frontend_dir}")
+        app.mount(
+            "/",
+            SPAStaticFiles(directory=str(frontend_dir), html=True),
+            name="frontend",
+        )
+    else:
+        logger.warning("No frontend directory found - frontend will not be available")
+
     # Mount results directory to serve generated videos
+    # This must be AFTER frontend mount so it can serve video files
+    # but not interfere with SPA routes like /results-viewer
     results_dir = os.getenv("VIDEOMAKER2_RESULTS_DIR")
     if results_dir:
         results_path = Path(results_dir).expanduser().resolve()
@@ -229,13 +257,6 @@ def create_app() -> Any:
         logger.error(f"Failed to mount results directory: {exc}")
         # Continue without mounting - graceful degradation
 
-    if frontend_dir is not None:
-        app.mount(
-            "/",
-            SPAStaticFiles(directory=str(frontend_dir), html=True),
-            name="frontend",
-        )
-
     from backend.services.config_service import ConfigService
     from backend.services.diagnostics_service import DiagnosticsService
     from backend.services.logs_service import LogsService, WebSocketLogHandler
@@ -256,7 +277,7 @@ def create_app() -> Any:
     # Create services with dependency injection to share the single config instance
     app.state.config_service = config_service
     app.state.video_service = VideoService(config_service=config_service)
-    app.state.upload_service = UploadService()
+    app.state.upload_service = UploadService(video_service=app.state.video_service)
     app.state.upload_history_service = UploadHistoryService(config_service=config_service)
     app.state.diagnostics_service = DiagnosticsService()
     app.state.background_service = BackgroundService(config_service=config_service)

@@ -9,15 +9,26 @@ from typing import Tuple, List
 from dataclasses import dataclass
 import sys  # Added import for sys
 
+# =============================================================================
+# PIL Compatibility Patch for Pillow 10.0.0+
+# moviepy 1.0.3 uses PIL.Image.ANTIALIAS which was removed in Pillow 10.0.0
+# This patch adds ANTIALIAS as an alias for Resampling.LANCZOS
+# =============================================================================
+try:
+    from PIL import Image
+    if not hasattr(Image, 'ANTIALIAS'):
+        Image.ANTIALIAS = Image.Resampling.LANCZOS
+except ImportError:
+    pass
+
 import numpy as np
 import translators
 from moviepy.audio.AudioClip import AudioClip
 from moviepy.audio.fx.volumex import volumex
 from moviepy.editor import AudioFileClip
-from rich.progress import track
 
 from utils import settings
-from utils.console import print_step, print_substep
+from utils.console import thread_safe_track as track, print_step, print_substep
 from utils.voice import sanitize_text
 
 DEFAULT_MAX_LENGTH: int = 50  # Video length variable, edit this on your own risk.
@@ -163,7 +174,7 @@ class TTSEngine:
                 if os.path.exists(filepath):
                     try:
                         os.unlink(filepath)
-                    except:
+                    except OSError:
                         pass
                 
                 if attempt < retry_attempts - 1:
@@ -370,14 +381,15 @@ class TTSEngine:
                     for attempt in range(max_retries):
                         try:
                             if attempt == 0:
-                                # First attempt with default copy codec
-                                cmd = f'ffmpeg -nostdin -f concat -y -hide_banner -loglevel error -safe 0 -i "{list_file}" -c copy "{output_mp3}"'
+                                # First attempt: normalize audio format to prevent DTS issues
+                                # Use aformat filter to ensure consistent sample format, rate, and channels
+                                cmd = f'ffmpeg -nostdin -f concat -y -hide_banner -loglevel error -safe 0 -i "{list_file}" -af "aformat=sample_fmts=s16:sample_rates=44100:channel_layouts=stereo" -c:a libmp3lame -b:a 192k "{output_mp3}"'
                             elif attempt == 1:
-                                # Second attempt with DTS error handling
-                                cmd = f'ffmpeg -nostdin -f concat -y -hide_banner -loglevel error -safe 0 -fflags +discardcorrupt -avoid_negative_ts make_zero -i "{list_file}" -c copy "{output_mp3}"'
+                                # Second attempt with DTS error handling flags
+                                cmd = f'ffmpeg -nostdin -f concat -y -hide_banner -loglevel error -safe 0 -fflags +discardcorrupt+igndts -avoid_negative_ts make_zero -i "{list_file}" -af "aformat=sample_fmts=s16:sample_rates=44100:channel_layouts=stereo" -c:a libmp3lame -b:a 192k "{output_mp3}"'
                             else:
-                                # Third attempt with re-encoding
-                                cmd = f'ffmpeg -nostdin -f concat -y -hide_banner -loglevel error -safe 0 -i "{list_file}" -c:a aac -b:a 192k "{output_mp3}"'
+                                # Third attempt with re-encoding to AAC (more robust)
+                                cmd = f'ffmpeg -nostdin -f concat -y -hide_banner -loglevel error -safe 0 -fflags +discardcorrupt+igndts -avoid_negative_ts make_zero -i "{list_file}" -af "aformat=sample_fmts=s16:sample_rates=44100:channel_layouts=stereo" -c:a aac -b:a 192k "{output_mp3}"'
 
                             self.safe_print(f"FFmpeg concatenation (attempt {attempt + 1}/{max_retries}): {output_mp3}")
                             result = os.system(cmd)

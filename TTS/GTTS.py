@@ -93,14 +93,21 @@ class GoogleTranslate:
             print_substep(f"Text too long for TTS, truncating: {text[:50]}...")
             text = text[:self.max_chars]
         
-        tts = gTTS(
-            text=text,
-            lang=lang,
-            tld=lang.split('-')[1].lower() if '-' in lang else "us",
-            slow=False,
-        )
-        tts.save(filepath)
-        return MP3(filepath).info.length
+        try:
+            tts = gTTS(
+                text=text,
+                lang=lang,
+                tld=lang.split('-')[1].lower() if '-' in lang else "us",
+                slow=False,
+            )
+            tts.save(filepath)
+        except Exception as e:
+            raise Exception(f"Failed to create/save TTS: {e}")
+
+        try:
+            return MP3(filepath).info.length
+        except Exception as e:
+            raise Exception(f"Failed to read audio file: {e}")
 
     def randomvoice(self):
         return random.choice(self.voices)

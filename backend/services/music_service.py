@@ -23,6 +23,49 @@ class MusicService(BaseService):
         # Set up logger
         self.logger = logging.getLogger(__name__)
 
+    async def _get_file_info(self, file_path: Path) -> tuple[Optional[int], bool]:
+        """
+        Get file size and download status for a file.
+        
+        Args:
+            file_path: Path to the file
+            
+        Returns:
+            Tuple of (file_size in bytes or None, downloaded boolean)
+        """
+        loop = asyncio.get_event_loop()
+        try:
+            file_stat = await loop.run_in_executor(None, file_path.stat)
+            return file_stat.st_size, True
+        except (FileNotFoundError, PermissionError, OSError):
+            return None, False
+
+    async def _get_audio_duration_cached(self, file_path: Path) -> Optional[str]:
+        """
+        Get audio duration with caching to avoid repeated ffprobe calls.
+        
+        Args:
+            file_path: Path to the audio file
+            
+        Returns:
+            Duration string (e.g., "3:45") or "unknown" on error, None if file doesn't exist
+        """
+        cache_key = str(file_path)
+        if cache_key in self._duration_cache:
+            return self._duration_cache[cache_key]
+        
+        loop = asyncio.get_event_loop()
+        try:
+            duration_seconds = await loop.run_in_executor(None, get_audio_duration, str(file_path))
+            duration_str = format_duration(duration_seconds)
+            self._duration_cache[cache_key] = duration_str
+            return duration_str
+        except Exception as e:
+            self.logger.error(
+                f"Failed to get duration for audio file {file_path}: {type(e).__name__}: {e}"
+            )
+            return "unknown"
+
     def _load_audios_raw(self) -> Dict[str, List[Any]]:
         if not self.background_audios_path.exists():
             return {}
@@ -92,7 +135,6 @@ class MusicService(BaseService):
     async def list_background_audios(self) -> List[BackgroundAudio]:
         raw = await asyncio.to_thread(self._load_audios_raw)
         audios = []
-        loop = asyncio.get_event_loop()
         
         for key, data in raw.items():
             if key == "__comment":
@@ -102,41 +144,12 @@ class MusicService(BaseService):
                 filename = data[1]
                 credit = data[2]
                 
-                # Check if file exists in assets/backgrounds
                 file_path = self.assets_dir / filename
+                file_size, downloaded = await self._get_file_info(file_path)
                 
-                # Get file size safely using executor to avoid blocking I/O
-                file_size = None
-                downloaded = False
-                try:
-                    file_stat = await loop.run_in_executor(None, file_path.stat)
-                    file_size = file_stat.st_size
-                    downloaded = True
-                except (FileNotFoundError, PermissionError, OSError):
-                    # File doesn't exist or permission denied - treat as not downloaded
-                    file_size = None
-                    downloaded = False
-                
-                # Get actual duration using ffprobe if downloaded
                 duration_str = None
                 if downloaded:
-                    cache_key = str(file_path)
-                    if cache_key in self._duration_cache:
-                        duration_str = self._duration_cache[cache_key]
-                    else:
-                        try:
-                            # Run get_audio_duration in executor to avoid blocking I/O
-                            duration_seconds = await loop.run_in_executor(None, get_audio_duration, str(file_path))
-                            duration_str = format_duration(duration_seconds)
-                            # Only cache successful duration retrieval
-                            self._duration_cache[cache_key] = duration_str
-                        except Exception as e:
-                            # Log error with file_path and exception details
-                            self.logger.error(
-                                f"Failed to get duration for audio file {file_path}: {type(e).__name__}: {e}"
-                            )
-                            # Set safe fallback value but don't cache it
-                            duration_str = "unknown"
+                    duration_str = await self._get_audio_duration_cached(file_path)
                 
                 audios.append(BackgroundAudio(
                     key=key,
@@ -163,40 +176,11 @@ class MusicService(BaseService):
         credit = data[2]
         
         file_path = self.assets_dir / filename
-        loop = asyncio.get_event_loop()
+        file_size, downloaded = await self._get_file_info(file_path)
         
-        # Get file size safely using executor to avoid blocking I/O
-        file_size = None
-        downloaded = False
-        try:
-            file_stat = await loop.run_in_executor(None, file_path.stat)
-            file_size = file_stat.st_size
-            downloaded = True
-        except (FileNotFoundError, PermissionError, OSError):
-            # File doesn't exist or permission denied - treat as not downloaded
-            file_size = None
-            downloaded = False
-        
-        # Get actual duration using ffprobe if downloaded
         duration_str = None
         if downloaded:
-            cache_key = str(file_path)
-            if cache_key in self._duration_cache:
-                duration_str = self._duration_cache[cache_key]
-            else:
-                try:
-                    # Run get_audio_duration in executor to avoid blocking I/O
-                    duration_seconds = await loop.run_in_executor(None, get_audio_duration, str(file_path))
-                    duration_str = format_duration(duration_seconds)
-                    # Only cache successful duration retrieval
-                    self._duration_cache[cache_key] = duration_str
-                except Exception as e:
-                    # Log error with file_path and exception details
-                    self.logger.error(
-                        f"Failed to get duration for audio file {file_path}: {type(e).__name__}: {e}"
-                    )
-                    # Set safe fallback value but don't cache it
-                    duration_str = "unknown"
+            duration_str = await self._get_audio_duration_cached(file_path)
         
         return BackgroundAudio(
             key=key,
@@ -233,24 +217,11 @@ class MusicService(BaseService):
         filename = audio_in.filename or f"{audio_in.key}.mp3"
         raw[audio_in.key] = [audio_in.youtube_url, filename, audio_in.credit]
         
-        # Handle save failure
         if not self._save_audios_raw(raw):
             raise RuntimeError(f"Failed to save background audio {audio_in.key}")
         
         file_path = self.assets_dir / filename
-        loop = asyncio.get_event_loop()
-        
-        # Get file size safely using executor to avoid blocking I/O
-        file_size = None
-        downloaded = False
-        try:
-            file_stat = await loop.run_in_executor(None, file_path.stat)
-            file_size = file_stat.st_size
-            downloaded = True
-        except (FileNotFoundError, PermissionError, OSError):
-            # File doesn't exist or permission denied - treat as not downloaded
-            file_size = None
-            downloaded = False
+        file_size, downloaded = await self._get_file_info(file_path)
         
         return BackgroundAudio(
             key=audio_in.key,
@@ -276,27 +247,13 @@ class MusicService(BaseService):
         
         raw[key] = current
         
-        # Handle save failure
         if not self._save_audios_raw(raw):
             raise RuntimeError(f"Failed to update background audio {key}")
         
         filename = current[1]
         file_path = self.assets_dir / filename
-        loop = asyncio.get_event_loop()
+        file_size, downloaded = await self._get_file_info(file_path)
         
-        # Get file size safely using executor to avoid blocking I/O
-        file_size = None
-        downloaded = False
-        try:
-            file_stat = await loop.run_in_executor(None, file_path.stat)
-            file_size = file_stat.st_size
-            downloaded = True
-        except (FileNotFoundError, PermissionError, OSError):
-            # File doesn't exist or permission denied - treat as not downloaded
-            file_size = None
-            downloaded = False
-        
-        # Clear cache if file might have changed
         cache_key = str(file_path)
         if cache_key in self._duration_cache:
             del self._duration_cache[cache_key]

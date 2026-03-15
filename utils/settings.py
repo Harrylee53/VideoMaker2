@@ -9,6 +9,21 @@ from utils.console import handle_input
 from config.manager import ConfigManager
 from config.validation import all_checks as checks, module_checks_map
 
+
+def _safe_type_convert(type_name: str, value):
+    """Safely convert value to the specified type without using eval()."""
+    if type_name == "int":
+        return int(value)
+    elif type_name == "str":
+        return str(value)
+    elif type_name == "bool":
+        return True if value in ("True", "true", "1") else False
+    elif type_name == "float":
+        return float(value)
+    else:
+        raise ValueError(f"Unknown type: {type_name}")
+
+
 console = Console()
 config = {}  # Initialize as empty dict, not dict type
 config_manager: Optional[ConfigManager] = None
@@ -237,8 +252,8 @@ def check(value, checks, name):
         incorrect = True
     if not incorrect and "type" in checks:
         try:
-            value = eval(checks["type"])(value)
-        except:
+            value = _safe_type_convert(checks["type"], value)
+        except (ValueError, TypeError):
             incorrect = True
 
     # Normalize post_lang and voice_choice case
@@ -422,7 +437,7 @@ Overwrite it?(y/n)"""
                         f.write("")
                     config = {}
                     ensure_tts_defaults(config)
-                except:
+                except OSError:
                     console.print(
                         f"[red bold]Failed to overwrite {config_file}. Giving up.\nSuggestion: check {config_file} permissions for the user."
                     )
@@ -443,7 +458,7 @@ Creating it now."""
             config = {}
             ensure_tts_defaults(config)
             ensure_playwright_defaults(config)
-        except:
+        except OSError:
             console.print(
                 f"[red bold]Failed to write to {config_file}. Giving up.\nSuggestion: check the folder's permissions for the user."
             )

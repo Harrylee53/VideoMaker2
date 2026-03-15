@@ -5,10 +5,9 @@ from typing import Final, Optional, Tuple
 
 import translators
 from playwright.sync_api import Error, Page, TimeoutError, ViewportSize, sync_playwright
-from rich.progress import track
 
 from utils import settings
-from utils.console import print_step, print_substep
+from utils.console import thread_safe_track as track, print_step, print_substep
 from utils.imagenarator import imagemaker
 from utils.playwright import clear_cookie_by_name
 from utils.playwright_session_manager import USER_AGENT, get_session_manager
