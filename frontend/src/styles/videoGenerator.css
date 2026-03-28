@@ -181,6 +181,53 @@
   font-weight: 600;
 }
 
+.video-queue-item-status-row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  font-size: 0.8rem;
+}
+
+.video-queue-item-status-indicator {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding: 2px 8px;
+  border-radius: var(--radius-sm);
+  font-weight: 500;
+}
+
+.video-queue-item-status-indicator.status-processing {
+  background: rgba(59, 130, 246, 0.15);
+  color: var(--accent-color);
+}
+
+.video-queue-item-status-indicator.status-waiting {
+  background: rgba(107, 114, 128, 0.15);
+  color: var(--text-secondary);
+}
+
+.video-queue-item-status-indicator.status-completed {
+  background: rgba(34, 197, 94, 0.15);
+  color: var(--success-color);
+}
+
+.video-queue-item-status-indicator.status-error {
+  background: rgba(211, 47, 47, 0.15);
+  color: var(--error-color);
+}
+
+.video-queue-item-status-indicator.status-cancelled {
+  background: rgba(245, 124, 0, 0.15);
+  color: var(--warning-color);
+}
+
+.video-queue-item-progress-text {
+  font-weight: 600;
+  color: var(--accent-color);
+  font-size: 0.85rem;
+}
+
 .video-queue-expand {
   background: transparent;
   border: none;

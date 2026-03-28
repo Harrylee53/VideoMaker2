@@ -342,49 +342,60 @@ def main(POST_ID=None, upload_workflow=None, target_platforms: Optional[List[str
     global redditid, reddit_object
     # Ensure modules are loaded (may have been preloaded already)
     _ensure_video_dependencies_loaded()
-    print("STATUS: Getting subreddit threads...")
+    print("STATUS: Getting subreddit threads...", flush=True)
     reddit_object = get_subreddit_threads(POST_ID)
-    print(f"STEP_COMPLETE: GET_THREADS {PROGRESS_SCREENSHOT}")
+    print(f"STEP_COMPLETE: GET_THREADS {PROGRESS_SCREENSHOT}", flush=True)
     redditid = id(reddit_object)
-    print("STATUS: Generating TTS...")
+    
+    # TTS generation - this can take a while, so emit progress during it
+    print("STATUS: Generating TTS (voice)...", flush=True)
+    print("PROGRESS: TTS starting...", flush=True)
     length, number_of_comments = save_text_to_mp3(reddit_object)
     length = math.ceil(length)
-    print(f"STEP_COMPLETE: TTS {PROGRESS_COMMENT}")
+    print("PROGRESS: TTS voice generation complete", flush=True)
+    print(f"STEP_COMPLETE: TTS {PROGRESS_COMMENT}", flush=True)
 
     # Get the actual number of screenshots/images created
     # This will be different in story mode due to the "End of Post" frame
-    print("STATUS: Downloading screenshots...")
+    print("STATUS: Downloading screenshots...", flush=True)
+    print("PROGRESS: SCREENSHOTS starting - fetching Reddit post...", flush=True)
     actual_screenshot_count = get_screenshots_of_reddit_posts(reddit_object, number_of_comments)
-    print(f"DEBUG: actual_screenshot_count = {actual_screenshot_count}")
-    print(f"STEP_COMPLETE: SCREENSHOTS {PROGRESS_VOICE}")
+    print(f"DEBUG: actual_screenshot_count = {actual_screenshot_count}", flush=True)
+    print("PROGRESS: SCREENSHOTS download complete", flush=True)
+    print(f"STEP_COMPLETE: SCREENSHOTS {PROGRESS_VOICE}", flush=True)
 
-    print("STATUS: Preparing background...")
+    print("STATUS: Preparing background...", flush=True)
+    print("PROGRESS: BACKGROUND getting config...", flush=True)
     bg_config = {
         "video": get_background_config("video"),
         "audio": get_background_config("audio"),
     }
+    print("PROGRESS: BACKGROUND downloading video...", flush=True)
     try:
         download_background_video(bg_config["video"])
     except BackgroundVideoDownloadError as e:
         error_msg = f"Background video missing: {str(e)}"
-        print(f"ERROR: {error_msg}")
+        print(f"ERROR: {error_msg}", flush=True)
         print("ERROR: The background video could not be downloaded because it was not found (404). "
-              "Please check the video URL or select a different background.")
+              "Please check the video URL or select a different background.", flush=True)
         log_path = debug_logger.save_failure_log(error_msg=error_msg, exception_obj=e)
-        print(f"[INFO] Debug log saved to: {log_path}")
+        print(f"[INFO] Debug log saved to: {log_path}", flush=True)
         raise
+    print("PROGRESS: BACKGROUND downloading audio...", flush=True)
     try:
         download_background_audio(bg_config["audio"])
     except BackgroundVideoDownloadError as e:
         error_msg = f"Background audio missing: {str(e)}"
-        print(f"ERROR: {error_msg}")
+        print(f"ERROR: {error_msg}", flush=True)
         print("ERROR: The background audio could not be downloaded because it was not found (404). "
-              "Please check the audio URL or select a different background.")
+              "Please check the audio URL or select a different background.", flush=True)
         log_path = debug_logger.save_failure_log(error_msg=error_msg, exception_obj=e)
-        print(f"📝 Debug log saved to: {log_path}")
+        print(f"📝 Debug log saved to: {log_path}", flush=True)
         raise
+    print("PROGRESS: BACKGROUND processing video...", flush=True)
     chop_background(bg_config, length, reddit_object)
-    print(f"STEP_COMPLETE: BACKGROUND {PROGRESS_BACKGROUND}")
+    print("PROGRESS: BACKGROUND processing complete", flush=True)
+    print(f"STEP_COMPLETE: BACKGROUND {PROGRESS_BACKGROUND}", flush=True)
 
     # Use the actual screenshot count for final video creation
     # Check if platform rendering is enabled
@@ -436,7 +447,7 @@ def run_many(times, upload_workflow=None, target_platforms: Optional[List[str]] 
     except ImportError:
         pass
 
-    print(f"BATCH_START: {times}")
+    print(f"BATCH_START: {times}", flush=True)
     
     # For parallel execution, use ThreadPoolExecutor
     if max_parallel > 1:
@@ -464,7 +475,7 @@ def run_many(times, upload_workflow=None, target_platforms: Optional[List[str]] 
             try:
                 main(upload_workflow=upload_workflow, target_platforms=target_platforms, 
                      disable_uploads=disable_uploads)
-                print(f"VIDEO_COMPLETE: {x}")
+                print(f"VIDEO_COMPLETE: {x}", flush=True)
                 return (x, True, None)
             except Exception as e:
                 print_step(f"[Thread-{thread_id}] Iteration {x} failed: {e}")
@@ -516,7 +527,7 @@ def run_many(times, upload_workflow=None, target_platforms: Optional[List[str]] 
             print(f"📝 Debug log saved to: {log_path}")
             continue
 
-        print(f"VIDEO_COMPLETE: {x}")
+        print(f"VIDEO_COMPLETE: {x}", flush=True)
         Popen("cls" if name == "nt" else "clear", shell=True).wait()
 
 def shutdown() -> NoReturn:
@@ -752,7 +763,7 @@ if __name__ == "__main__":
         if thread_settings.get("post_id"):
             post_ids = thread_settings.get("post_id").split("+")
             num_posts = len(post_ids)
-            print(f"BATCH_START: {num_posts}")
+            print(f"BATCH_START: {num_posts}", flush=True)
             for index, post_id in enumerate(post_ids):
                 index += 1
                 if sys.platform == "win32":
@@ -767,7 +778,7 @@ if __name__ == "__main__":
                 try:
                     main(post_id, upload_workflow=local_upload_workflow, 
                          target_platforms=target_platforms, disable_uploads=args.disable_uploads)
-                    print(f"VIDEO_COMPLETE: {index}")
+                    print(f"VIDEO_COMPLETE: {index}", flush=True)
                 except Exception as e:
                     print_step(f"Error processing post {post_id}: {e}")
                     continue
@@ -777,10 +788,10 @@ if __name__ == "__main__":
                     target_platforms=target_platforms, disable_uploads=args.disable_uploads,
                     max_parallel=args.max_parallel)
         else:
-            print("BATCH_START: 1")
+            print("BATCH_START: 1", flush=True)
             main(upload_workflow=local_upload_workflow, 
                  target_platforms=target_platforms, disable_uploads=args.disable_uploads)
-            print("VIDEO_COMPLETE: 1")
+            print("VIDEO_COMPLETE: 1", flush=True)
         
         # If uploads were queued, optionally wait for completion
         if enable_uploads and local_upload_workflow and args.upload_wait:

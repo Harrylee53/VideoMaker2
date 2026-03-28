@@ -58,6 +58,8 @@ export const startVideoGeneration = ({ subreddit, post_id, video_count, max_para
   }).catch(err => { logError('startVideoGeneration', err); throw err; });
 };
 
+export const openResultsFolder = () => client.post('/videos/open-folder').catch(err => { logError('openResultsFolder', err); throw err; });
+
 export const cancelVideoGeneration = (jobId) => {
   console.log('[API] [DEBUG] Calling cancelVideoGeneration with job_id=' + jobId);
   return client.post(`/videos/generation/${jobId}/cancel`)

@@ -6,6 +6,7 @@ import VideoGenerator from './pages/VideoGenerator';
 import VideoGeneration from './pages/VideoGeneration';
 import VideoLibrary from './pages/VideoLibrary';
 import Upload from './pages/Upload';
+import UploadMockup from './pages/UploadMockup';
 import Platforms from './pages/Platforms';
 import Configuration from './pages/Configuration';
 import Queue from './pages/Queue';
@@ -37,7 +38,7 @@ const App = () => {
             <Route path="/generate" element={<VideoGenerator />} />
             <Route path="/generate/legacy" element={<VideoGeneration />} />
             <Route path="/library" element={<VideoLibrary />} />
-            <Route path="/upload" element={<Upload />} />
+            <Route path="/upload" element={<UploadMockup />} />
             <Route path="/platforms" element={<Platforms />} />
             <Route path="/config" element={<Configuration />} />
             <Route path="/backgrounds" element={<BackgroundVideos />} />

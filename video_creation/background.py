@@ -36,6 +36,62 @@ from utils.background_downloader import (
 BackgroundVideoDownloadError = BackgroundDownloadError
 
 
+def _validate_video_file(filepath: str) -> bool:
+    """
+    Validate a video file can be read properly.
+    
+    Args:
+        filepath: Path to the video file
+        
+    Returns:
+        True if valid, False otherwise
+    """
+    import subprocess
+    import json
+    
+    try:
+        # Use ffprobe to get detailed info
+        cmd = [
+            'ffprobe', '-v', 'error',
+            '-show_format', '-show_streams',
+            '-print_format', 'json',
+            filepath
+        ]
+        result = subprocess.run(cmd, capture_output=True, text=True, timeout=30)
+        
+        if result.returncode != 0:
+            print_substep(f"Video validation failed: {result.stderr}", style="yellow")
+            return False
+        
+        info = json.loads(result.stdout)
+        
+        # Find video stream
+        video_stream = None
+        for stream in info.get('streams', []):
+            if stream.get('codec_type') == 'video':
+                video_stream = stream
+                break
+        
+        if not video_stream:
+            print_substep("Video validation failed: No video stream found", style="yellow")
+            return False
+        
+        duration = float(info.get('format', {}).get('duration', 0))
+        if duration <= 0:
+            print_substep("Video validation failed: Invalid duration", style="yellow")
+            return False
+        
+        print_substep(f"Video validated: {video_stream.get('codec_name')} {duration}s", style="green")
+        return True
+        
+    except subprocess.TimeoutExpired:
+        print_substep("Video validation failed: ffprobe timeout", style="yellow")
+        return False
+    except Exception as e:
+        print_substep(f"Video validation failed: {str(e)}", style="yellow")
+        return False
+
+
 def load_background_options():
     background_options = {}
     # Load background videos
@@ -445,6 +501,11 @@ def chop_background(background_config: Dict[str, Tuple], video_length: int, redd
                 if hasattr(new_clip, 'duration') and new_clip.duration > 0:
                     new_clip.write_videofile(f"assets/temp/{id}/background.mp4")
                     print_substep("Background video chopped successfully via MoviePy!", style="bold green")
+                    
+                    # Validate the output file to ensure it's not corrupted
+                    output_path = f"assets/temp/{id}/background.mp4"
+                    if not _validate_video_file(output_path):
+                        raise RuntimeError(f"Background video file validation failed: {output_path}")
                 else:
                     raise ValueError("Generated subclip has invalid duration")
 

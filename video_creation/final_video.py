@@ -24,6 +24,51 @@ from .platform_profiles import get_master_profile
 from .platform_renderer import render_platform_videos
 
 
+def _wait_for_file_ready(filepath: str, max_wait: int = 30) -> bool:
+    """
+    Wait for a file to be fully written and readable.
+    This helps prevent "moov atom not found" errors when the file
+    isn't fully flushed to disk before being read.
+    
+    Args:
+        filepath: Path to the file to wait for
+        max_wait: Maximum seconds to wait
+        
+    Returns:
+        True if file is ready, False if timeout
+    """
+    start_time = time.time()
+    last_size = -1
+    
+    while time.time() - start_time < max_wait:
+        if not os.path.exists(filepath):
+            time.sleep(0.1)
+            continue
+        
+        try:
+            # Check file size is stable (not growing)
+            current_size = os.path.getsize(filepath)
+            
+            if current_size == last_size and current_size > 0:
+                # File size stable, try to open for read
+                with open(filepath, 'rb') as f:
+                    f.seek(0, 2)  # Seek to end
+                    
+                # Also check we can probe it
+                probe = ffmpeg.probe(filepath)
+                if 'format' in probe:
+                    return True
+            
+            last_size = current_size
+            time.sleep(0.2)
+        except (IOError, OSError, Exception):
+            # File not ready yet
+            time.sleep(0.2)
+            continue
+    
+    return False
+
+
 def get_background_credit(background_config: dict) -> str:
     """Extract the credit from a background video config.
     
@@ -192,18 +237,20 @@ def prepare_background(reddit_id: str, W: int, H: int) -> str:
 
     for attempt in range(max_retries):
         try:
-            # Check input video dimensions first
+            # Check input video dimensions and codec first
             import sys
             probe = ffmpeg.probe(input_path)
             video_info = probe['streams'][0]
             input_width = int(video_info['width'])
             input_height = int(video_info['height'])
-            sys.stderr.write(f"[DEBUG] Input video dimensions: {input_width}x{input_height}\n")
+            input_codec = video_info.get('codec_name', 'unknown')
+            sys.stderr.write(f"[DEBUG] Input video: {input_width}x{input_height}, codec={input_codec}\n")
             sys.stderr.write(f"[DEBUG] Target dimensions: {W}x{H}\n")
             
             # Build the ffmpeg command
+            # Use copy mode when possible to avoid AV1 decoding issues
             if input_width == W and input_height == H:
-                sys.stderr.write(f"[DEBUG] Dimensions match - using copy mode\n")
+                sys.stderr.write(f"[DEBUG] Dimensions match - using copy mode (avoids AV1 decode issues)\n")
                 output = (
                     ffmpeg.input(input_path)
                     .output(
@@ -256,6 +303,25 @@ def prepare_background(reddit_id: str, W: int, H: int) -> str:
                 sys.stderr.write(f"[DEBUG] Could not compile command: {ce}\n")
             
             output.run(quiet=True)
+            
+            # Validate output file is fully written and readable
+            # This prevents "moov atom not found" errors when file isn't fully flushed
+            sys.stderr.write(f"[DEBUG] Validating output file: {output_path}\n")
+            
+            # Wait for file to be fully flushed to disk
+            if not _wait_for_file_ready(output_path, max_wait=30):
+                raise RuntimeError(f"Output file not ready after 30 seconds: {output_path}")
+            
+            # Verify file can be probed (valid MP4 with moov atom)
+            try:
+                probe = ffmpeg.probe(output_path)
+                duration = float(probe['format']['duration'])
+                sys.stderr.write(f"[DEBUG] Output file validated: duration={duration}s\n")
+            except Exception as ve:
+                sys.stderr.write(f"[ERROR] Output file validation failed: {ve}\n")
+                raise RuntimeError(f"Output file validation failed: {output_path} - {ve}")
+                raise RuntimeError(f"Output file validation failed: {output_path} - {ve}")
+            
             return output_path
         except ffmpeg.Error as e:
             import sys

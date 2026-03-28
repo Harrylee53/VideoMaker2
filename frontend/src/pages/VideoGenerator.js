@@ -8,6 +8,8 @@ import Loading from '../components/Loading';
 import Error from '../components/Error';
 import { Toast, ToastContainer } from '../components/Toast';
 import { useVideoGeneration } from '../hooks/useVideoGeneration';
+import { useOptimalParallelCount } from '../hooks/useOptimalParallelCount';
+import { useSystemInfo } from '../hooks/useSystemInfo';
 import { useWebSocketProgress } from '../hooks/useWebSocketProgress';
 import '../styles/videoGenerator.css';
 
@@ -34,6 +36,7 @@ const VideoGenerator = () => {
      maxParallel,
      setMaxParallel,
    } = useVideoGeneration();
+   const { optimalCount } = useOptimalParallelCount();
    const { systemInfo, loading: systemInfoLoading, error: systemInfoError } = useSystemInfo();
 
   const [toasts, setToasts] = useState([]);

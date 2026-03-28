@@ -92,6 +92,9 @@ SUBPROCESS_POLL_INTERVAL = 0.1
 # Maximum number of videos to keep in history
 DEFAULT_MAX_HISTORY_SIZE = 500
 
+# History file name in data directory
+HISTORY_FILENAME = "generation_history.json"
+
 
 class VideoService(BaseService):
     """Service for video operations."""
@@ -114,6 +117,12 @@ class VideoService(BaseService):
         self._jobs: Dict[str, asyncio.Task] = {}
         self._generation_history: List[Dict[str, Any]] = []
         self._max_history_size = DEFAULT_MAX_HISTORY_SIZE
+        
+        # Initialize history file path
+        self._history_file = self._get_history_file_path()
+        
+        # Load existing history from disk
+        self._load_history_from_disk()
 
     def _initialize_results_dir(self) -> Path:
         """Initialize and return the results directory path."""
@@ -231,6 +240,7 @@ class VideoService(BaseService):
         video_count: int,
         subreddit: Optional[str] = None,
         post_id: Optional[str] = None,
+        max_parallel: int = 1,
     ) -> Dict[str, Any]:
         """Initialize a new generation record in history.
         
@@ -239,25 +249,38 @@ class VideoService(BaseService):
             video_count: Total number of videos to generate
             subreddit: Target subreddit (optional)
             post_id: Specific post ID (optional)
+            max_parallel: Number of videos to generate in parallel
             
         Returns:
             The created record dictionary
         """
+        timestamp = datetime.utcnow().isoformat()
         record: Dict[str, Any] = {
             "id": job_id,
-            "created_at": datetime.utcnow().isoformat(),
+            "timestamp": timestamp,
+            "created_at": timestamp,  # Keep for backward compatibility
             "video_count": int(video_count),
-            "completed_count": 0,
+            "completed_count": 0,  # Atomic counter - only increments, never recalculated
             "duration_ms": None,
             "status": "running",
             "subreddit": subreddit,
             "post_id": post_id,
+            # Enhanced fields
+            "settings": {
+                "video_count": int(video_count),
+                "max_parallel": int(max_parallel),
+            },
+            "source": subreddit or post_id or "unknown",
+            # Individual video tracking with timestamps
             "videos": [
                 {
                     "id": f"{job_id}:{idx + 1}",
+                    "video_index": idx + 1,
                     "percentage": 0,
                     "status": "waiting",
                     "message": "Waiting to start…",
+                    "started_at": None,  # Track when video started
+                    "completed_at": None,  # Track when video completed
                 }
                 for idx in range(int(video_count))
             ],
@@ -265,6 +288,8 @@ class VideoService(BaseService):
 
         self._generation_history.insert(0, record)
         self._prune_history()
+        # Save to disk after initialization
+        self._save_history_to_disk()
         return record
 
     def _update_generation_video(
@@ -285,12 +310,15 @@ class VideoService(BaseService):
             percentage: Progress percentage (0-100)
             message: Progress message
             status: Status string (e.g., 'processing', 'completed')
+        
+        This method uses incremental tracking for completed_count to avoid
+        race conditions during parallel video generation.
         """
         logger.debug(f"[VideoService] _update_generation_video: job_id={job_id}, current={current}/{total}, progress={percentage}%, status={status}")
         record = self._find_generation(job_id)
         if record is None:
             logger.debug(f"[VideoService] Record not found for job_id={job_id}, initializing new one")
-            record = self._init_generation_record(job_id, total)
+            record = self._init_generation_record(job_id, total, max_parallel=1)
 
         record["video_count"] = int(total)
         videos = record.get("videos")
@@ -299,25 +327,48 @@ class VideoService(BaseService):
             record["videos"] = [
                 {
                     "id": f"{job_id}:{idx + 1}",
+                    "video_index": idx + 1,
                     "percentage": 0,
                     "status": "waiting",
                     "message": "Waiting to start…",
+                    "started_at": None,
+                    "completed_at": None,
                 }
                 for idx in range(int(total))
             ]
             videos = record["videos"]
 
+        # Get current timestamp for tracking
+        current_timestamp = datetime.utcnow().isoformat()
+        
         if 1 <= int(current) <= len(videos):
             entry = videos[int(current) - 1]
+            previous_status = entry.get("status")
+            
             entry["percentage"] = int(max(0, min(100, percentage)))
             entry["status"] = status
             if message:
                 entry["message"] = message
-
-        record["completed_count"] = sum(1 for v in videos if v.get("status") == "completed")
-        if status == "completed" and int(current) == int(total) and percentage >= 100:
-            logger.info(f"[VideoService] Job {job_id} marked as completed in history")
+            
+            # Track started_at - set when video starts processing (first non-waiting status)
+            if status != "waiting" and previous_status == "waiting" and entry.get("started_at") is None:
+                entry["started_at"] = current_timestamp
+            
+            # Track completed_at - set when video completes
+            if status == "completed" and previous_status != "completed":
+                entry["completed_at"] = current_timestamp
+                # Increment completed_count atomically (only count new completions)
+                record["completed_count"] = record.get("completed_count", 0) + 1
+                logger.debug(f"[VideoService] Video {current} completed. Incremented completed_count to {record['completed_count']}")
+        
+        # FIX Issue 2: Check if ALL videos are completed, not just current == total
+        # This fixes the out-of-order completion bug in parallel mode
+        all_completed = record.get("completed_count", 0) >= int(total)
+        if status == "completed" and all_completed and record.get("status") != "success":
+            logger.info(f"[VideoService] Job {job_id} marked as completed in history (all {total} videos finished)")
             record["status"] = "success"
+            # Save to disk on completion
+            self._save_history_to_disk()
 
     async def get_generation_history(self, limit: int = 10, offset: int = 0) -> Dict[str, Any]:
         """Get paginated generation history.
@@ -381,6 +432,8 @@ class VideoService(BaseService):
         logger.info("[VideoService] Clearing generation history")
         count = len(self._generation_history)
         self._generation_history = []
+        # Clear the persisted file as well
+        self._save_history_to_disk()
         return {"success": True, "message": f"Cleared {count} history entries"}
 
     def _prune_history(self) -> None:
@@ -389,19 +442,146 @@ class VideoService(BaseService):
             logger.debug(f"[VideoService] Pruning history from {len(self._generation_history)} to {self._max_history_size}")
             self._generation_history = self._generation_history[:self._max_history_size]
 
+    def _get_history_file_path(self) -> Path:
+        """Get the path to the history JSON file.
+        
+        Returns:
+            Path to the history file
+        """
+        override = os.getenv("VIDEOMAKER2_DATA_DIR")
+        if override:
+            data_dir = Path(override).expanduser().resolve()
+        else:
+            data_dir = (Path.cwd() / "data").resolve()
+        
+        # Ensure data directory exists
+        try:
+            data_dir.mkdir(parents=True, exist_ok=True)
+        except Exception as exc:
+            logger.warning(f"[VideoService] Failed to create data directory {data_dir}: {exc}")
+        
+        return data_dir / HISTORY_FILENAME
+
+    def _load_history_from_disk(self) -> None:
+        """Load generation history from JSON file on disk.
+        
+        Handles file not found and corrupted JSON gracefully.
+        """
+        try:
+            if not self._history_file.exists():
+                logger.debug(f"[VideoService] History file does not exist, starting fresh: {self._history_file}")
+                return
+            
+            with open(self._history_file, 'r', encoding='utf-8') as f:
+                data = json.load(f)
+            
+            # Validate structure - expect list or dict with 'entries'
+            if isinstance(data, list):
+                self._generation_history = data
+            elif isinstance(data, dict) and 'entries' in data:
+                self._generation_history = data.get('entries', [])
+            else:
+                logger.warning("[VideoService] Invalid history file format, starting fresh")
+                self._generation_history = []
+            
+            # Ensure all entries have required fields for backward compatibility
+            for record in self._generation_history:
+                self._ensure_record_compatibility(record)
+            
+            logger.info(f"[VideoService] Loaded {len(self._generation_history)} history entries from disk")
+            
+        except json.JSONDecodeError as exc:
+            logger.error(f"[VideoService] Corrupted history file, starting fresh: {exc}")
+            self._generation_history = []
+        except Exception as exc:
+            logger.error(f"[VideoService] Failed to load history from disk: {exc}")
+            self._generation_history = []
+
+    def _ensure_record_compatibility(self, record: Dict[str, Any]) -> None:
+        """Ensure a history record has all required fields for backward compatibility.
+        
+        Args:
+            record: The history record to validate/update
+        """
+        # Ensure timestamp field exists (rename created_at if needed)
+        if 'timestamp' not in record and 'created_at' in record:
+            record['timestamp'] = record['created_at']
+        
+        # Ensure status field exists
+        if 'status' not in record:
+            if record.get('completed_count', 0) > 0:
+                record['status'] = 'success'
+            else:
+                record['status'] = 'unknown'
+        
+        # Ensure settings field exists
+        if 'settings' not in record:
+            record['settings'] = {
+                'video_count': record.get('video_count', 1),
+                'max_parallel': 1,
+            }
+        
+        # Ensure source field exists
+        if 'source' not in record:
+            record['source'] = record.get('subreddit', '')
+
+    def _save_history_to_disk(self) -> None:
+        """Save generation history to JSON file on disk.
+        
+        Uses async-safe file operations.
+        """
+        try:
+            # Ensure parent directory exists
+            self._history_file.parent.mkdir(parents=True, exist_ok=True)
+            
+            # Prepare data with metadata
+            data = {
+                'version': 1,
+                'last_updated': datetime.utcnow().isoformat(),
+                'entries': self._generation_history
+            }
+            
+            # Write atomically using temp file
+            temp_file = self._history_file.with_suffix('.json.tmp')
+            with open(temp_file, 'w', encoding='utf-8') as f:
+                json.dump(data, f, indent=2, default=str)
+            
+            # Replace original file
+            temp_file.replace(self._history_file)
+            
+            logger.debug(f"[VideoService] Saved {len(self._generation_history)} history entries to disk")
+            
+        except Exception as exc:
+            logger.error(f"[VideoService] Failed to save history to disk: {exc}")
+
     def _parse_progress_line(self, line_str: str, times_to_run: int) -> Tuple[int, int, int, str]:
         """Parse progress information from a line of output.
         
         Returns:
             Tuple of (current_video, total_videos, percentage, message)
+        
+        Supports parallel mode patterns:
+        - VIDEO_COMPLETE:X - Video X completed (parallel mode)
+        - Starting video X/Y - Video X of Y started
         """
         current_video = 1
         total_videos = times_to_run
         percentage = 0
         message = line_str
 
+        # DEBUG: Log all progress lines for diagnosis
+        logger.debug(f"[VideoService] [PARSE_DEBUG] Raw line: {line_str[:100]}")
+
+        # Handle intermediate PROGRESS messages (give feedback but don't update percentage)
+        if "PROGRESS:" in line_str:
+            # Extract progress message but keep percentage at current level
+            progress_msg = line_str.replace("PROGRESS:", "").strip()
+            message = progress_msg if progress_msg else "Processing..."
+            # Don't change percentage for intermediate progress - just update message
+            logger.debug(f"[VideoService] Intermediate progress: {message}")
+        
         # Try to extract progress from known patterns
-        if "STEP_COMPLETE:" in line_str:
+        elif "STEP_COMPLETE:" in line_str:
             parts = line_str.split()
             if len(parts) >= 3:
                 step_name = parts[1]
@@ -412,20 +592,56 @@ class VideoService(BaseService):
         elif "BATCH_START:" in line_str:
             message = "Starting batch generation"
             
+        # NEW: Handle parallel mode "Starting video" pattern
+        # Example: [Thread-ThreadPoolExecutor-0_0] Starting video 1/3
+        elif "Starting video" in line_str and "/" in line_str:
+            try:
+                # Extract video number from pattern like "Starting video 1/3"
+                match = re.search(r'Starting video (\d+)/(\d+)', line_str)
+                if match:
+                    current_video = int(match.group(1))
+                    total_videos = int(match.group(2))
+                    logger.debug(f"[VideoService] Parallel mode: Starting video {current_video}/{total_videos}")
+                    message = f"Generating video {current_video}/{total_videos}"
+            except (ValueError, IndexError, AttributeError) as e:
+                logger.warning(f"[VideoService] Failed to parse parallel start line: {e}")
+        
         elif "On the" in line_str and "iteration of" in line_str:
             iteration = self._parse_iteration_number(line_str)
             if iteration is not None:
                 current_video = iteration
-                logger.debug(f"[VideoService] Generating video {current_video}/{total_videos}")
+                logger.debug(f"[VideoService] Sequential mode: Generating video {current_video}/{total_videos}")
                 message = f"Generating video {current_video}/{total_videos}"
                 
+        # NEW: Handle parallel mode VIDEO_COMPLETE:X pattern
+        # Example: VIDEO_COMPLETE:2 means video 2 completed
         elif "VIDEO_COMPLETE:" in line_str:
+            try:
+                # Extract video number from pattern like "VIDEO_COMPLETE:2"
+                match = re.search(r'VIDEO_COMPLETE:(\d+)', line_str)
+                if match:
+                    current_video = int(match.group(1))
+                    total_videos = times_to_run  # Use the original times_to_run
+                    percentage = 100
+                    message = f"Video {current_video} completed"
+                    logger.debug(f"[VideoService] Parallel mode: VIDEO_COMPLETE:{current_video}")
+                else:
+                    # Fallback: try to get last number
+                    current_video = int(line_str.split()[-1])
+                    percentage = 100
+                    message = f"Video {current_video} completed"
+            except (ValueError, IndexError, AttributeError) as e:
+                logger.warning(f"[VideoService] Failed to parse VIDEO_COMPLETE line: {e}")
+                
+        elif "VIDEO_COMPLETE:" in line_str and not re.search(r'VIDEO_COMPLETE:(\d+)', line_str):
+            # Fallback: try to get video number from end of line
             try:
                 current_video = int(line_str.split()[-1])
             except (ValueError, IndexError):
                 current_video = 1
             percentage = 100
             message = f"Video {current_video} completed"
+            logger.debug(f"[VideoService] Video complete: {current_video}")
             
         return current_video, total_videos, percentage, message
 
@@ -453,7 +669,8 @@ class VideoService(BaseService):
         Returns:
             The created subprocess
         """
-        args = ["main.py", "--no-migration-prompt"]
+        # Use -u flag for unbuffered output so progress updates are immediate
+        args = ["-u", "main.py", "--no-migration-prompt"]
         if times_to_run > 1:
             args.extend(["--times-to-run", str(times_to_run)])
         if max_parallel > 1:
@@ -613,7 +830,14 @@ class VideoService(BaseService):
             if record is not None:
                 record["status"] = "success"
                 record["duration_ms"] = duration_ms
-                record["completed_count"] = record.get("video_count", times_to_run)
+                # Use the atomic completed_count that was incrementally updated
+                # This is more reliable than recalculating from the videos list
+                if record.get("completed_count", 0) < record.get("video_count", times_to_run):
+                    # Fallback: if count is less than expected, recalculate (for backward compatibility)
+                    record["completed_count"] = record.get("video_count", times_to_run)
+            
+            # Save history to disk
+            self._save_history_to_disk()
 
             await self.emit_event(
                 "generation:completed",
@@ -633,6 +857,9 @@ class VideoService(BaseService):
             if record is not None:
                 record["status"] = "cancelled"
                 record["duration_ms"] = duration_ms
+
+            # Save history to disk
+            self._save_history_to_disk()
 
             # Terminate process if it's still running
             if process and process.returncode is None:
@@ -665,6 +892,9 @@ class VideoService(BaseService):
             if record is not None:
                 record["status"] = "failed"
                 record["duration_ms"] = duration_ms
+
+            # Save history to disk
+            self._save_history_to_disk()
 
             await self.emit_event(
                 "generation:error",
@@ -721,6 +951,9 @@ class VideoService(BaseService):
                                 "message": f"Video completed: {metadata.get('filename')}"
                             })
                             
+                            # Save to disk after video completion
+                            self._save_history_to_disk()
+                            
                             # Update the message to include metadata
                             await self.emit_event(
                                 "generation:progress",
@@ -765,7 +998,13 @@ class VideoService(BaseService):
         job_id = str(uuid.uuid4())
         logger.debug(f"[VideoService] Initializing generation record: job_id={job_id}, video_count={times_to_run}")
 
-        self._init_generation_record(job_id, int(times_to_run), subreddit=subreddit, post_id=post_id)
+        self._init_generation_record(
+            job_id,
+            int(times_to_run),
+            subreddit=subreddit,
+            post_id=post_id,
+            max_parallel=max_parallel,
+        )
 
         await self.emit_event(
             "generation:started",

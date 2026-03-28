@@ -115,6 +115,7 @@ const Compilation = () => {
         encoder_preset: preset,
         video_codec: videoCodec,
         intro_custom_path: introPath || null,
+        crf: crf,
       });
       showToast('Settings Saved', 'Compilation settings updated', 'success');
     } catch (err) {

@@ -4,12 +4,14 @@ import {
   cancelVideoGeneration,
   clearVideoGenerationHistory,
   getVideoGenerationHistory,
+  openResultsFolder as openResultsFolderApi,
   startVideoGeneration,
 } from '../api/videos';
 import { getSystemPaths } from '../api/system';
 import { listResults } from '../api/results';
 import { calculateElapsedMs, estimateRemainingMs } from '../utils/progressCalculations';
 import logger from '../utils/logger';
+import { useOptimalParallelCount } from './useOptimalParallelCount';
 
 const VIDEO_GENERATION_STATE_KEY = 'videoGenerationState';
 
@@ -247,37 +249,40 @@ export const useVideoGeneration = () => {
   }, [setHistoryOffset]);
 
   const openResultsFolder = useCallback(async () => {
-    const response = await getSystemPaths();
-    const resultsDir = response.data?.results_dir;
-
     try {
-      // Try to get results from the new API
-      const resultsResponse = await listResults();
-      const results = resultsResponse.data?.results || [];
+      // Call the backend API to open the folder in Windows File Explorer
+      const response = await openResultsFolderApi();
+      const resultsPath = response.data?.path;
       
-      if (results.length > 0) {
-        // Open a results viewer page with the list
-        const resultsUrl = `/results-viewer?results=${encodeURIComponent(JSON.stringify(results))}`;
-        window.open(resultsUrl, '_blank', 'noopener,noreferrer');
-      } else {
-        // Fallback to opening the static results directory
-        window.open('/results', '_blank', 'noopener,noreferrer');
+      if (resultsPath) {
+        logger.info(`[openResultsFolder] Opened folder: ${resultsPath}`);
+        showToast('Folder Opened', `Results folder opened: ${resultsPath}`, 'success');
+        return resultsPath;
       }
     } catch (error) {
-      // Fallback to opening the static results directory if API fails
-      window.open('/results', '_blank', 'noopener,noreferrer');
+      logger.error('[openResultsFolder] Failed:', error);
+      showToast('Open Failed', error.message || 'Failed to open results folder', 'error');
+      throw error;
     }
-
-    // Copy results directory path to clipboard
-    if (resultsDir) {
-      window.navigator?.clipboard?.writeText?.(resultsDir).catch(() => undefined);
-    }
-    
-    return resultsDir;
   }, []);
 
   const handleGenerationEvent = useCallback((type, data) => {
     logger.debug(`[handleGenerationEvent] Received event: ${type}`, data);
+    
+    // DEBUG: Log all incoming progress data to diagnose message inconsistency
+    if (type === 'generation:progress') {
+      console.log('[DEBUG handleGenerationEvent] Progress data:', {
+        type,
+        current: data.current,
+        total: data.total,
+        percentage: data.percentage,
+        message: data.message,
+        completed_count: data.completed_count,
+        job_id: data.job_id,
+        timestamp: new Date().toISOString()
+      });
+    }
+    
     setGenerationState((prev) => {
       if (!data?.job_id) {
         logger.debug('[handleGenerationEvent] Event missing job_id');
@@ -306,6 +311,7 @@ export const useVideoGeneration = () => {
         const total = Number(data.total ?? prev.totalCount ?? 0);
         const current = Number(data.current ?? 0);
         const percentage = Number(data.percentage ?? 0);
+        const backendCompletedCount = Number(data.completed_count);
         const idx = current > 0 ? current - 1 : null;
 
         let videos = prev.videos;
@@ -314,19 +320,19 @@ export const useVideoGeneration = () => {
         }
 
         if (idx == null || idx < 0 || idx >= videos.length) {
+          // No valid current index - still update completed count if provided by backend
           return {
             ...prev,
             totalCount: total || prev.totalCount,
+            completedCount: backendCompletedCount >= 0 ? backendCompletedCount : prev.completedCount,
           };
         }
 
         const now = Date.now();
         const nextVideos = videos.map((video) => {
           if (video.index !== current) {
-            // Keep previous processing videos from looking active.
-            if (video.status === 'processing' && video.index !== current) {
-              return { ...video, status: video.percentage >= 100 ? 'completed' : 'waiting' };
-            }
+            // Keep other videos' status unchanged - each video maintains its own status independently.
+            // This prevents UI flickering during parallel processing.
             return video;
           }
 
@@ -345,7 +351,9 @@ export const useVideoGeneration = () => {
           };
         });
 
-        const completedCount = nextVideos.filter((v) => v.status === 'completed').length;
+        const completedCount = backendCompletedCount >= 0 
+          ? backendCompletedCount 
+          : nextVideos.filter((v) => v.status === 'completed').length;
 
         return {
           ...prev,

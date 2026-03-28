@@ -1,6 +1,9 @@
 """Video CRUD endpoints."""
 
 import logging
+import os
+import subprocess
+import sys
 from datetime import datetime
 import uuid
 from typing import List, Optional
@@ -179,6 +182,49 @@ async def get_video_folders(request: Request):
         ))
     
     return folders
+
+
+@router.post("/open-folder")
+async def open_results_folder(request: Request):
+    """Open the results folder in Windows File Explorer.
+    
+    Uses subprocess to open the folder in the system's default file explorer.
+    Works on Windows, macOS, and Linux.
+    """
+    logger.info("POST /api/v1/videos/open-folder called")
+    
+    service = request.app.state.video_service
+    results_dir = service.results_dir
+    
+    # Convert Path to string
+    results_path = str(results_dir)
+    
+    logger.info(f"[open_results_folder] Opening folder: {results_path}")
+    
+    try:
+        if not results_dir.exists():
+            logger.warning(f"[open_results_folder] Results directory does not exist: {results_path}")
+            # Create the directory if it doesn't exist
+            results_dir.mkdir(parents=True, exist_ok=True)
+            logger.info(f"[open_results_folder] Created results directory: {results_path}")
+        
+        # Use the appropriate method based on the operating system
+        if sys.platform == "win32":
+            # On Windows, use os.startfile to open the folder
+            os.startfile(results_path)
+        elif sys.platform == "darwin":
+            # On macOS, use open command
+            subprocess.Popen(["open", results_path])
+        else:
+            # On Linux, try xdg-open or fall back to file manager
+            subprocess.Popen(["xdg-open", results_path])
+        
+        logger.info(f"[open_results_folder] Successfully opened folder: {results_path}")
+        return {"success": True, "path": results_path}
+    
+    except Exception as e:
+        logger.error(f"[open_results_folder] Failed to open folder: {e}")
+        raise HTTPException(status_code=500, detail=f"Failed to open folder: {str(e)}")
 
 
 @router.post("/batch-upload", response_model=BatchUploadResponse)
