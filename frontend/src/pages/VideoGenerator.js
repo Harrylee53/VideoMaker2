@@ -9,7 +9,6 @@ import Error from '../components/Error';
 import { Toast, ToastContainer } from '../components/Toast';
 import { useVideoGeneration } from '../hooks/useVideoGeneration';
 import { useWebSocketProgress } from '../hooks/useWebSocketProgress';
-import { useSystemInfo } from '../hooks/useSystemInfo';
 import '../styles/videoGenerator.css';
 
 const VideoGenerator = () => {
@@ -186,6 +185,7 @@ const VideoGenerator = () => {
           onVideoCountChange={setVideoCount}
           maxParallel={maxParallel}
           onMaxParallelChange={setMaxParallel}
+          suggestedParallel={optimalCount}
         />
 
         {history.length > 0 && (
