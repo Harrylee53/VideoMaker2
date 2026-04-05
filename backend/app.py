@@ -108,6 +108,9 @@ def create_app() -> Any:
     from backend.api.routes.music import router as music_router
     from backend.api.routes.subreddit import router as subreddit_router
     from backend.api.routes.results import router as results_router
+    from backend.api.routes.llm import router as llm_router
+    from backend.api.routes.materials import router as materials_router
+    from backend.api.routes.ffmpeg import router as ffmpeg_router
 
     api_v1 = APIRouter(prefix="/api/v1")
     api_v1.include_router(videos_router)
@@ -123,6 +126,9 @@ def create_app() -> Any:
     api_v1.include_router(music_router)
     api_v1.include_router(subreddit_router)
     api_v1.include_router(results_router)
+    api_v1.include_router(llm_router)
+    api_v1.include_router(materials_router)
+    api_v1.include_router(ffmpeg_router)
 
     app.include_router(api_v1)
     app.include_router(ws_router)
@@ -247,6 +253,9 @@ def create_app() -> Any:
     from backend.services.compilation_service import CompilationService
     from backend.services.music_service import MusicService
     from backend.services.subreddit_service import SubredditService
+    from backend.services.llm_service import LLMService
+    from backend.services.material_service import MaterialService
+    from backend.services.ffmpeg_service import FFmpegService
     from backend.utils.websocket_manager import manager as ws_manager
 
     # Create a single ConfigService instance to avoid circular imports and multiple instances
@@ -262,6 +271,11 @@ def create_app() -> Any:
     app.state.compilation_service = CompilationService(config_service=config_service)
     app.state.music_service = MusicService(config_service=config_service)
     app.state.subreddit_service = SubredditService(config_service=config_service)
+    
+    # New free services
+    app.state.llm_service = LLMService(config_service=config_service)
+    app.state.material_service = MaterialService(config_service=config_service)
+    app.state.ffmpeg_service = FFmpegService(config_service=config_service)
 
     logs_service = LogsService()
     app.state.logs_service = logs_service
