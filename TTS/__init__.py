@@ -5,4 +5,5 @@ from .TikTok import TikTok
 from .elevenlabs import ElevenLabs
 from .pyttsx import PyTTSX
 from .piper import PiperTTS
+from .edge_tts import EdgeTTS
 from .engine_wrapper import TTSEngine
