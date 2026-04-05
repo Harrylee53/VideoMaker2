@@ -6,6 +6,8 @@ Provides free access to stock videos and images through:
 - Pixabay (100 requests/minute free)
 
 No credit card required for free tiers.
+
+Note: Requires aiohttp to be installed: pip install aiohttp
 """
 
 import asyncio
@@ -14,7 +16,13 @@ import random
 from typing import AsyncGenerator, Dict, List, Optional, Any
 from dataclasses import dataclass
 from enum import Enum
-import aiohttp
+
+try:
+    import aiohttp
+    AIOHTTP_AVAILABLE = True
+except ImportError:
+    AIOHTTP_AVAILABLE = False
+    aiohttp = None
 
 from backend.services.base_service import BaseService
 
@@ -98,10 +106,16 @@ class MaterialService(BaseService):
         super().__init__(config_service=config_service)
         self.pexels_api_key: Optional[str] = None
         self.pixabay_api_key: Optional[str] = None
-        self.session: Optional[aiohttp.ClientSession] = None
+        self.session: Optional[Any] = None
         
-    async def _get_session(self) -> aiohttp.ClientSession:
+        if not AIOHTTP_AVAILABLE:
+            logger.warning("aiohttp not installed. Material service will not function. Run: pip install aiohttp")
+        
+    async def _get_session(self) -> Any:
         """Get or create HTTP session."""
+        if not AIOHTTP_AVAILABLE:
+            raise ImportError("aiohttp is required for material service. Install with: pip install aiohttp")
+        
         if self.session is None or self.session.closed:
             self.session = aiohttp.ClientSession()
         return self.session
