@@ -232,6 +232,9 @@ class ConfigService:
         if cleaned in {"tts", "background", "playwright", "gpu"}:
             return f"settings.{cleaned}"
 
+        if cleaned in {"edge_tts", "openrouter", "external_media", "ffmpeg", "ai_text", "video_quality", "audio_mixing"}:
+            return f"settings.{cleaned}"
+
         if cleaned == "app":
             return "settings"
 
@@ -250,6 +253,13 @@ class ConfigService:
             "playwright",
             "gpu",
             "ai",
+            "edge_tts",
+            "openrouter",
+            "external_media",
+            "ffmpeg",
+            "ai_text",
+            "video_quality",
+            "audio_mixing",
         }:
             return cleaned
 
@@ -326,6 +336,27 @@ class ConfigService:
                 "gpu": settings_section.get("gpu", {}) if isinstance(settings_section.get("gpu"), dict) else {},
                 "upload": upload_section,
                 "ai": ai_section,
+                "edge_tts": settings_section.get("edge_tts", {})
+                if isinstance(settings_section.get("edge_tts"), dict)
+                else {},
+                "openrouter": settings_section.get("openrouter", {})
+                if isinstance(settings_section.get("openrouter"), dict)
+                else {},
+                "external_media": settings_section.get("external_media", {})
+                if isinstance(settings_section.get("external_media"), dict)
+                else {},
+                "ffmpeg": settings_section.get("ffmpeg", {})
+                if isinstance(settings_section.get("ffmpeg"), dict)
+                else {},
+                "ai_text": settings_section.get("ai_text", {})
+                if isinstance(settings_section.get("ai_text"), dict)
+                else {},
+                "video_quality": settings_section.get("video_quality", {})
+                if isinstance(settings_section.get("video_quality"), dict)
+                else {},
+                "audio_mixing": settings_section.get("audio_mixing", {})
+                if isinstance(settings_section.get("audio_mixing"), dict)
+                else {},
             }
 
             credentials_status: Dict[str, bool] = {}
@@ -511,9 +542,90 @@ class ConfigService:
         return cursor if isinstance(cursor, dict) else {}
 
     async def validate_config(self) -> Dict[str, Any]:
-        """Validate current configuration."""
+        """Validate current configuration using validation rules."""
 
-        return {"valid": True, "errors": []}
+        try:
+            from config.validation import module_checks_map
+
+            config = await self.get_config()
+            settings = config.get("settings", {})
+            errors = []
+            warnings = []
+
+            for module, checks in module_checks_map.items():
+                module_data = settings.get(module, {})
+                if not module_data and module not in ("upload", "compilations"):
+                    continue
+
+                for field_path, rules in checks.items():
+                    parts = field_path.split(".")
+                    cursor: Any = settings
+                    for part in parts:
+                        if isinstance(cursor, dict):
+                            cursor = cursor.get(part)
+                        else:
+                            cursor = None
+                            break
+
+                    if cursor is None and rules.get("optional", False):
+                        continue
+
+                    error = self._validate_field(cursor, rules, field_path)
+                    if error:
+                        errors.append(error)
+
+            return {
+                "valid": len(errors) == 0,
+                "errors": errors,
+                "warnings": warnings,
+                "score": self._calculate_config_score(errors),
+            }
+        except Exception as e:
+            logger.error(f"Validation error: {e}", exc_info=True)
+            return {"valid": False, "errors": [{"field": "system", "error": f"Validation failed: {str(e)}"}], "warnings": [], "score": 0}
+
+    def _validate_field(self, value: Any, rules: Dict[str, Any], field_path: str) -> Dict[str, str] | None:
+        """Validate a single field against its rules."""
+
+        if value is None and rules.get("optional", False):
+            return None
+
+        if value is None:
+            return {"field": field_path, "error": "Required field is missing"}
+
+        field_type = rules.get("type")
+        if field_type:
+            type_map = {"int": int, "float": (int, float), "bool": bool, "str": str}
+            expected = type_map.get(field_type)
+            if expected and not isinstance(value, expected):
+                return {"field": field_path, "error": rules.get("input_error", f"Expected type: {field_type}")}
+
+        if "options" in rules and value not in rules["options"]:
+            return {"field": field_path, "error": f"Invalid value. Options: {rules['options']}"}
+
+        if "nmin" in rules and isinstance(value, (int, float)):
+            if value < rules["nmin"]:
+                return {"field": field_path, "error": rules.get("oob_error", f"Value below minimum: {rules['nmin']}")}
+
+        if "nmax" in rules and isinstance(value, (int, float)):
+            if value > rules["nmax"]:
+                return {"field": field_path, "error": rules.get("oob_error", f"Value above maximum: {rules['nmax']}")}
+
+        if "regex" in rules and isinstance(value, str):
+            import re
+            if not re.match(rules["regex"], value):
+                return {"field": field_path, "error": rules.get("input_error", "Invalid format")}
+
+        return None
+
+    def _calculate_config_score(self, errors: List[Dict[str, str]]) -> int:
+        """Calculate a configuration health score (0-100)."""
+
+        if not errors:
+            return 100
+
+        error_weight = max(0, 100 - (len(errors) * 10))
+        return max(0, min(100, error_weight))
 
     async def backup_config(self) -> Dict[str, Any]:
         """Create a backup of the current config.toml."""

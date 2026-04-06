@@ -1,0 +1,16 @@
+# Pexels & Pixabay Configuration
+# Free stock video and image APIs
+
+[pexels]
+api_key = ""
+enabled = false
+quality = "hd"
+rate_limit = 200
+preferred_orientation = "portrait"
+
+[pixabay]
+api_key = ""
+enabled = false
+quality = "large"
+rate_limit = 5000
+safesearch = true

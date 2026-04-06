@@ -1,63 +1,82 @@
-import React, { useState } from 'react';
+import React, { useState, useEffect } from 'react';
 
-// Tooltip component with help icon
-const TooltipIcon = ({ tooltipKey, tooltipText, tooltipRecommended }) => {
+const ICONS = {
+  text: '📝',
+  number: '🔢',
+  select: '📋',
+  checkbox: '☑️',
+  password: '🔐',
+  email: '📧',
+  url: '🔗',
+  color: '🎨',
+  folder: '📁',
+  file: '📄',
+  search: '🔍',
+  warning: '⚠️',
+  check: '✓',
+  times: '✕',
+};
+
+const TooltipIcon = ({ tooltipKey, tooltipText, tooltipRecommended, placement = 'right' }) => {
   const [show, setShow] = useState(false);
   
   if (!tooltipKey && !tooltipText) return null;
   
+  const tooltipStyle = placement === 'bottom' ? {
+    position: 'absolute',
+    top: '100%',
+    left: '0',
+    marginTop: '8px',
+  } : {
+    position: 'absolute',
+    left: '100%',
+    top: '50%',
+    transform: 'translateY(-50%)',
+    marginLeft: '10px',
+  };
+  
   return (
     <span 
-      className="tooltip-container" 
+      className="tooltip-wrapper"
       style={{ position: 'relative', marginLeft: '8px', cursor: 'help' }}
       onMouseEnter={() => setShow(true)}
       onMouseLeave={() => setShow(false)}
       onFocus={() => setShow(true)}
       onBlur={() => setShow(false)}
       tabIndex={0}
-      aria-label="Help tooltip"
+      aria-label="Help"
       aria-describedby={tooltipKey ? `tooltip-${tooltipKey}` : undefined}
     >
-      <span style={{ 
-        display: 'inline-flex', 
-        alignItems: 'center', 
-        justifyContent: 'center',
-        width: '16px', 
-        height: '16px', 
-        borderRadius: '50%', 
-        backgroundColor: 'var(--primary-color, #6c757d)',
-        color: 'white',
-        fontSize: '10px',
-        fontWeight: 'bold'
-      }}>
-        ?
-      </span>
+      <span className="tooltip-trigger">?</span>
       {show && (
-        <div style={{
-          position: 'absolute',
-          left: '100%',
-          top: '50%',
-          transform: 'translateY(-50%)',
-          marginLeft: '10px',
-          backgroundColor: 'var(--bg-color, #fff)',
-          border: '1px solid var(--border-color, #dee2e6)',
-          borderRadius: '4px',
-          padding: '10px',
-          width: '280px',
-          zIndex: 1000,
-          boxShadow: '0 4px 12px rgba(0,0,0,0.15)',
-          fontSize: '12px',
-          lineHeight: '1.4',
-          whiteSpace: 'normal',
-          wordWrap: 'break-word'
-        }}>
-          <div style={{ fontWeight: '500', marginBottom: '6px' }}>{tooltipText}</div>
+        <div className="tooltip-content" style={tooltipStyle}>
+          <div className="tooltip-main">{tooltipText}</div>
           {tooltipRecommended && (
-            <div style={{ color: 'var(--text-secondary, #6c757d)', fontSize: '11px' }}>
-              <strong>Recommended:</strong> {tooltipRecommended}
+            <div className="tooltip-recommended">
+              <span className="recommended-label">Recommended:</span> {tooltipRecommended}
             </div>
           )}
         </div>
+      )}
+    </span>
+  );
+};
+
+const ValidationBadge = ({ error, warning }) => {
+  if (!error && !warning) return null;
+  
+  return (
+    <span className={`validation-badge ${error ? 'validation-error' : 'validation-warning'}`}>
+      {error ? (
+        <>
+          <span className="badge-icon">⚠️</span>
+          <span className="badge-text">{error}</span>
+        </>
+      ) : (
+        <>
+          <span className="badge-icon">💡</span>
+          <span className="badge-text">{warning}</span>
+        </>
       )}
     </span>
   );
@@ -74,14 +93,32 @@ const ConfigInputField = ({
   max,
   step,
   error,
+  warning,
   helpText,
   tooltipKey,
   tooltipText,
   tooltipRecommended,
   showBrowse = false,
   browseType = 'folder',
+  icon,
+  required = false,
+  disabled = false,
+  autoFocus = false,
+  testConnection,
+  isValidating,
+  onValidateComplete,
 }) => {
   const [isBrowsing, setIsBrowsing] = useState(false);
+  const [showPassword, setShowPassword] = useState(false);
+  
+  useEffect(() => {
+    if (error || warning) {
+      const timer = setTimeout(() => {
+        if (onValidateComplete) onValidateComplete();
+      }, 5000);
+      return () => clearTimeout(timer);
+    }
+  }, [error, warning, onValidateComplete]);
   
   const handleChange = (e) => {
     const val = type === 'checkbox' ? e.target.checked : e.target.value;
@@ -91,17 +128,13 @@ const ConfigInputField = ({
   const handleBrowse = async () => {
     setIsBrowsing(true);
     try {
-      // Use browseType prop to choose endpoint (file vs folder)
       const endpoint = browseType === 'file' ? '/api/v1/system/select-file' : '/api/v1/system/select-folder';
       const response = await fetch(endpoint, {
         method: 'POST',
-        headers: {
-          'Content-Type': 'application/json',
-        },
+        headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ current_path: value || '' }),
       });
       
-      // Surface errors to user when response.ok is false
       if (!response.ok) {
         const errorData = await response.json().catch(() => ({}));
         console.error('Error selecting path:', errorData.message || response.statusText);
@@ -110,9 +143,7 @@ const ConfigInputField = ({
       }
       
       const data = await response.json();
-      if (data.path) {
-        onChange(data.path);
-      }
+      if (data.path) onChange(data.path);
     } catch (err) {
       console.error('Error selecting path:', err);
       alert('Failed to select path. Please try again.');
@@ -121,15 +152,43 @@ const ConfigInputField = ({
     }
   };
 
+  const handleTestConnection = async () => {
+    if (!testConnection) return;
+    
+    try {
+      const result = await testConnection();
+      if (result.success) {
+        alert('Connection successful! ✓');
+      } else {
+        alert(`Connection failed: ${result.message || 'Unknown error'}`);
+      }
+    } catch (err) {
+      alert(`Connection error: ${err.message}`);
+    }
+  };
+  
+  const getFieldIcon = () => {
+    if (icon) return ICONS[icon] || icon;
+    return ICONS[type] || '📋';
+  };
+  
+  const inputId = `field-${label?.replace(/\s+/g, '-').toLowerCase()}-${Math.random().toString(36).substr(2, 9)}`;
+  
   const renderInput = () => {
+    const commonProps = {
+      id: inputId,
+      className: `form-input ${error ? 'has-error' : ''} ${warning ? 'has-warning' : ''}`,
+      value: value === undefined || value === null ? '' : value,
+      onChange: handleChange,
+      placeholder,
+      disabled,
+      autoFocus,
+    };
+    
     switch (type) {
       case 'select':
         return (
-          <select
-            className={`form-select ${error ? 'is-invalid' : ''}`}
-            value={value || ''}
-            onChange={handleChange}
-          >
+          <select {...commonProps}>
             {options && options.map((opt) => (
               <option key={opt.value} value={opt.value}>
                 {opt.label}
@@ -139,90 +198,110 @@ const ConfigInputField = ({
         );
       case 'checkbox':
         return (
-          <div className="form-check form-switch">
-            <input
-              className="form-check-input"
-              type="checkbox"
-              checked={!!value}
-              onChange={handleChange}
-            />
-          </div>
+          <label className="checkbox-wrapper">
+            <input type="checkbox" {...commonProps} checked={!!value} />
+            <span className="checkbox-slider"></span>
+            <span className="checkbox-label">{value ? 'Enabled' : 'Disabled'}</span>
+          </label>
         );
       case 'textarea':
         return (
           <textarea
-            className={`form-control ${error ? 'is-invalid' : ''}`}
-            value={value || ''}
-            onChange={handleChange}
-            placeholder={placeholder}
+            {...commonProps}
             rows={3}
+            style={{ resize: 'vertical', minHeight: '80px' }}
           />
         );
       case 'color':
         return (
-            <div className="d-flex align-items-center">
-                <input
-                    className="form-control form-control-color me-2"
-                    type="color"
-                    value={value || '#000000'}
-                    onChange={handleChange}
-                />
-                <input
-                    type="text"
-                    className="form-control"
-                    value={value || '#000000'}
-                    onChange={handleChange}
-                    style={{ width: '100px' }}
-                />
-            </div>
-        )
+          <div className="color-input-wrapper">
+            <input
+              type="color"
+              className="form-control-color"
+              value={value || '#000000'}
+              onChange={handleChange}
+            />
+            <input
+              type="text"
+              {...commonProps}
+              className="form-control color-text"
+              style={{ width: '100px' }}
+            />
+          </div>
+        );
+      case 'password':
+        return (
+          <div className="password-input-wrapper">
+            <input
+              type={showPassword ? 'text' : 'password'}
+              {...commonProps}
+            />
+            <button
+              type="button"
+              className="toggle-password"
+              onClick={() => setShowPassword(!showPassword)}
+              tabIndex={-1}
+            >
+              {showPassword ? '🙈' : '👁️'}
+            </button>
+          </div>
+        );
       default:
         return (
-          <div className={showBrowse ? 'd-flex' : ''}>
+          <div className={showBrowse ? 'input-with-action' : ''}>
             <input
-              className={`form-control ${error ? 'is-invalid' : ''}`}
               type={type || 'text'}
-              value={value === undefined || value === null ? '' : value}
-              onChange={handleChange}
-              placeholder={placeholder}
+              {...commonProps}
               min={min}
               max={max}
               step={step}
-              style={showBrowse ? { flex: 1 } : undefined}
             />
             {showBrowse && (
               <button
                 type="button"
-                className="btn btn-outline-secondary ms-2"
+                className="btn-action"
                 onClick={handleBrowse}
                 disabled={isBrowsing}
-                style={{ whiteSpace: 'nowrap' }}
               >
-                {isBrowsing ? '...' : 'Browse'}
+                {isBrowsing ? '...' : '📁'}
               </button>
             )}
           </div>
         );
     }
   };
-
+  
   return (
-    <div className="mb-3">
-      <label className="form-label d-flex justify-content-between">
-        <span>
-          {label}
-          {(tooltipKey || tooltipText) && (
-            <TooltipIcon 
-              tooltipKey={tooltipKey}
-              tooltipText={tooltipText}
-              tooltipRecommended={tooltipRecommended}
-            />
-          )}
-        </span>
-        {helpText && <small className="text-muted">{helpText}</small>}
+    <div className={`config-field ${error ? 'field-error' : ''} ${disabled ? 'field-disabled' : ''}`}>
+      <label className="field-label" htmlFor={inputId}>
+        <span className="label-icon">{getFieldIcon()}</span>
+        <span className="label-text">{label}</span>
+        {required && <span className="required-mark">*</span>}
+        {(tooltipKey || tooltipText) && (
+          <TooltipIcon 
+            tooltipKey={tooltipKey}
+            tooltipText={tooltipText}
+            tooltipRecommended={tooltipRecommended}
+          />
+        )}
       </label>
-      {renderInput()}
-      {error && <div className="invalid-feedback d-block">{error}</div>}
+      
+      <div className="field-input-container">
+        {renderInput()}
+        {testConnection && (
+          <button
+            type="button"
+            className="btn-test-connection"
+            onClick={handleTestConnection}
+            disabled={isValidating}
+          >
+            {isValidating ? '⏳' : '🔗'} Test
+          </button>
+        )}
+      </div>
+      
+      <ValidationBadge error={error} warning={warning} />
+      {helpText && <div className="field-help">{helpText}</div>}
     </div>
   );
 };

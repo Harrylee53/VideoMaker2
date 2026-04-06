@@ -68,6 +68,18 @@ export const exportConfig = () => client.post('/config/export');
 
 export const validateConfig = () => client.post('/config/validate');
 
+export const resetConfigSection = (section) => client.post(`/config/reset/${section}`);
+
+export const testApiConnection = (service, payload) => client.post(`/config/test/${service}`, payload);
+
+export const getEdgeTTSVoices = () => client.get('/config/voices/edge-tts');
+
+export const getOpenRouterModels = () => client.get('/config/models/openrouter');
+
+export const getConfigDefaults = () => client.get('/config/defaults');
+
+export const getConfigHealth = () => client.get('/config/health');
+
 export const reloadConfig = async () => {
   apiLogger.debug('GET /config (reload)');
   const response = await client.get('/config');
