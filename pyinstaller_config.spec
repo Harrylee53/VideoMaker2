@@ -70,6 +70,7 @@ build_info_file.write_text(
 datas.extend([
     (str(version_file), "."),
     (str(build_info_file), "."),
+    (str(project_root / "release_policy.json"), "."),
 ])
 
 for src, dest in [

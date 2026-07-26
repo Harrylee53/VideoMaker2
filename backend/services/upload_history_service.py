@@ -40,7 +40,9 @@ class UploadHistoryService(BaseService):
             if override:
                 self.results_dir = Path(override).expanduser().resolve()
             else:
-                self.results_dir = (Path.cwd() / "results").resolve()
+                from backend.utils.user_data import resolve_user_data_paths
+
+                self.results_dir = resolve_user_data_paths().results_dir
         
         # History file path
         self.history_file = self.results_dir / ".upload_history.json"

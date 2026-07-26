@@ -1,0 +1,25 @@
+# Video Quality Configuration
+# Resolution, bitrate, and codec optimization
+
+[output]
+resolution = "1080x1920"
+fps = 30
+format = "mp4"
+pixel_format = "yuv420p"
+
+[quality]
+crf = 20
+preset = "medium"
+profile = "high"
+level = "4.0"
+
+[bitrate]
+video_min = "2M"
+video_target = "5M"
+video_max = "8M"
+audio = "192k"
+
+[scaling]
+method = "lanczos"
+sharpen = 0.5
+denoise = 0.3

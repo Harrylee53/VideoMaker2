@@ -43,7 +43,7 @@ def test_results_mount_precedes_spa_and_serves_existing_file():
     paths = [getattr(route, "path", None) for route in app.routes]
     assert paths.index("/results") < paths.index("")
 
-    results_root = Path.cwd() / "results"
+    results_root = app.state.video_service.results_dir
     fixture_dir = results_root / ".route-test"
     fixture_dir.mkdir(parents=True, exist_ok=True)
     fixture = fixture_dir / "reachable.txt"
@@ -107,16 +107,39 @@ def test_config_redaction_removes_nested_secret_values():
 
 
 def test_configuration_api_returns_status_without_secret_values():
+    config_service = app.state.config_service
+    original = (
+        config_service.config_path.read_bytes()
+        if config_service.config_path.exists()
+        else None
+    )
+    config_service._write_raw_config(
+        {
+            "reddit": {
+                "creds": {
+                    "client_secret": "must-not-be-returned",
+                    "password": "must-not-be-returned",
+                }
+            }
+        }
+    )
     client = TestClient(app)
-    config_response = client.get("/api/v1/config")
-    status_response = client.get("/api/v1/config/credentials")
-    assert config_response.status_code == 200
-    assert status_response.status_code == 200
-    assert set(status_response.json()) == {"credentials_configured"}
+    try:
+        config_response = client.get("/api/v1/config")
+        status_response = client.get("/api/v1/config/credentials")
+        assert config_response.status_code == 200
+        assert status_response.status_code == 200
+        assert set(status_response.json()) == {"credentials_configured"}
 
-    settings = config_response.json()["settings"]
-    assert settings["reddit"]["creds"].get("client_secret", "") == ""
-    assert settings["reddit"]["creds"].get("password", "") == ""
+        settings = config_response.json()["settings"]
+        assert settings["reddit"]["creds"].get("client_secret", "") == ""
+        assert settings["reddit"]["creds"].get("password", "") == ""
+        assert "must-not-be-returned" not in config_response.text
+    finally:
+        if original is None:
+            config_service.config_path.unlink(missing_ok=True)
+        else:
+            config_service.config_path.write_bytes(original)
 
 
 def test_platform_account_validation_is_redacted(monkeypatch):
@@ -145,19 +168,21 @@ def test_credential_store_is_write_only_and_supports_clear(tmp_path):
     assert store.is_configured("youtube") is False
 
 
-def test_credential_store_defaults_to_persistent_working_directory(tmp_path, monkeypatch):
-    """Bundled app resources are temporary, so credentials must live with config.toml."""
+def test_credential_store_defaults_to_per_user_app_data(tmp_path, monkeypatch):
+    """Bundled app resources are temporary, so credentials live in per-user storage."""
 
     working_directory = tmp_path / "installed-app"
     working_directory.mkdir()
     monkeypatch.chdir(working_directory)
+    monkeypatch.setenv("APPDATA", str(tmp_path / "roaming"))
     monkeypatch.delenv("VIDEOMAKER2_SECRETS_DIR", raising=False)
     monkeypatch.delenv("VIDEOMAKER2_CONFIG_PATH", raising=False)
+    monkeypatch.delenv("VIDEOMAKER2_USER_HOME", raising=False)
 
     store = CredentialStore()
     store.save("reddit", {"client_secret": "persisted-secret"})
 
-    assert store.root == working_directory / "secrets"
+    assert store.root == (tmp_path / "roaming" / "VideoMaker2" / "secrets").resolve()
     assert CredentialStore().load("reddit")["client_secret"] == "persisted-secret"
 
 

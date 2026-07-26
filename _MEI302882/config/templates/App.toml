@@ -1,0 +1,21 @@
+# App Configuration
+# General application settings and directory paths
+
+[settings]
+# General settings
+allow_nsfw = false
+theme = "dark"  # Options: dark, light, transparent
+times_to_run = 1
+max_parallel = 1  # Number of videos to generate in parallel (1 = sequential, 2+ = parallel)
+opacity = 0.9  # 0.0 to 1.0
+storymode = false
+storymodemethod = 1  # 0 or 1
+storymode_max_length = 1000
+resolution_w = 1080
+resolution_h = 1920
+zoom = 1.0  # 0.1 to 2.0
+channel_name = "Reddit Tales"
+
+[paths]
+# Directory paths
+uploaded_dir = "uploaded"

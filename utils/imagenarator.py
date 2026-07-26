@@ -42,9 +42,13 @@ def _render_or_restore_image(
     digest = hashlib.sha256(
         json.dumps(identity, sort_keys=True, ensure_ascii=False, default=str).encode("utf-8")
     ).hexdigest()
-    cache_root = Path(
-        os.getenv("VIDEOMAKER2_IMAGE_CACHE", str(Path.cwd() / "data" / "cache" / "images"))
-    )
+    cache_override = os.getenv("VIDEOMAKER2_IMAGE_CACHE")
+    if cache_override:
+        cache_root = Path(cache_override)
+    else:
+        from backend.utils.user_data import resolve_user_data_paths
+
+        cache_root = resolve_user_data_paths().image_cache_dir
     cache_path = cache_root / digest[:2] / f"{digest}.png"
     output_path.parent.mkdir(parents=True, exist_ok=True)
 

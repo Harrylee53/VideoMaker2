@@ -1,0 +1,45 @@
+# TTS (Text-to-Speech) Configuration
+# All text-to-speech settings and engine-specific configurations
+
+voice_choice = "edge-tts"  # Recommended: edge-tts (online) or supertonic (local)
+random_voice = false
+
+# ElevenLabs settings
+elevenlabs_voice_name = "Adam"
+elevenlabs_api_key = ""
+
+# AWS Polly settings
+aws_polly_voice = "Joey"
+
+# StreamLabs Polly settings
+streamlabs_polly_voice = "Matthew"
+
+# TikTok settings
+tiktok_voice = "en_us_ghostface"
+tiktok_sessionid = ""
+
+# Pyttsx settings
+python_voice = 1
+py_voice_num = 2
+
+# Piper settings
+piper_model = "en_US-ryan-high.onnx"
+piper_executable = "piper"
+
+# Edge Neural settings (free, online, no API key)
+edge_voice = "en-US-AriaNeural"
+edge_rate = "+0%"
+edge_pitch = "+0Hz"
+edge_volume = "+0%"
+
+# Supertonic 3 settings (free, local; downloads ~400 MB on first use)
+supertonic_voice = "F3"  # M1-M5 or F1-F5
+supertonic_speed = 1.05  # 0.7-2.0
+supertonic_steps = 8  # 5 balanced, 8 recommended, 10 higher quality
+
+# Advanced TTS settings
+parallel_synthesis = false  # Enable parallel TTS synthesis (compatible engines only)
+max_workers = 4  # Number of concurrent TTS threads (when parallel_synthesis is true)
+retry_attempts = 3  # Number of retry attempts for failed TTS jobs
+no_emojis = false  # Remove emojis from text before TTS
+silence_duration = 0.5  # Duration of silence between audio clips in seconds

@@ -31,4 +31,4 @@ def test_packaged_build_reads_embedded_metadata(tmp_path, monkeypatch):
 
     assert result["packaged"] is True
     assert result["build_id"] == "20260724.123456"
-    assert result["display"] == "v3.3.0 · build 20260724.123456"
+    assert result["display"] == "v3.3.0 \u00b7 build 20260724.123456"

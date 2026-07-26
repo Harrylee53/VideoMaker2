@@ -1,0 +1,11 @@
+# Background Configuration
+# Background video and audio settings
+
+background_video = "minecraft"  # Options: minecraft, gta, rocket-league, etc.
+background_audio = "lofi"  # Options: lofi, lofi-2, chill-summer
+background_audio_volume = 0.15  # 0.0 to 1.0
+enable_extra_audio = false
+background_thumbnail = false
+background_thumbnail_font_family = "arial"
+background_thumbnail_font_size = 96
+background_thumbnail_font_color = "255,255,255"

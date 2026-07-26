@@ -121,8 +121,14 @@ class VideoService(BaseService):
         self._max_history_size = DEFAULT_MAX_HISTORY_SIZE
         self._metadata_semaphore = asyncio.Semaphore(4)
         media_index_override = os.getenv("VIDEOMAKER2_MEDIA_INDEX")
+        if media_index_override:
+            media_index_path = Path(media_index_override)
+        else:
+            from backend.utils.user_data import resolve_user_data_paths
+
+            media_index_path = resolve_user_data_paths().media_index_path
         self._media_index_path = Path(
-            media_index_override or (Path.cwd() / "data" / "media_index.sqlite3")
+            media_index_path
         ).resolve()
         self._media_index_lock = threading.Lock()
         self._initialize_media_index()
@@ -213,7 +219,9 @@ class VideoService(BaseService):
         if override:
             path = Path(override).expanduser().resolve()
         else:
-            path = (Path.cwd() / "results").resolve()
+            from backend.utils.user_data import resolve_user_data_paths
+
+            path = resolve_user_data_paths().results_dir
         
         if not path.exists():
             try:
@@ -598,7 +606,9 @@ class VideoService(BaseService):
         if override:
             data_dir = Path(override).expanduser().resolve()
         else:
-            data_dir = (Path.cwd() / "data").resolve()
+            from backend.utils.user_data import resolve_user_data_paths
+
+            data_dir = resolve_user_data_paths().data_dir
         
         # Ensure data directory exists
         try:

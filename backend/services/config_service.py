@@ -164,7 +164,9 @@ class ConfigService:
             if override:
                 self.config_path = Path(override).expanduser().resolve()
             else:
-                self.config_path = (Path.cwd() / "config.toml").resolve()
+                from backend.utils.user_data import resolve_user_data_paths
+
+                self.config_path = resolve_user_data_paths().config_path
             
             # Store services or use lazy initialization
             self._background_service = background_service

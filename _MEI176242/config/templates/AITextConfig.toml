@@ -1,0 +1,23 @@
+# AI Text Refinement Configuration
+# OpenRouter-powered text cleaning and enhancement
+
+enabled = false
+provider = "openrouter"
+prompt_template = "default"
+max_retries = 3
+
+[prompts]
+default = """Clean up and refine the following text for TTS narration:
+- Remove URLs, special characters, and formatting
+- Expand abbreviations naturally
+- Fix grammar and punctuation
+- Ensure natural flow for speech"""
+
+custom = ""
+
+[cleaning]
+remove_urls = true
+remove_emojis = true
+expand_abbreviations = true
+fix_grammar = true
+max_length = 5000

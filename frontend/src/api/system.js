@@ -21,3 +21,10 @@ export const buildAndRestart = () => client.post('/system/build-restart', { conf
 export const getSystemStatus = () => client.get('/system/status');
 
 export const getSystemPaths = () => client.get('/system/paths');
+
+export const backupUserData = () => client.post('/system/user-data/backup');
+
+export const restoreUserData = (backupFile) => client.post('/system/user-data/restore', {
+  backup_file: backupFile,
+  confirm: true,
+});

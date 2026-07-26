@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import base64
 import json
 import os
 import re
@@ -20,6 +21,104 @@ SENSITIVE_KEY_PARTS = (
     "session_id",
     "cookie",
 )
+
+PROTECTED_CREDENTIAL_VERSION = 2
+
+
+def _windows_dpapi(data: bytes, *, decrypt: bool) -> bytes:
+    """Protect or unprotect bytes with the current Windows user's DPAPI key."""
+
+    if os.name != "nt":
+        raise OSError("Windows DPAPI is not available on this platform")
+
+    import ctypes
+    from ctypes import wintypes
+
+    class DataBlob(ctypes.Structure):
+        _fields_ = [
+            ("size", wintypes.DWORD),
+            ("data", ctypes.POINTER(ctypes.c_char)),
+        ]
+
+    input_buffer = ctypes.create_string_buffer(data)
+    input_blob = DataBlob(
+        len(data),
+        ctypes.cast(input_buffer, ctypes.POINTER(ctypes.c_char)),
+    )
+    output_blob = DataBlob()
+    crypt32 = ctypes.windll.crypt32
+    operation = crypt32.CryptUnprotectData if decrypt else crypt32.CryptProtectData
+    flags = 0x1  # CRYPTPROTECT_UI_FORBIDDEN
+
+    if decrypt:
+        succeeded = operation(
+            ctypes.byref(input_blob),
+            None,
+            None,
+            None,
+            None,
+            flags,
+            ctypes.byref(output_blob),
+        )
+    else:
+        succeeded = operation(
+            ctypes.byref(input_blob),
+            None,
+            None,
+            None,
+            None,
+            flags,
+            ctypes.byref(output_blob),
+        )
+    if not succeeded:
+        raise ctypes.WinError()
+
+    try:
+        return ctypes.string_at(output_blob.data, output_blob.size)
+    finally:
+        ctypes.windll.kernel32.LocalFree(output_blob.data)
+
+
+def _encode_credentials(value: Mapping[str, Any]) -> Dict[str, Any]:
+    serialized = json.dumps(dict(value), separators=(",", ":")).encode("utf-8")
+    if os.name == "nt":
+        protected = _windows_dpapi(serialized, decrypt=False)
+        protection = "windows-dpapi-user"
+    else:
+        # Other platforms still get restrictive file permissions and a versioned
+        # envelope. A native keyring can replace this without changing callers.
+        protected = serialized
+        protection = "restricted-file"
+    return {
+        "version": PROTECTED_CREDENTIAL_VERSION,
+        "protection": protection,
+        "payload": base64.b64encode(protected).decode("ascii"),
+    }
+
+
+def _decode_credentials(value: Any) -> Dict[str, str]:
+    if not isinstance(value, dict):
+        return {}
+
+    if value.get("version") != PROTECTED_CREDENTIAL_VERSION or "payload" not in value:
+        # Backward-compatible plaintext input. It is rewritten in protected form
+        # the next time the account is saved or migrated.
+        return {str(key): str(child) for key, child in value.items() if child is not None}
+
+    try:
+        raw = base64.b64decode(str(value["payload"]), validate=True)
+        protection = value.get("protection")
+        if protection == "windows-dpapi-user":
+            raw = _windows_dpapi(raw, decrypt=True)
+        elif protection != "restricted-file":
+            raise ValueError("Unsupported credential protection")
+        decoded = json.loads(raw.decode("utf-8"))
+    except (OSError, ValueError, TypeError, json.JSONDecodeError):
+        return {}
+
+    if not isinstance(decoded, dict):
+        return {}
+    return {str(key): str(child) for key, child in decoded.items() if child is not None}
 
 
 def is_sensitive_key(key: str) -> bool:
@@ -73,10 +172,9 @@ class CredentialStore:
         elif config_path:
             self.root = Path(config_path).expanduser().resolve().parent / "secrets"
         else:
-            # Keep credentials beside the user-editable config. In a PyInstaller
-            # build app_root() points at the temporary _MEIPASS extraction folder,
-            # which is deleted after every launch.
-            self.root = Path.cwd() / "secrets"
+            from backend.utils.user_data import resolve_user_data_paths
+
+            self.root = resolve_user_data_paths().secrets_dir
 
     def _platform_path(self, platform: str) -> Path:
         normalized = re.sub(r"[^a-z0-9_-]", "", platform.lower())
@@ -114,6 +212,16 @@ class CredentialStore:
             pass
         os.replace(temporary, target)
 
+    def _write_credentials(self, target: Path, value: Mapping[str, Any]) -> None:
+        self._atomic_json_write(target, _encode_credentials(value))
+
+    @staticmethod
+    def _read_credentials(target: Path) -> Dict[str, str]:
+        try:
+            return _decode_credentials(json.loads(target.read_text(encoding="utf-8")))
+        except (OSError, ValueError, TypeError, json.JSONDecodeError):
+            return {}
+
     def _load_accounts_index(self) -> Dict[str, Any]:
         target = self._accounts_index_path
         if not target.exists():
@@ -140,13 +248,10 @@ class CredentialStore:
         legacy_path = self._platform_path(platform)
         if not legacy_path.exists():
             return
-        try:
-            credentials = json.loads(legacy_path.read_text(encoding="utf-8"))
-        except (OSError, ValueError, TypeError):
+        credentials = self._read_credentials(legacy_path)
+        if not any(credentials.values()):
             return
-        if not isinstance(credentials, dict) or not any(credentials.values()):
-            return
-        self._atomic_json_write(self._account_path(platform, "default"), credentials)
+        self._write_credentials(self._account_path(platform, "default"), credentials)
         now = datetime.now(timezone.utc).isoformat()
         index["platforms"][platform] = {
             "default_account_id": "default",
@@ -155,6 +260,100 @@ class CredentialStore:
         self._save_accounts_index(index)
         migrated_path = legacy_path.with_suffix(".json.migrated")
         os.replace(legacy_path, migrated_path)
+
+    def import_legacy_root(self, source_root: Path) -> int:
+        """Import legacy accounts without overwriting either source or target."""
+
+        source_root = Path(source_root).expanduser().resolve()
+        if source_root == self.root.expanduser().resolve() or not source_root.exists():
+            return 0
+
+        imported = 0
+        target_index = self._load_accounts_index()
+        source_index_path = source_root / "accounts" / "index.json"
+        try:
+            source_index = json.loads(source_index_path.read_text(encoding="utf-8"))
+        except (OSError, ValueError, TypeError, json.JSONDecodeError):
+            source_index = {"platforms": {}}
+
+        source_platforms = source_index.get("platforms", {})
+        if not isinstance(source_platforms, dict):
+            source_platforms = {}
+
+        for platform, platform_index in source_platforms.items():
+            try:
+                normalized_platform = self._normalize_platform(str(platform))
+            except ValueError:
+                continue
+            if not isinstance(platform_index, dict):
+                continue
+
+            target_platform = target_index["platforms"].setdefault(
+                normalized_platform,
+                {"default_account_id": None, "accounts": []},
+            )
+            known_ids = {
+                str(account.get("id"))
+                for account in target_platform.get("accounts", [])
+                if isinstance(account, dict) and account.get("id")
+            }
+            for account in platform_index.get("accounts", []):
+                if not isinstance(account, dict) or not account.get("id"):
+                    continue
+                try:
+                    account_id = self._normalize_account_id(str(account["id"]))
+                except ValueError:
+                    continue
+                source_path = (
+                    source_root / "accounts" / normalized_platform / f"{account_id}.json"
+                )
+                target_path = self._account_path(normalized_platform, account_id)
+                credentials = self._read_credentials(source_path)
+                if not credentials or target_path.exists():
+                    continue
+                self._write_credentials(target_path, credentials)
+                if account_id not in known_ids:
+                    target_platform["accounts"].append(dict(account))
+                    known_ids.add(account_id)
+                imported += 1
+
+            source_default = platform_index.get("default_account_id")
+            if not target_platform.get("default_account_id") and source_default in known_ids:
+                target_platform["default_account_id"] = source_default
+
+        # Older single-account files predate accounts/index.json.
+        for platform in ("reddit", "youtube", "tiktok", "instagram", "facebook"):
+            source_path = source_root / f"{platform}.json"
+            credentials = self._read_credentials(source_path)
+            if not credentials:
+                continue
+            target_platform = target_index["platforms"].setdefault(
+                platform,
+                {"default_account_id": None, "accounts": []},
+            )
+            if target_platform.get("accounts"):
+                continue
+            account_id = "default"
+            self._write_credentials(self._account_path(platform, account_id), credentials)
+            now = datetime.now(timezone.utc).isoformat()
+            target_platform.update(
+                {
+                    "default_account_id": account_id,
+                    "accounts": [
+                        {
+                            "id": account_id,
+                            "name": "Default",
+                            "created_at": now,
+                            "updated_at": now,
+                        }
+                    ],
+                }
+            )
+            imported += 1
+
+        if imported:
+            self._save_accounts_index(target_index)
+        return imported
 
     def list_accounts(self, platform: str | None = None) -> Dict[str, list[Dict[str, Any]]]:
         """Return redacted account metadata, never stored credential fields."""
@@ -225,12 +424,9 @@ class CredentialStore:
         if cleaned_credentials:
             current = {}
             if target.exists():
-                try:
-                    current = json.loads(target.read_text(encoding="utf-8"))
-                except (OSError, ValueError, TypeError):
-                    current = {}
+                current = self._read_credentials(target)
             current.update(cleaned_credentials)
-            self._atomic_json_write(target, current)
+            self._write_credentials(target, current)
         elif not target.exists():
             raise ValueError("Credentials are required for a new account")
         now = datetime.now(timezone.utc).isoformat()
@@ -293,12 +489,7 @@ class CredentialStore:
         if resolved_id:
             target = self._account_path(platform, self._normalize_account_id(str(resolved_id)))
             if target.exists():
-                try:
-                    raw = json.loads(target.read_text(encoding="utf-8"))
-                    if isinstance(raw, dict):
-                        stored = {str(key): str(value) for key, value in raw.items() if value is not None}
-                except (OSError, ValueError, TypeError):
-                    stored = {}
+                stored = self._read_credentials(target)
         if account_id and not stored:
             raise ValueError("Configured account not found")
         if not account_id:

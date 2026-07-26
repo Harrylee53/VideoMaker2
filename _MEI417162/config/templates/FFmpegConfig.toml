@@ -1,0 +1,21 @@
+# FFmpeg Optimization Configuration
+# Hardware acceleration and codec settings
+
+[hardware]
+encoder = "cpu"
+decoder = "auto"
+device = 0
+
+[encoding]
+codec = "libx264"
+preset = "medium"
+crf = 23
+bitrate = "4M"
+max_bitrate = "6M"
+audio_codec = "aac"
+audio_bitrate = "192k"
+
+[optimization]
+threads = 0
+faststart = true
+hwaccel = "auto"

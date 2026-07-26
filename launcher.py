@@ -26,6 +26,17 @@ logging.basicConfig(
 logger = logging.getLogger(__name__)
 
 
+def _enforce_release_policy() -> None:
+    """Refuse packaged builds from the protected stale release line."""
+
+    from backend.utils.build_info import get_build_info
+    from backend.utils.release_guard import assert_release_allowed
+
+    build = get_build_info()
+    assert_release_allowed(build)
+    logger.info("Running %s [%s]", build["display"], build["release_status"])
+
+
 def _configure_runtime_environment() -> None:
     """Configure paths/env vars for packaged execution (ffmpeg, frontend build)."""
 
@@ -35,9 +46,21 @@ def _configure_runtime_environment() -> None:
             resolve_bundled_ffmpeg,
             resource_path,
         )
+        from backend.utils.user_data import configure_user_environment
     except Exception:
         logger.debug("Optional runtime utils not available, skipping runtime config")
         return
+
+    legacy_root = Path.cwd().resolve()
+    if not any((legacy_root / name).exists() for name in ("config.toml", "data", "secrets")):
+        legacy_root = (
+            Path(sys.executable).resolve().parent
+            if is_frozen()
+            else Path(__file__).resolve().parent
+        )
+    user_paths = configure_user_environment(legacy_root)
+    logger.info("User settings: %s", user_paths.config_path)
+    logger.info("User data: %s", user_paths.data_dir)
 
     # Persisted jobs remain visible after restart, but starting upload workers
     # must be an explicit user choice. Headless deployments may opt in by
@@ -141,6 +164,12 @@ def _build_arg_parser() -> argparse.ArgumentParser:
 
 def main(argv: Optional[List[str]] = None) -> int:
     _configure_runtime_environment()
+    try:
+        _enforce_release_policy()
+    except RuntimeError as exc:
+        logger.error("Release blocked: %s", exc)
+        logger.error("Use Start VideoMaker2.cmd to select the latest known-good release.")
+        return 2
 
     parser = _build_arg_parser()
     args, remaining = parser.parse_known_args(argv)

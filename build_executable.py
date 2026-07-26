@@ -16,6 +16,7 @@ Notes:
 from __future__ import annotations
 
 import argparse
+import json
 import logging
 import shutil
 import subprocess
@@ -67,7 +68,23 @@ def _verify_executable(root: Path, exe_name: str = "VideoMaker2") -> Path:
             f"This may indicate an incomplete build."
         )
 
+    build_info_path = exe_path.parent / "_internal" / "build_info.json"
+    if not build_info_path.is_file():
+        raise RuntimeError(f"Build verification failed: metadata not found at {build_info_path}")
+    build_info = json.loads(build_info_path.read_text(encoding="utf-8"))
+    from backend.utils.release_guard import assert_release_allowed, load_release_policy
+
+    assert_release_allowed(
+        build_info,
+        policy=load_release_policy(root / "release_policy.json"),
+    )
+
     logger.info(f"Build verification successful: {exe_path}")
+    logger.info(
+        "Release guard passed: v%s build %s",
+        build_info.get("version"),
+        build_info.get("build_id"),
+    )
     logger.info(f"Executable size: {file_size:,} bytes ({file_size / (1024 * 1024):.2f} MB)")
     return exe_path
 

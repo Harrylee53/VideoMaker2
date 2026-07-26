@@ -199,9 +199,13 @@ class TikTokAdapter(BaseUploadAdapter):
         """Return a stable, account-specific browser profile directory."""
         base = Path(str(self.config.get("profile_dir", "profiles/tiktok"))).expanduser()
         if not base.is_absolute():
-            config_path = os.getenv("VIDEOMAKER2_CONFIG_PATH")
-            durable_root = Path(config_path).expanduser().resolve().parent if config_path else Path.cwd()
-            base = durable_root / base
+            profiles_root = os.getenv("VIDEOMAKER2_PROFILES_DIR")
+            if profiles_root:
+                base = Path(profiles_root).expanduser().resolve() / "tiktok"
+            else:
+                from backend.utils.user_data import resolve_user_data_paths
+
+                base = resolve_user_data_paths().profiles_dir / "tiktok"
         profile_name = re.sub(
             r"[^a-zA-Z0-9_-]",
             "-",

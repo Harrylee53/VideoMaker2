@@ -21,7 +21,13 @@ class CampaignService:
     """Store campaign documents in SQLite and run their managed background work."""
 
     def __init__(self, video_service: Any, upload_workflow: Any, credential_store: Any) -> None:
-        data_root = Path(os.getenv("VIDEOMAKER2_DATA_DIR", Path.cwd() / "data")).expanduser().resolve()
+        data_override = os.getenv("VIDEOMAKER2_DATA_DIR")
+        if data_override:
+            data_root = Path(data_override).expanduser().resolve()
+        else:
+            from backend.utils.user_data import resolve_user_data_paths
+
+            data_root = resolve_user_data_paths().data_dir
         data_root.mkdir(parents=True, exist_ok=True)
         self.database_path = data_root / "campaigns.sqlite3"
         self.video_service = video_service

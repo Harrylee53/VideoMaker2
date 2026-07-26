@@ -1,0 +1,100 @@
+# Upload Configuration
+# Multi-platform upload settings for YouTube, TikTok, Instagram, and Facebook
+
+[youtube]
+# YouTube upload settings
+enabled = false
+# API credential storage
+api_key_path = "secrets/youtube_api_key.txt"
+client_id = ""
+client_secret = ""
+refresh_token_path = "secrets/youtube_refresh_token.txt"
+# Channel metadata (populated by credential automation)
+channel_id = ""
+channel_title = ""
+# Output and visibility settings
+output_profile = "youtube_1080p"
+visibility = "private"
+schedule_offset_minutes = 0
+schedule_datetime = ""
+retry_limit = 3
+# Playlist and metadata
+playlist_id = ""
+tags = ["reddit", "stories"]
+category = "Entertainment"
+
+[tiktok]
+# TikTok upload settings
+enabled = false
+# Default: prepare the video in a persistent TikTok Studio browser, then wait
+# for the user to review the settings and click Post.
+upload_mode = "browser_assisted"
+browser_channel = "msedge"
+browser_login_timeout_seconds = 600
+browser_review_timeout_seconds = 1800
+# OAuth user token from TikTok's Content Posting API authorization flow.
+# Only required when upload_mode = "official_api".
+access_token_path = "secrets/tiktok_access_token.txt"
+# Output and visibility settings
+profile_dir = "profiles/tiktok"
+output_profile = "tiktok_1080x1920"
+visibility = "public"
+schedule_offset_minutes = 0
+schedule_datetime = ""
+retry_limit = 3
+# TikTok-specific settings
+max_hashtags = 8
+default_hashtags = ["reddit", "redditstories", "fyp"]
+auto_captions = true
+duet_enabled = false
+stitch_enabled = false
+is_aigc = true
+
+[instagram]
+# Instagram upload settings
+enabled = false
+# Credential storage
+business_account_id = ""
+username = ""
+password = ""
+auth_token_path = "secrets/instagram_auth_token.txt"
+auth_token_updated_at = ""
+# Output and visibility settings
+output_profile = "instagram_1080x1350"
+visibility = "public"
+schedule_offset_minutes = 0
+schedule_datetime = ""
+retry_limit = 3
+# Instagram-specific settings
+caption_hashtags = ["reddit", "stories", "redditstories"]
+use_stories = false
+carousel_enabled = false
+enable_comments = true
+enable_likes = true
+
+[facebook]
+# Facebook upload settings
+enabled = false
+# Credential storage
+app_id = ""
+app_secret = ""
+app_secret_path = "secrets/facebook_app_secret.txt"
+# Page access token used for uploads
+access_token_path = "secrets/facebook_access_token.txt"
+# Long-lived user access token (optional, but recommended for cross-account page selection and page token refresh)
+user_access_token_path = "secrets/facebook_user_access_token.txt"
+page_id = ""
+# Page metadata (populated by credential automation)
+page_name = ""
+access_token_updated_at = ""
+# Output and visibility settings
+output_profile = "facebook_1080x1920"
+visibility = "EVERYONE"
+schedule_offset_minutes = 0
+schedule_datetime = ""
+retry_limit = 3
+# Facebook-specific settings
+post_type = "video"
+enable_comments = true
+enable_shares = true
+allow_unknown_users = true

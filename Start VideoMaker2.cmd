@@ -2,11 +2,11 @@
 setlocal
 cd /d "%~dp0"
 
-if not exist "dist\VideoMaker2\VideoMaker2.exe" (
-    echo VideoMaker2 has not been built yet.
-    echo Run: .venv\Scripts\python.exe build_executable.py
+powershell.exe -NoProfile -ExecutionPolicy Bypass -File "%~dp0scripts\start_latest_release.ps1"
+if errorlevel 1 (
+    echo.
+    echo VideoMaker2 did not start because no approved current release was found.
+    echo This guard prevents the old April snapshot from replacing your working edition.
     pause
     exit /b 1
 )
-
-start "VideoMaker2" "dist\VideoMaker2\VideoMaker2.exe" --mode web --open-browser

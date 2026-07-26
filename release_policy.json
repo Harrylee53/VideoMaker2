@@ -1,0 +1,15 @@
+{
+  "schema_version": 1,
+  "product": "VideoMaker2",
+  "minimum_release_version": "3.3.0",
+  "blocked_before": "2026-07-01T00:00:00Z",
+  "blocked_snapshot": "April 2026 legacy snapshot",
+  "known_good_releases": [
+    {
+      "version": "3.3.0",
+      "build_id": "20260724.062232",
+      "built_at": "2026-07-24T06:22:32.509952Z",
+      "executable": "dist/VideoMaker2/VideoMaker2.exe"
+    }
+  ]
+}

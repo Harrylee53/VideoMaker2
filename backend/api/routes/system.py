@@ -7,6 +7,7 @@ import os
 import signal
 import subprocess
 import sys
+import zipfile
 from pathlib import Path
 from fastapi import APIRouter, Body, HTTPException, Request
 from pydantic import BaseModel
@@ -20,6 +21,13 @@ router = APIRouter(prefix="/system", tags=["system"])
 
 class ShutdownRequest(BaseModel):
     """Request to shutdown the server."""
+    confirm: bool = False
+
+
+class RestoreBackupRequest(BaseModel):
+    """Explicit path and confirmation for a user-data restore."""
+
+    backup_file: str
     confirm: bool = False
 
 
@@ -317,13 +325,57 @@ async def build_and_restart(request: ShutdownRequest):
 async def get_system_paths(request: Request):
     """Return key filesystem paths used by the backend."""
 
+    from backend.utils.user_data import resolve_user_data_paths
+
     video_service = request.app.state.video_service
     config_service = request.app.state.config_service
+    paths = resolve_user_data_paths()
 
     return {
         "results_dir": str(getattr(video_service, "results_dir", "")),
         "config_path": str(getattr(config_service, "config_path", "")),
+        "data_dir": str(paths.data_dir),
+        "secrets_dir": str(paths.secrets_dir),
+        "profiles_dir": str(paths.profiles_dir),
+        "backup_dir": str(paths.backup_dir),
+        "credentials_protected": os.name == "nt",
+        "credential_protection": (
+            "Windows user encryption (DPAPI)" if os.name == "nt" else "Restricted local files"
+        ),
     }
+
+
+@router.post("/user-data/backup")
+async def backup_user_data():
+    """Create a user-visible backup with no raw credential values."""
+
+    from backend.services.user_data_backup_service import UserDataBackupService
+
+    try:
+        return await asyncio.to_thread(UserDataBackupService().create_backup)
+    except (OSError, ValueError, zipfile.BadZipFile) as exc:
+        logger.error("User-data backup failed: %s", exc)
+        raise HTTPException(status_code=500, detail="User-data backup failed") from exc
+
+
+@router.post("/user-data/restore")
+async def restore_user_data(request: RestoreBackupRequest):
+    """Restore an explicit backup after creating a pre-restore recovery copy."""
+
+    if not request.confirm:
+        raise HTTPException(status_code=400, detail="Must set confirm=true to restore")
+    from backend.services.user_data_backup_service import UserDataBackupService
+
+    try:
+        return await asyncio.to_thread(
+            UserDataBackupService().restore_backup,
+            Path(request.backup_file),
+        )
+    except FileNotFoundError as exc:
+        raise HTTPException(status_code=404, detail="Backup file not found") from exc
+    except (OSError, ValueError, zipfile.BadZipFile) as exc:
+        logger.error("User-data restore failed: %s", exc)
+        raise HTTPException(status_code=400, detail="Backup file is invalid or unreadable") from exc
 
 
 @router.get("/status")

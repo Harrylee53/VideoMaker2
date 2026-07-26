@@ -250,7 +250,9 @@ def create_app() -> Any:
     if results_dir:
         results_path = Path(results_dir).expanduser().resolve()
     else:
-        results_path = (Path.cwd() / "results").resolve()
+        from backend.utils.user_data import resolve_user_data_paths
+
+        results_path = resolve_user_data_paths().results_dir
     
     logger.info(f"Preparing to mount results directory at {results_path}")
     try:
@@ -330,9 +332,13 @@ def create_app() -> Any:
         _merge_upload_defaults(raw_config.get("uploads", {})),
         config_service.credential_store,
     )
-    upload_state_path = Path(
-        os.getenv("VIDEOMAKER2_UPLOAD_STATE", Path.cwd() / "secrets" / "upload_state.json")
-    )
+    upload_state_override = os.getenv("VIDEOMAKER2_UPLOAD_STATE")
+    if upload_state_override:
+        upload_state_path = Path(upload_state_override).expanduser().resolve()
+    else:
+        from backend.utils.user_data import resolve_user_data_paths
+
+        upload_state_path = resolve_user_data_paths().upload_state_path
     app.state.upload_workflow = UploadWorkflow(
         upload_config,
         storage_path=str(upload_state_path),

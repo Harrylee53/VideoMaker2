@@ -1,0 +1,24 @@
+# Audio Mixing Configuration
+# Duration matching, looping, and proper mixing
+
+[mixing]
+tts_volume = 1.0
+background_volume = 0.15
+extra_audio_volume = 0.1
+normalize = true
+ducking = true
+ducking_threshold = -20
+ducking_amount = -10
+
+[duration]
+match_video = true
+fade_in = 1.0
+fade_out = 2.0
+loop_background = true
+min_duration = 10
+
+[output]
+sample_rate = 48000
+channels = 2
+codec = "aac"
+bitrate = "192k"
