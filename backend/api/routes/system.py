@@ -1,17 +1,17 @@
 """System control endpoints (shutdown, status, etc)."""
 
 import asyncio
+import importlib
 import logging
 import os
 import signal
 import subprocess
 import sys
-import tkinter as tk
 from pathlib import Path
-from tkinter import filedialog
 from fastapi import APIRouter, Body, HTTPException, Request
 from pydantic import BaseModel
 
+from backend.utils.build_info import get_build_info
 from backend.utils.websocket_manager import manager
 
 logger = logging.getLogger(__name__)
@@ -127,14 +127,15 @@ async def build_and_restart(request: ShutdownRequest):
             details="Upgrading pip and installing Python packages from requirements.txt",
         )
         
-        build_result = subprocess.run(
+        build_result = await asyncio.to_thread(
+            subprocess.run,
             [sys.executable, str(build_script)],
             cwd=str(project_root),
             capture_output=True,
             text=True,
             timeout=300,  # 5 minute timeout for build
             # On Windows, hide the console window
-            creationflags=subprocess.CREATE_NO_WINDOW if sys.platform == "win32" else 0
+            creationflags=subprocess.CREATE_NO_WINDOW if sys.platform == "win32" else 0,
         )
         
         build_output = build_result.stdout + build_result.stderr
@@ -330,7 +331,7 @@ async def get_system_status():
     """Get system status information."""
     return {
         "status": "running",
-        "version": "3.3.0"
+        **get_build_info(),
     }
 
 
@@ -345,6 +346,16 @@ async def select_folder(current_path: str = Body(default="")):
     
     def _open_folder_dialog():
         """Synchronous helper to open a folder dialog."""
+        try:
+            tk = importlib.import_module("tkinter")
+            filedialog = importlib.import_module("tkinter.filedialog")
+        except ImportError:
+            return {
+                "success": False,
+                "path": "",
+                "message": "Native folder selection is unavailable in this web build. Enter the path manually.",
+            }
+
         try:
             # Create and configure the Tk root
             root = tk.Tk()
@@ -409,6 +420,16 @@ async def select_file(current_path: str = Body(default="")):
     
     def _open_file_dialog():
         """Synchronous helper to open a file dialog."""
+        try:
+            tk = importlib.import_module("tkinter")
+            filedialog = importlib.import_module("tkinter.filedialog")
+        except ImportError:
+            return {
+                "success": False,
+                "path": "",
+                "message": "Native file selection is unavailable in this web build. Enter the path manually.",
+            }
+
         try:
             # Create and configure the Tk root
             root = tk.Tk()

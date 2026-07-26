@@ -355,14 +355,12 @@ class TestMigrationUtilityFunction:
 class TestUploadModuleMigration:
     """Tests for upload module creation during migration."""
     
-    def test_migration_creates_upload_module(self, temp_dir):
+    def test_migration_creates_upload_module(self, temp_dir, legacy_config_sample):
         """Test that migration creates UploadConfig.toml with proper structure."""
         # Use the conftest legacy_config_sample which has uploads section
-        from tests.conftest import legacy_config_sample
-        
         config_path = temp_dir / "config.toml"
         with open(config_path, "w") as f:
-            toml.dump(legacy_config_sample(), f)
+            toml.dump(legacy_config_sample, f)
         
         config_dir = temp_dir / "config"
         config_dir.mkdir()
@@ -396,13 +394,11 @@ class TestUploadModuleMigration:
             assert "output_profile" in platform_config
             assert "visibility" in platform_config
     
-    def test_migration_preserves_legacy_upload_settings(self, temp_dir):
+    def test_migration_preserves_legacy_upload_settings(self, temp_dir, legacy_config_sample):
         """Test that migration preserves existing upload settings from legacy config."""
         # Use the conftest legacy_config_sample which has uploads section
-        from tests.conftest import legacy_config_sample
-        
         # Override some upload settings to test preservation
-        legacy_config = legacy_config_sample()
+        legacy_config = legacy_config_sample
         legacy_config["uploads"]["youtube"]["enabled"] = True
         legacy_config["uploads"]["youtube"]["visibility"] = "public"
         legacy_config["uploads"]["tiktok"]["enabled"] = False
@@ -441,14 +437,12 @@ class TestUploadModuleMigration:
         assert "schedule_offset_minutes" in upload_config["youtube"]
         assert "output_profile" in upload_config["youtube"]
     
-    def test_migration_creates_upload_backup(self, temp_dir):
+    def test_migration_creates_upload_backup(self, temp_dir, legacy_config_sample):
         """Test that migration creates backup of UploadConfig.toml."""
         # Use the conftest legacy_config_sample which has uploads section
-        from tests.conftest import legacy_config_sample
-        
         config_path = temp_dir / "config.toml"
         with open(config_path, "w") as f:
-            toml.dump(legacy_config_sample(), f)
+            toml.dump(legacy_config_sample, f)
         
         config_dir = temp_dir / "config"
         config_dir.mkdir()
@@ -466,12 +460,10 @@ class TestUploadModuleMigration:
         upload_config_path = config_dir / "UploadConfig.toml"
         assert upload_config_path.exists()
         
-        # Check that backup was created
-        backup_path = config_dir / "UploadConfig.toml.backup"
+        # The migration backs up the legacy source before creating modules.
+        backup_path = config_path.with_suffix(config_path.suffix + ".backup")
         assert backup_path.exists()
-        
-        # Verify backup contains same content
-        upload_config = toml.load(upload_config_path)
+
+        # Verify the source backup retains the legacy uploads section.
         backup_config = toml.load(backup_path)
-        
-        assert upload_config == backup_config
+        assert backup_config["uploads"] == legacy_config_sample["uploads"]

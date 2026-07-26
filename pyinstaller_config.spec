@@ -3,17 +3,29 @@
 from __future__ import annotations
 
 import os
+import json
 import sys
+from datetime import datetime, timezone
 from pathlib import Path
 
-from PyInstaller.utils.hooks import collect_data_files, collect_submodules
+from PyInstaller.utils.hooks import collect_data_files, collect_submodules, copy_metadata
 
 
 # Get the project root - during build, this is the current working directory
 project_root = Path.cwd()
+# ``collect_submodules`` runs while this spec is evaluated, before Analysis
+# applies ``pathex``.  Ensure local application packages can be discovered at
+# that point regardless of how PyInstaller itself was launched.
+if str(project_root) not in sys.path:
+    sys.path.insert(0, str(project_root))
 
 # ---- Hidden imports ----
-hiddenimports: list[str] = []
+hiddenimports: list[str] = [
+    # The generator is loaded dynamically by launcher.py via runpy. The
+    # maintenance-only Tkinter interface remains runnable from source but is
+    # intentionally not shipped in the primary web executable.
+    "main",
+]
 
 # FastAPI backend (routes/services loaded via string/module imports)
 hiddenimports += collect_submodules("backend")
@@ -26,6 +38,7 @@ for module_name in [
     "TTS",
     "reddit",
     "piper",
+    "video_creation",
 ]:
     try:
         hiddenimports += collect_submodules(module_name)
@@ -35,7 +48,35 @@ for module_name in [
 # ---- Data files ----
 datas: list[tuple[str, str]] = []
 
+# Stamp every packaged executable with a unique UTC build identity.  The API
+# exposes this file so the UI can prove which PyInstaller bundle is running.
+version_file = project_root / "VERSION"
+app_version = version_file.read_text(encoding="utf-8").strip() if version_file.exists() else "unknown"
+build_time = datetime.now(timezone.utc)
+build_info_file = project_root / "build_info.json"
+build_info_file.write_text(
+    json.dumps(
+        {
+            "version": app_version,
+            "build_id": build_time.strftime("%Y%m%d.%H%M%S"),
+            "built_at": build_time.isoformat().replace("+00:00", "Z"),
+            "packaged": True,
+        },
+        indent=2,
+    )
+    + "\n",
+    encoding="utf-8",
+)
+datas.extend([
+    (str(version_file), "."),
+    (str(build_info_file), "."),
+])
+
 for src, dest in [
+    # The generation pipeline still validates the active configuration against
+    # this hidden legacy schema.  Directory collection can skip dot-files, so
+    # keep it as an explicit PyInstaller data entry.
+    (project_root / "utils" / ".config.template.toml", "utils"),
     (project_root / "config" / "templates", "config/templates"),
     (project_root / "changelogs", "changelogs"),
     (project_root / "fonts", "fonts"),
@@ -68,10 +109,23 @@ for pkg_name in [
     except Exception:
         pass
 
+# These libraries query their installed distribution version at runtime. Their
+# dist-info directories are not collected by ordinary module analysis.
+for distribution_name in ["imageio", "imageio-ffmpeg", "moviepy"]:
+    try:
+        datas += copy_metadata(distribution_name)
+    except Exception:
+        pass
+
 # ---- Build configuration ----
 block_cipher = None
 
-excludes: list[str] = []
+excludes: list[str] = [
+    # Native dialogs are optional in the web build and loaded lazily in source
+    # mode. Excluding Tcl/Tk keeps the primary package portable/headless.
+    "tkinter",
+    "_tkinter",
+]
 
 # If you want a smaller build, you can exclude heavyweight optional ML deps.
 # Note: excluding these will disable AI similarity features.
@@ -105,16 +159,27 @@ pyz = PYZ(a.pure, a.zipped_data, cipher=block_cipher)
 exe = EXE(
     pyz,
     a.scripts,
-    a.binaries,
-    a.zipfiles,
-    a.datas,
     [],
+    exclude_binaries=True,
     name="VideoMaker2",
     debug=False,
     bootloader_ignore_signals=False,
     strip=False,
     upx=True,
     upx_exclude=[],
-    runtime_tmpdir=None,
     console=True,
+)
+
+# A one-folder distribution starts directly from its bundled files. This
+# avoids extracting the several-hundred-megabyte application once for the web
+# server and again for every generator child process.
+coll = COLLECT(
+    exe,
+    a.binaries,
+    a.zipfiles,
+    a.datas,
+    strip=False,
+    upx=True,
+    upx_exclude=[],
+    name="VideoMaker2",
 )

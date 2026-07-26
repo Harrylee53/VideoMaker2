@@ -42,7 +42,7 @@ const ResultsViewer = () => {
   }, [location.search]);
 
   const handleBack = () => {
-    navigate('/generate');
+    navigate('/create');
   };
 
   const formatDuration = (seconds) => {

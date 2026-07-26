@@ -2,7 +2,11 @@
 # Background video and audio settings
 
 background_video = "minecraft"  # Options: minecraft, gta, rocket-league, etc.
+background_video_mode = "single"  # single or random_pool
+background_video_pool = ["minecraft"]
 background_audio = "lofi"  # Options: lofi, lofi-2, chill-summer
+background_audio_mode = "single"  # single or random_pool
+background_audio_pool = ["lofi"]
 background_audio_volume = 0.15  # 0.0 to 1.0
 enable_extra_audio = false
 background_thumbnail = false

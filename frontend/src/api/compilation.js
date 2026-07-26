@@ -49,6 +49,17 @@ export const startCompilation = (videoPaths) => {
   });
 };
 
+/** Generate fresh clips and automatically combine them. */
+export const startGeneratedCompilation = ({ videoCount = 10, maxParallel = 1 } = {}) => {
+  return client.post('/compilations/generate-full', {
+    video_count: videoCount,
+    max_parallel: maxParallel,
+  }).catch(err => {
+    logError('startGeneratedCompilation', err);
+    throw err;
+  });
+};
+
 /**
  * Get compilation job progress
  * @param {string} jobId - The job ID to check

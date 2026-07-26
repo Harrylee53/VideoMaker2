@@ -1,9 +1,94 @@
-import React, { useState, useEffect } from 'react';
-import { getChangelogs, getChangelog } from '../api/changelogs';
+import React, { useCallback, useEffect, useMemo, useState } from 'react';
+import { getChangelog, getChangelogs } from '../api/changelogs';
 import { formatDateTime } from '../utils/formatters';
 import Loading from '../components/Loading';
 import Error from '../components/Error';
 import { Toast, ToastContainer } from '../components/Toast';
+
+const PRODUCT_UPDATE_PATTERN = /^\d{4}-\d{2}-\d{2}_PRODUCT_UPDATE\.md$/i;
+
+const formatDocumentName = (filename) => filename
+  .replace(/\.md$/i, '')
+  .replace(/^\d{4}-\d{2}-\d{2}_/, '')
+  .replace(/_/g, ' ')
+  .toLowerCase()
+  .replace(/\b\w/g, (letter) => letter.toUpperCase());
+
+const renderInline = (value) => value.split(/(\*\*[^*]+\*\*|`[^`]+`)/g).map((part, index) => {
+  if (part.startsWith('**') && part.endsWith('**')) {
+    return <strong key={`${part}-${index}`}>{part.slice(2, -2)}</strong>;
+  }
+  if (part.startsWith('`') && part.endsWith('`')) {
+    return <code key={`${part}-${index}`}>{part.slice(1, -1)}</code>;
+  }
+  return part;
+});
+
+const MarkdownPreview = ({ content }) => {
+  const lines = content.replace(/\r\n/g, '\n').split('\n');
+  const blocks = [];
+  let index = 0;
+
+  while (index < lines.length) {
+    const line = lines[index].trim();
+    if (!line) {
+      index += 1;
+      continue;
+    }
+
+    if (line.startsWith('```')) {
+      const code = [];
+      index += 1;
+      while (index < lines.length && !lines[index].trim().startsWith('```')) {
+        code.push(lines[index]);
+        index += 1;
+      }
+      blocks.push(<pre key={`code-${index}`}><code>{code.join('\n')}</code></pre>);
+      index += 1;
+      continue;
+    }
+
+    const heading = line.match(/^(#{1,3})\s+(.+)$/);
+    if (heading) {
+      const Heading = `h${heading[1].length}`;
+      blocks.push(<Heading key={`heading-${index}`}>{renderInline(heading[2])}</Heading>);
+      index += 1;
+      continue;
+    }
+
+    if (/^[-*]\s+/.test(line)) {
+      const items = [];
+      while (index < lines.length && /^[-*]\s+/.test(lines[index].trim())) {
+        items.push(lines[index].trim().replace(/^[-*]\s+/, ''));
+        index += 1;
+      }
+      blocks.push(
+        <ul key={`list-${index}`}>
+          {items.map((item, itemIndex) => (
+            <li key={`${item}-${itemIndex}`}>{renderInline(item)}</li>
+          ))}
+        </ul>,
+      );
+      continue;
+    }
+
+    const paragraph = [line];
+    index += 1;
+    while (
+      index < lines.length
+      && lines[index].trim()
+      && !/^(#{1,3})\s+/.test(lines[index].trim())
+      && !/^[-*]\s+/.test(lines[index].trim())
+      && !lines[index].trim().startsWith('```')
+    ) {
+      paragraph.push(lines[index].trim());
+      index += 1;
+    }
+    blocks.push(<p key={`paragraph-${index}`}>{renderInline(paragraph.join(' '))}</p>);
+  }
+
+  return <div className="changelog-markdown">{blocks}</div>;
+};
 
 const Changelog = () => {
   const [loading, setLoading] = useState(true);
@@ -15,252 +100,182 @@ const Changelog = () => {
   const [loadingContent, setLoadingContent] = useState(false);
   const [toasts, setToasts] = useState([]);
 
-  const showToast = (title, message, type = 'info') => {
-    const id = Date.now();
-    setToasts((prev) => [...prev, { id, title, message, type }]);
-  };
+  const showToast = useCallback((title, message, type = 'info') => {
+    setToasts((previous) => [...previous, { id: `${Date.now()}-${Math.random()}`, title, message, type }]);
+  }, []);
 
-  const removeToast = (id) => {
-    setToasts((prev) => prev.filter((t) => t.id !== id));
-  };
-
-  const fetchFiles = async () => {
+  const fetchFiles = useCallback(async () => {
     try {
       setLoading(true);
       setError(null);
       const response = await getChangelogs();
-      setFiles(response.data.files || []);
-      
-      // Auto-select the first file
       const fileList = response.data.files || [];
-      if (fileList.length > 0 && !selectedFile) {
-        await loadFileContent(fileList[0].filename);
-      }
-    } catch (err) {
-      setError(err.response?.data?.message || err.message || 'Failed to load changelogs');
+      const latestProductUpdate = fileList.find((file) => PRODUCT_UPDATE_PATTERN.test(file.filename));
+      setFiles(fileList);
+      setSelectedFile((current) => current || latestProductUpdate?.filename || fileList[0]?.filename || null);
+    } catch (requestError) {
+      setError(requestError.response?.data?.detail || requestError.message || 'Failed to load updates');
     } finally {
       setLoading(false);
     }
-  };
+  }, []);
 
-  const loadFileContent = async (filename) => {
+  const loadFileContent = useCallback(async (filename) => {
     try {
       setLoadingContent(true);
       const response = await getChangelog(filename);
-      setSelectedFile(filename);
       setContent(response.data.content || '');
-    } catch (err) {
-      showToast('Error', 'Failed to load changelog content', 'error');
+    } catch (requestError) {
+      setContent('');
+      showToast('Could not open update', requestError.response?.data?.detail || 'Please try again.', 'error');
     } finally {
       setLoadingContent(false);
     }
-  };
+  }, [showToast]);
 
   useEffect(() => {
     fetchFiles();
-  }, []);
+  }, [fetchFiles]);
 
-  const handleDownload = (filename) => {
-    const fileContent = content;
-    const blob = new Blob([fileContent], { type: 'text/markdown' });
-    const url = URL.createObjectURL(blob);
-    const a = document.createElement('a');
-    a.href = url;
-    a.download = filename;
-    a.click();
-    URL.revokeObjectURL(url);
-    showToast('Download', `${filename} downloaded successfully`, 'success');
-  };
+  useEffect(() => {
+    if (selectedFile) loadFileContent(selectedFile);
+  }, [loadFileContent, selectedFile]);
 
-  const handleCopyContent = () => {
-    navigator.clipboard.writeText(content);
-    showToast('Copied', 'Changelog content copied to clipboard', 'success');
-  };
-
-  // Simple markdown to HTML converter
-  const renderMarkdown = (text) => {
-    if (!text) return '';
-    
-    let html = text
-      // Headers
-      .replace(/^### (.*$)/gim, '<h3>$1</h3>')
-      .replace(/^## (.*$)/gim, '<h2>$1</h2>')
-      .replace(/^# (.*$)/gim, '<h1>$1</h1>')
-      // Bold
-      .replace(/\*\*(.*?)\*\*/gim, '<strong>$1</strong>')
-      // Italic
-      .replace(/\*(.*?)\*/gim, '<em>$1</em>')
-      // Code blocks
-      .replace(/```(\w*)([\s\S]*?)```/gim, '<pre><code>$2</code></pre>')
-      // Inline code
-      .replace(/`([^`]+)`/gim, '<code style="background: var(--bg-primary); padding: 2px 6px; border-radius: 4px;">$1</code>')
-      // Links
-      .replace(/\[([^\]]+)\]\(([^)]+)\)/gim, '<a href="$2" target="_blank" rel="noopener noreferrer">$1</a>')
-      // Lists
-      .replace(/^\- (.*$)/gim, '<li>$1</li>')
-      .replace(/(<li>.*<\/li>)/gim, '<ul>$1</ul>')
-      // Paragraphs
-      .replace(/\n\n/g, '</p><p>')
-      // Line breaks
-      .replace(/\n/g, '<br />');
-    
-    return `<div>${html}</div>`;
-  };
-
-  // Filter files
-  const filteredFiles = files.filter((file) =>
-    file.filename.toLowerCase().includes(searchQuery.toLowerCase())
+  const productUpdates = useMemo(
+    () => files.filter((file) => PRODUCT_UPDATE_PATTERN.test(file.filename)),
+    [files],
   );
+  const archiveFiles = useMemo(() => files.filter((file) => {
+    if (PRODUCT_UPDATE_PATTERN.test(file.filename)) return false;
+    return formatDocumentName(file.filename).toLowerCase().includes(searchQuery.toLowerCase());
+  }), [files, searchQuery]);
+  const selectedDetails = files.find((file) => file.filename === selectedFile);
 
-  if (loading) {
-    return <Loading message="Loading changelogs..." />;
-  }
+  const handleDownload = () => {
+    const blob = new Blob([content], { type: 'text/markdown' });
+    const url = URL.createObjectURL(blob);
+    const anchor = document.createElement('a');
+    anchor.href = url;
+    anchor.download = selectedFile;
+    anchor.click();
+    URL.revokeObjectURL(url);
+    showToast('Downloaded', `${selectedFile} was saved.`, 'success');
+  };
 
+  const handleCopyContent = async () => {
+    try {
+      await navigator.clipboard.writeText(content);
+      showToast('Copied', 'The update was copied to your clipboard.', 'success');
+    } catch (copyError) {
+      showToast('Could not copy', 'Clipboard access is unavailable in this browser.', 'error');
+    }
+  };
+
+  if (loading) return <Loading message="Loading product updates..." />;
   if (error && files.length === 0) {
-    return <Error title="Changelog Error" message={error} onRetry={fetchFiles} />;
+    return <Error title="Changelog unavailable" message={error} onRetry={fetchFiles} />;
   }
 
   return (
-    <div>
-      <div className="page-header">
-        <h1 className="page-title">Changelog</h1>
-        <p className="page-description">Browse generated markdown changelogs</p>
-      </div>
+    <div className="changelog-page">
+      <header className="changelog-header">
+        <div>
+          <p className="eyebrow">Product history</p>
+          <h1>What&apos;s new</h1>
+          <p>Clear summaries of the improvements, fixes, and security work added to VideoMaker2.</p>
+        </div>
+        <button className="btn btn-secondary" type="button" onClick={fetchFiles}>Refresh updates</button>
+      </header>
 
-      <div style={{ display: 'grid', gridTemplateColumns: 'minmax(260px, 1fr) 2fr', gap: '16px' }}>
-        {/* File List */}
-        <div className="card">
-          <div className="card-header">
-            <h3 className="card-title">Files ({filteredFiles.length})</h3>
+      <section className="changelog-summary" aria-label="Changelog summary">
+        <div>
+          <strong>{productUpdates.length}</strong>
+          <span>Product update{productUpdates.length === 1 ? '' : 's'}</span>
+        </div>
+        <div>
+          <strong>{archiveFiles.length}</strong>
+          <span>Engineering notes</span>
+        </div>
+        <div>
+          <strong>{productUpdates[0] ? formatDateTime(productUpdates[0].modified_date) : 'Not available'}</strong>
+          <span>Last updated</span>
+        </div>
+      </section>
+
+      <div className="changelog-workspace">
+        <aside className="changelog-navigation" aria-label="Update documents">
+          <div className="changelog-nav-section">
+            <div className="changelog-nav-heading">
+              <strong>Latest updates</strong>
+              <span>{productUpdates.length}</span>
+            </div>
+            {productUpdates.length > 0 ? productUpdates.map((file, fileIndex) => (
+              <button
+                className={selectedFile === file.filename ? 'active' : ''}
+                key={file.filename}
+                onClick={() => setSelectedFile(file.filename)}
+                type="button"
+              >
+                <span>{formatDocumentName(file.filename)}</span>
+                <small>{fileIndex === 0 ? 'Current product update' : formatDateTime(file.modified_date)}</small>
+              </button>
+            )) : <p className="text-secondary">No product updates have been written yet.</p>}
           </div>
-          
-          <div className="form-group" style={{ marginBottom: '12px' }}>
+
+          <div className="changelog-nav-section changelog-archive">
+            <div className="changelog-nav-heading">
+              <strong>Engineering archive</strong>
+              <span>{archiveFiles.length}</span>
+            </div>
+            <label className="visually-hidden" htmlFor="changelog-search">Search engineering notes</label>
             <input
               className="input"
-              placeholder="Search files..."
+              id="changelog-search"
+              onChange={(event) => setSearchQuery(event.target.value)}
+              placeholder="Search older notes..."
+              type="search"
               value={searchQuery}
-              onChange={(e) => setSearchQuery(e.target.value)}
             />
-          </div>
-
-          <div style={{ maxHeight: '600px', overflowY: 'auto' }}>
-            {filteredFiles.length > 0 ? (
-              filteredFiles.map((file) => (
-                <div
+            <div className="changelog-document-list">
+              {archiveFiles.map((file) => (
+                <button
+                  className={selectedFile === file.filename ? 'active' : ''}
                   key={file.filename}
-                  onClick={() => loadFileContent(file.filename)}
-                  style={{
-                    padding: '12px',
-                    borderRadius: 'var(--radius-md)',
-                    cursor: 'pointer',
-                    background: selectedFile === file.filename ? 'var(--bg-hover)' : 'transparent',
-                    border: selectedFile === file.filename ? '1px solid var(--primary-color)' : '1px solid transparent',
-                    marginBottom: '4px',
-                  }}
-                  onMouseEnter={(e) => {
-                    if (selectedFile !== file.filename) {
-                      e.currentTarget.style.background = 'var(--bg-primary)';
-                    }
-                  }}
-                  onMouseLeave={(e) => {
-                    if (selectedFile !== file.filename) {
-                      e.currentTarget.style.background = 'transparent';
-                    }
-                  }}
+                  onClick={() => setSelectedFile(file.filename)}
+                  type="button"
                 >
-                  <div style={{ fontWeight: 500, marginBottom: '4px' }}>{file.filename}</div>
-                  <div className="text-secondary" style={{ fontSize: '0.75rem' }}>
-                    {formatDateTime(file.modified_date)}
-                  </div>
-                </div>
-              ))
-            ) : (
-              <div className="text-secondary" style={{ padding: '24px', textAlign: 'center' }}>
-                {files.length === 0 ? 'No changelogs found' : 'No files match search'}
-              </div>
-            )}
+                  <span>{formatDocumentName(file.filename)}</span>
+                  <small>{formatDateTime(file.modified_date)}</small>
+                </button>
+              ))}
+              {archiveFiles.length === 0 && <p className="text-secondary">No matching notes.</p>}
+            </div>
           </div>
-        </div>
+        </aside>
 
-        {/* Preview */}
-        <div className="card">
-          <div className="card-header">
-            <h3 className="card-title">
-              Preview
-              {selectedFile && <span style={{ fontSize: '0.875rem', marginLeft: '8px' }}>{selectedFile}</span>}
-            </h3>
+        <main className="changelog-reader">
+          <div className="changelog-reader-toolbar">
+            <div>
+              <span>{PRODUCT_UPDATE_PATTERN.test(selectedFile || '') ? 'Product update' : 'Engineering note'}</span>
+              <strong>{selectedFile ? formatDocumentName(selectedFile) : 'Select an update'}</strong>
+              {selectedDetails && <small>Updated {formatDateTime(selectedDetails.modified_date)}</small>}
+            </div>
             {selectedFile && (
-              <div style={{ display: 'flex', gap: '8px' }}>
-                <button
-                  className="btn btn-secondary"
-                  onClick={handleCopyContent}
-                  style={{ padding: '4px 12px', fontSize: '0.875rem' }}
-                >
-                  Copy
-                </button>
-                <button
-                  className="btn btn-secondary"
-                  onClick={() => handleDownload(selectedFile)}
-                  style={{ padding: '4px 12px', fontSize: '0.875rem' }}
-                >
-                  Download
-                </button>
+              <div>
+                <button className="btn btn-secondary" onClick={handleCopyContent} type="button">Copy</button>
+                <button className="btn btn-secondary" onClick={handleDownload} type="button">Download</button>
               </div>
             )}
           </div>
 
           {loadingContent ? (
-            <div style={{ padding: '48px', textAlign: 'center' }}>
-              <div className="spinner" style={{ margin: '0 auto 16px' }} />
-              <div className="text-secondary">Loading changelog...</div>
-            </div>
+            <div className="changelog-reader-state"><div className="spinner" /><span>Loading update...</span></div>
           ) : selectedFile && content ? (
-            <div
-              style={{
-                padding: '16px',
-                maxHeight: '700px',
-                overflowY: 'auto',
-                lineHeight: '1.6',
-              }}
-            >
-              <div
-                className="markdown-content"
-                dangerouslySetInnerHTML={{ __html: renderMarkdown(content) }}
-                style={{
-                  '& h1': { fontSize: '2rem', marginBottom: '16px', marginTop: '0' },
-                  '& h2': { fontSize: '1.5rem', marginBottom: '12px', marginTop: '24px' },
-                  '& h3': { fontSize: '1.25rem', marginBottom: '8px', marginTop: '16px' },
-                  '& p': { marginBottom: '12px' },
-                  '& pre': {
-                    background: 'var(--bg-primary)',
-                    padding: '12px',
-                    borderRadius: 'var(--radius-md)',
-                    overflowX: 'auto',
-                    marginBottom: '12px',
-                  },
-                  '& code': {
-                    fontFamily: 'monospace',
-                    fontSize: '0.875rem',
-                  },
-                  '& ul': { paddingLeft: '20px', marginBottom: '12px' },
-                  '& li': { marginBottom: '4px' },
-                  '& a': {
-                    color: 'var(--primary-color)',
-                    textDecoration: 'none',
-                  },
-                  '& a:hover': {
-                    textDecoration: 'underline',
-                  },
-                }}
-              />
-            </div>
+            <MarkdownPreview content={content} />
           ) : (
-            <div style={{ padding: '48px', textAlign: 'center' }}>
-              <div style={{ fontSize: '2rem', marginBottom: '12px' }}>📄</div>
-              <div className="text-secondary">Select a changelog file to preview</div>
-            </div>
+            <div className="changelog-reader-state"><span>Select an update to read it.</span></div>
           )}
-        </div>
+        </main>
       </div>
 
       <ToastContainer>
@@ -270,7 +285,7 @@ const Changelog = () => {
             title={toast.title}
             message={toast.message}
             type={toast.type}
-            onClose={() => removeToast(toast.id)}
+            onClose={() => setToasts((previous) => previous.filter((item) => item.id !== toast.id))}
           />
         ))}
       </ToastContainer>

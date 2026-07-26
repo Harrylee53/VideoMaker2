@@ -15,6 +15,7 @@ import argparse
 import logging
 import os
 import runpy
+import sys
 from pathlib import Path
 from typing import List, Optional
 
@@ -37,6 +38,11 @@ def _configure_runtime_environment() -> None:
     except Exception:
         logger.debug("Optional runtime utils not available, skipping runtime config")
         return
+
+    # Persisted jobs remain visible after restart, but starting upload workers
+    # must be an explicit user choice. Headless deployments may opt in by
+    # setting VIDEOMAKER2_RESUME_UPLOADS=1 before launching.
+    os.environ.setdefault("VIDEOMAKER2_RESUME_UPLOADS", "0")
 
     def _looks_like_frontend_build(path: Path) -> bool:
         if not (path / "index.html").exists():
@@ -103,11 +109,25 @@ def _launch_web(*, open_browser: bool) -> int:
         return 1
 
 
+def _launch_generation(arguments: List[str]) -> int:
+    """Run the CLI pipeline inside a frozen executable."""
+
+    original_argv = sys.argv[:]
+    try:
+        sys.argv = ["main.py", *arguments]
+        runpy.run_module("main", run_name="__main__")
+        return 0
+    except SystemExit as exc:
+        return int(exc.code or 0)
+    finally:
+        sys.argv = original_argv
+
+
 def _build_arg_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(description="VideoMaker2 Launcher")
     parser.add_argument(
         "--mode",
-        choices=("gui", "web"),
+        choices=("gui", "web", "generate"),
         help="Run a specific mode without showing the interactive menu.",
     )
     parser.add_argument(
@@ -122,13 +142,20 @@ def _build_arg_parser() -> argparse.ArgumentParser:
 def main(argv: Optional[List[str]] = None) -> int:
     _configure_runtime_environment()
 
-    args = _build_arg_parser().parse_args(argv)
+    parser = _build_arg_parser()
+    args, remaining = parser.parse_known_args(argv)
+
+    if args.mode != "generate" and remaining:
+        parser.error(f"unrecognized arguments: {' '.join(remaining)}")
 
     if args.mode == "gui":
         return _launch_gui()
 
     if args.mode == "web":
         return _launch_web(open_browser=args.open_browser)
+
+    if args.mode == "generate":
+        return _launch_generation(remaining)
 
     while True:
         _print_menu()

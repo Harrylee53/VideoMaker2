@@ -2,9 +2,11 @@
 Tests for YouTube upload adapter.
 """
 
-import pytest
-from unittest.mock import MagicMock, patch, mock_open
+from datetime import datetime, timezone
 from pathlib import Path
+from unittest.mock import MagicMock, patch, mock_open
+
+import pytest
 
 from uploads.youtube import YouTubeAdapter
 from uploads.models import UploadJob, UploadStatus
@@ -22,7 +24,7 @@ class TestYouTubeAdapter:
         adapter = YouTubeAdapter(youtube_config)
         assert adapter.platform_name == "youtube"
     
-    @patch("uploads.youtube.build")
+    @patch("googleapiclient.discovery.build")
     def test_authentication_missing_credentials(self, mock_build, youtube_config):
         """Test authentication with missing credentials."""
         config = youtube_config.copy()
@@ -36,8 +38,8 @@ class TestYouTubeAdapter:
         
         assert "client_id and client_secret are required" in str(exc_info.value)
     
-    @patch("uploads.youtube.Credentials")
-    @patch("uploads.youtube.build")
+    @patch("google.oauth2.credentials.Credentials")
+    @patch("googleapiclient.discovery.build")
     def test_authentication_with_refresh_token(self, mock_build, mock_creds, youtube_config, tmp_path):
         """Test authentication with existing refresh token."""
         # Create refresh token file
@@ -117,6 +119,24 @@ class TestYouTubeAdapter:
         payload = adapter.prepare_payload(job)
         
         assert payload.get("playlist_id") == "PLtest123"
+
+    def test_prepare_payload_schedules_private_release(self, youtube_config):
+        """YouTube owns the timer so publishing survives the desktop app closing."""
+        adapter = YouTubeAdapter(youtube_config)
+        job = UploadJob(
+            job_id="scheduled-123",
+            platform="youtube",
+            video_path="/path/to/video.mp4",
+            title="Scheduled Video",
+            description="Scheduled description",
+            visibility="public",
+            schedule_time=datetime(2026, 7, 21, 17, 0, tzinfo=timezone.utc),
+        )
+
+        payload = adapter.prepare_payload(job)
+
+        assert payload["status"]["privacyStatus"] == "private"
+        assert payload["status"]["publishAt"] == "2026-07-21T17:00:00Z"
     
     def test_validate_file_not_found(self, youtube_config):
         """Test file validation with missing file."""
@@ -128,8 +148,8 @@ class TestYouTubeAdapter:
         adapter = YouTubeAdapter(youtube_config)
         assert adapter.validate_file(test_video_file)
     
-    @patch("uploads.youtube.build")
-    @patch("uploads.youtube.MediaFileUpload")
+    @patch("googleapiclient.discovery.build")
+    @patch("googleapiclient.http.MediaFileUpload")
     def test_upload_success(self, mock_media, mock_build, youtube_config, test_video_file, event_collector):
         """Test successful upload."""
         adapter = YouTubeAdapter(youtube_config, event_callback=event_collector)
@@ -178,7 +198,7 @@ class TestYouTubeAdapter:
         # Check events were emitted
         assert len(event_collector.events) > 0
     
-    @patch("uploads.youtube.build")
+    @patch("googleapiclient.discovery.build")
     def test_upload_file_not_found(self, mock_build, youtube_config):
         """Test upload with missing file."""
         adapter = YouTubeAdapter(youtube_config)
@@ -197,8 +217,8 @@ class TestYouTubeAdapter:
         with pytest.raises(FileError):
             adapter.upload(job)
     
-    @patch("uploads.youtube.build")
-    @patch("uploads.youtube.MediaFileUpload")
+    @patch("googleapiclient.discovery.build")
+    @patch("googleapiclient.http.MediaFileUpload")
     def test_upload_quota_exceeded(self, mock_media, mock_build, youtube_config, test_video_file):
         """Test upload with quota exceeded error."""
         from googleapiclient.errors import HttpError
@@ -247,7 +267,7 @@ class TestYouTubeAdapter:
         mock_creds.refresh_token = "new_token"
         adapter._credentials = mock_creds
         
-        with patch("uploads.youtube.Request") as mock_request:
+        with patch("google.auth.transport.requests.Request") as mock_request:
             mock_creds.refresh.return_value = None
             result = adapter.refresh_token()
         

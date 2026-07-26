@@ -22,7 +22,7 @@ Multi-platform video upload service for automating uploads to YouTube, TikTok, I
 - **Base Adapter**: Abstract base class with common retry/auth logic
 - **Platform Adapters**: Specific implementations for each platform
   - `YouTubeAdapter`: YouTube Data API v3 with resumable uploads
-  - `TikTokAdapter`: TikTok API for Business
+  - `TikTokAdapter`: Browser-assisted TikTok Studio or official Content Posting API
   - `InstagramAdapter`: Instagram Graph API for Reels
   - `FacebookAdapter`: Facebook Graph API with chunked uploads
 
@@ -131,7 +131,9 @@ category = "Entertainment"
 
 [tiktok]
 enabled = true
-session_id_path = "secrets/tiktok_session.txt"
+upload_mode = "browser_assisted"
+profile_dir = "profiles/tiktok"
+browser_channel = "msedge"
 visibility = "public"
 retry_limit = 3
 max_hashtags = 8
@@ -155,11 +157,15 @@ Requires OAuth2 credentials (client_id, client_secret, refresh_token):
 
 ### TikTok
 
-Requires session ID from TikTok for Business:
+Browser-assisted mode is the default and does not require a developer app:
 
-1. Register TikTok for Business account
-2. Obtain session ID from cookies
-3. Store in `secrets/tiktok_session.txt`
+1. Add a named TikTok browser profile in the publishing account screen.
+2. Queue a video; a visible TikTok Studio browser opens automatically.
+3. Log in normally the first time.
+4. Review the prepared post and click TikTok's final Post button.
+
+Set `upload_mode = "official_api"` and provide an OAuth access token only when
+using an approved TikTok Content Posting API application.
 
 ### Instagram
 

@@ -27,12 +27,12 @@ function ConfigSidebar({ sections, activeSection, onSectionSelect, modified, val
         const icon = SECTION_ICONS[section.key] || '📋';
 
         return (
-          <div
-            key={section.key}
-            className={`config-sidebar-section ${isActive ? 'active' : ''}`}
-            onClick={() => onSectionSelect(section.key)}
-          >
-            <div className="config-sidebar-item">
+          <div key={section.key} className="config-sidebar-section">
+            <button
+              type="button"
+              className={`config-sidebar-item ${isActive ? 'active' : ''}`}
+              onClick={() => onSectionSelect(section.key)}
+            >
               <span className="item-icon">{icon}</span>
               <span className="item-label">{section.title}</span>
               {isModified && <span className="modified-dot" />}
@@ -41,7 +41,7 @@ function ConfigSidebar({ sections, activeSection, onSectionSelect, modified, val
                   {status ? '✓' : '⚠'}
                 </span>
               )}
-            </div>
+            </button>
           </div>
         );
       })}

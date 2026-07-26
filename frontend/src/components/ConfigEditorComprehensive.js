@@ -1,4 +1,4 @@
-import React, { useState, useEffect } from 'react';
+import React, { useState, useEffect, useCallback } from 'react';
 import { getConfig, updateConfig } from '../api/config';
 import { TOOLTIPS } from '../utils/tooltips';
 import { DEFAULT_VALUES } from '../utils/defaultValues';
@@ -215,20 +215,16 @@ const ComprehensiveConfigEditor = () => {
   const [unsavedChanges, setUnsavedChanges] = useState({});
   const [searchTerm, setSearchTerm] = useState('');
 
-  const showToast = (title, message, type = 'info') => {
+  const showToast = useCallback((title, message, type = 'info') => {
     const id = Date.now();
     setToasts((prev) => [...prev, { id, title, message, type }]);
-  };
+  }, []);
 
   const removeToast = (id) => {
     setToasts((prev) => prev.filter((t) => t.id !== id));
   };
 
-  useEffect(() => {
-    loadConfig();
-  }, []);
-
-  const loadConfig = async () => {
+  const loadConfig = useCallback(async () => {
     try {
       setLoading(true);
       const response = await getConfig();
@@ -239,7 +235,11 @@ const ComprehensiveConfigEditor = () => {
     } finally {
       setLoading(false);
     }
-  };
+  }, [showToast]);
+
+  useEffect(() => {
+    loadConfig();
+  }, [loadConfig]);
 
   const handleUpdate = (section, key, value) => {
     setConfig((prev) => ({
@@ -277,37 +277,6 @@ const ComprehensiveConfigEditor = () => {
     } finally {
       setSaving((prev) => ({ ...prev, [sectionName]: false }));
     }
-  };
-
-  // Filter settings based on search term
-  const filterSettings = (children) => {
-    if (!searchTerm || !children) return children;
-    
-    const searchLower = searchTerm.toLowerCase();
-    
-    // If children is an array, filter each child
-    if (Array.isArray(children)) {
-      return children.filter(child => {
-        // Return false for non-element/non-props children (text nodes, etc.)
-        if (!child || !child.props) return false;
-        const label = child.props.label || '';
-        const settingKey = child.props.settingKey || '';
-        const helpText = child.props.helpText || '';
-        const searchStr = `${label} ${settingKey} ${helpText}`.toLowerCase();
-        return searchStr.includes(searchLower);
-      });
-    }
-    
-    // If single child, check if it matches
-    if (children && children.props) {
-      const label = children.props.label || '';
-      const settingKey = children.props.settingKey || '';
-      const helpText = children.props.helpText || '';
-      const searchStr = `${label} ${settingKey} ${helpText}`.toLowerCase();
-      if (!searchStr.includes(searchLower)) return null;
-    }
-    
-    return children;
   };
 
   if (loading) return <Loading message="Loading configuration..." />;
@@ -629,9 +598,11 @@ const ComprehensiveConfigEditor = () => {
             <FormGroup label="Voice Choice" settingKey="tts.voice_choice">
               <select 
                 className="select" 
-                value={config.tts?.voice_choice || 'awspolly'}
+                value={config.tts?.voice_choice || 'edge-tts'}
                 onChange={(e) => handleUpdate('tts', 'voice_choice', e.target.value)}
               >
+                <option value="edge-tts">Edge Neural (Recommended - Free)</option>
+                <option value="supertonic">Supertonic 3 (Local)</option>
                 <option value="awspolly">AWS Polly</option>
                 <option value="elevenlabs">ElevenLabs</option>
                 <option value="tiktok">TikTok</option>
@@ -703,6 +674,46 @@ const ComprehensiveConfigEditor = () => {
             </FormGroup>
 
             {/* Conditional fields based on voice_choice */}
+            {config.tts?.voice_choice === 'edge-tts' && (
+              <>
+                <FormGroup label="Edge Neural Voice" settingKey="tts.edge_voice">
+                  <select
+                    className="select"
+                    value={config.tts?.edge_voice || 'en-US-AriaNeural'}
+                    onChange={(e) => handleUpdate('tts', 'edge_voice', e.target.value)}
+                  >
+                    <option value="en-US-AriaNeural">Aria (US Female)</option>
+                    <option value="en-US-JennyNeural">Jenny (US Female)</option>
+                    <option value="en-US-GuyNeural">Guy (US Male)</option>
+                    <option value="en-US-ChristopherNeural">Christopher (US Male)</option>
+                    <option value="en-GB-SoniaNeural">Sonia (UK Female)</option>
+                    <option value="en-GB-RyanNeural">Ryan (UK Male)</option>
+                  </select>
+                </FormGroup>
+                <FormGroup label="Edge Rate" settingKey="tts.edge_rate">
+                  <input className="input" type="text" value={config.tts?.edge_rate || '+0%'} onChange={(e) => handleUpdate('tts', 'edge_rate', e.target.value)} />
+                </FormGroup>
+                <FormGroup label="Edge Pitch" settingKey="tts.edge_pitch">
+                  <input className="input" type="text" value={config.tts?.edge_pitch || '+0Hz'} onChange={(e) => handleUpdate('tts', 'edge_pitch', e.target.value)} />
+                </FormGroup>
+              </>
+            )}
+
+            {config.tts?.voice_choice === 'supertonic' && (
+              <>
+                <FormGroup label="Supertonic Voice" settingKey="tts.supertonic_voice">
+                  <select className="select" value={config.tts?.supertonic_voice || 'F3'} onChange={(e) => handleUpdate('tts', 'supertonic_voice', e.target.value)}>
+                    {['F1', 'F2', 'F3', 'F4', 'F5', 'M1', 'M2', 'M3', 'M4', 'M5'].map((voice) => <option key={voice} value={voice}>{voice}</option>)}
+                  </select>
+                </FormGroup>
+                <FormGroup label="Supertonic Speed" settingKey="tts.supertonic_speed">
+                  <input className="input" type="number" min="0.7" max="2" step="0.05" value={config.tts?.supertonic_speed || 1.05} onChange={(e) => handleUpdate('tts', 'supertonic_speed', parseFloat(e.target.value) || 1.05)} />
+                </FormGroup>
+                <FormGroup label="Quality Steps" settingKey="tts.supertonic_steps">
+                  <input className="input" type="number" min="2" max="12" step="1" value={config.tts?.supertonic_steps || 8} onChange={(e) => handleUpdate('tts', 'supertonic_steps', parseInt(e.target.value, 10) || 8)} />
+                </FormGroup>
+              </>
+            )}
             {config.tts?.voice_choice === 'elevenlabs' && (
               <>
                 <FormGroup label="ElevenLabs Voice Name" settingKey="tts.elevenlabs_voice_name">
@@ -1377,7 +1388,7 @@ const ComprehensiveConfigEditor = () => {
           <button 
             className="btn btn-primary" 
             style={{ marginTop: '16px' }}
-            onClick={() => window.location.href = '/upload'}
+            onClick={() => window.location.href = '/publish'}
           >
             Go to Upload Settings
           </button>

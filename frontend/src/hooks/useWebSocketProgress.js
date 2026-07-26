@@ -18,7 +18,10 @@ export const useWebSocketProgress = ({ jobId, onEvent, enabled = true } = {}) =>
     if (!normalized?.startsWith('generation:')) return;
 
     const data = lastMessage.data || {};
-    if (jobId && data.job_id && data.job_id !== jobId) return;
+    // The shared socket can retain the most recent event across navigation.
+    // Never replay that event into a generator that has no active/restored job.
+    if (!jobId) return;
+    if (!data.job_id || data.job_id !== jobId) return;
 
     onEvent?.(normalized, data);
   }, [enabled, jobId, lastMessage, onEvent]);

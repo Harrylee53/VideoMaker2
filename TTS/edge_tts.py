@@ -175,7 +175,8 @@ class EdgeTTS:
         
         # Get voice from config
         tts_settings = settings.get_tts_settings()
-        voice = tts_settings.get("edge_voice", "")
+        edge_settings = settings.config.get("settings", {}).get("edge_tts", {})
+        voice = tts_settings.get("edge_voice") or edge_settings.get("voice", "")
         
         if voice and voice in EDGE_VOICES:
             return voice
@@ -222,7 +223,16 @@ class EdgeTTS:
     
     async def _generate_async(self, text: str, filepath: str, voice: str) -> float:
         """Async helper to generate TTS audio."""
-        communicate = edge_tts.Communicate(text, voice)
+        tts_settings = settings.get_tts_settings()
+        edge_settings = settings.config.get("settings", {}).get("edge_tts", {})
+        communicate = edge_tts.Communicate(
+            text,
+            voice,
+            rate=tts_settings.get("edge_rate") or edge_settings.get("rate", "+0%"),
+            pitch=tts_settings.get("edge_pitch") or edge_settings.get("pitch", "+0Hz"),
+            volume=tts_settings.get("edge_volume") or edge_settings.get("volume", "+0%"),
+            proxy=tts_settings.get("edge_proxy") or edge_settings.get("proxy") or None,
+        )
         await communicate.save(filepath)
         
         # Get audio duration

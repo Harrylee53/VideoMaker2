@@ -47,6 +47,10 @@ class CompilationService(BaseService):
         return videos
 
     async def start_compilation(self, video_paths: List[str]) -> CompilationJob:
+        available = {item["path"] for item in await self.list_available_videos()}
+        invalid = [path for path in video_paths if path not in available]
+        if invalid:
+            raise ValueError("One or more selected videos are not in the video library")
         job_id = str(uuid.uuid4())
         job = CompilationJob(
             job_id=job_id,
@@ -61,7 +65,86 @@ class CompilationService(BaseService):
         
         return job
 
+    async def start_generated_compilation(
+        self,
+        video_service: Any,
+        subreddit: str,
+        post_id: Optional[str],
+        video_count: int = 10,
+        max_parallel: int = 1,
+    ) -> CompilationJob:
+        """Create a job that generates fresh clips before compiling them."""
+        before = {item["path"] for item in await self.list_available_videos()}
+        generation = await video_service.generate_video(
+            video_id=f"compilation_{uuid.uuid4().hex}",
+            subreddit=subreddit,
+            post_id=post_id,
+            times_to_run=video_count,
+            max_parallel=max_parallel,
+        )
+        job_id = str(uuid.uuid4())
+        job = CompilationJob(
+            job_id=job_id,
+            status="running",
+            stage="generating",
+            message=f"Generating 0 of {video_count} videos",
+            video_paths=[],
+            generation_job_id=generation["job_id"],
+            created_at=datetime.utcnow(),
+        )
+        self.jobs[job_id] = job
+        asyncio.create_task(
+            self._run_generated_compilation(job_id, video_service, before, video_count)
+        )
+        return job
+
+    async def _run_generated_compilation(
+        self,
+        job_id: str,
+        video_service: Any,
+        before: set,
+        video_count: int,
+    ) -> None:
+        job = self.jobs[job_id]
+        try:
+            generation_state = video_service.get_generation_state(job.generation_job_id)
+            while generation_state["active"]:
+                completed = generation_state["completed_count"]
+                job.progress = min(70, (completed / video_count) * 70)
+                job.message = f"Generating {completed} of {video_count} videos"
+                await asyncio.sleep(1)
+                generation_state = video_service.get_generation_state(job.generation_job_id)
+
+            await video_service.wait_for_generation(job.generation_job_id)
+            available = await self.list_available_videos()
+            generated = [item for item in available if item["path"] not in before]
+            generated.sort(key=lambda item: item["created_at"])
+            if len(generated) < video_count:
+                raise RuntimeError(
+                    f"Generation completed with {len(generated)} new videos; {video_count} are required"
+                )
+            job.video_paths = [item["path"] for item in generated[-video_count:]]
+            job.stage = "compiling"
+            job.progress = 72
+            job.message = f"Combining {video_count} generated videos"
+            await self._assemble_job(job_id, progress_start=72)
+        except asyncio.CancelledError:
+            job.status = "failed"
+            job.error = "Cancelled by user"
+        except Exception as exc:
+            job.status = "failed"
+            job.error = str(exc)
+            job.message = str(exc)
+            await self.emit_event(
+                "compilation:error",
+                {"job_id": job_id, "error_message": str(exc)},
+                channel="progress",
+            )
+
     async def _run_compilation(self, job_id: str):
+        await self._assemble_job(job_id)
+
+    async def _assemble_job(self, job_id: str, progress_start: float = 0):
         job = self.jobs[job_id]
         try:
             from compilations_generator import assemble_compilation
@@ -78,10 +161,13 @@ class CompilationService(BaseService):
             # redirect stdout but that's messy in a multi-threaded env.
             # For now, we'll just emit a "started" event and wait for completion.
             
+            job.stage = "compiling"
+            job.message = "Starting assembly"
+            job.progress = progress_start
             await self.emit_event("compilation:progress", {
                 "job_id": job_id,
                 "status": "starting",
-                "progress": 0,
+                "progress": progress_start,
                 "current_clip": 0,
                 "total_clips": len(content_paths),
                 "message": "Starting assembly..."
@@ -109,6 +195,8 @@ class CompilationService(BaseService):
             
             job.status = "completed"
             job.progress = 100
+            job.stage = "completed"
+            job.message = "Compilation ready"
             job.output_path = str(output_path)
             job.completed_at = datetime.utcnow()
             
@@ -132,10 +220,14 @@ class CompilationService(BaseService):
     async def list_jobs(self) -> List[CompilationJob]:
         return list(self.jobs.values())
 
-    async def cancel_job(self, job_id: str) -> bool:
+    async def cancel_job(self, job_id: str, video_service: Optional[Any] = None) -> bool:
         if job_id in self.jobs and self.jobs[job_id].status == "running":
+            job = self.jobs[job_id]
+            if video_service and job.generation_job_id:
+                await video_service.cancel_generation(job.generation_job_id)
             # Real cancellation is hard with the current synchronous assemble_compilation
-            self.jobs[job_id].status = "failed"
-            self.jobs[job_id].error = "Cancelled by user"
+            job.status = "failed"
+            job.error = "Cancelled by user"
+            job.message = "Cancelled"
             return True
         return False

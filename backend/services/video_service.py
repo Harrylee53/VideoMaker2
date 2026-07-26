@@ -14,6 +14,8 @@ from pathlib import Path
 from typing import Any, Dict, List, Optional, Tuple, TYPE_CHECKING
 import subprocess
 import json
+import sqlite3
+import threading
 
 if TYPE_CHECKING:
     from backend.services.config_service import ConfigService
@@ -117,12 +119,93 @@ class VideoService(BaseService):
         self._jobs: Dict[str, asyncio.Task] = {}
         self._generation_history: List[Dict[str, Any]] = []
         self._max_history_size = DEFAULT_MAX_HISTORY_SIZE
+        self._metadata_semaphore = asyncio.Semaphore(4)
+        media_index_override = os.getenv("VIDEOMAKER2_MEDIA_INDEX")
+        self._media_index_path = Path(
+            media_index_override or (Path.cwd() / "data" / "media_index.sqlite3")
+        ).resolve()
+        self._media_index_lock = threading.Lock()
+        self._initialize_media_index()
         
         # Initialize history file path
         self._history_file = self._get_history_file_path()
         
         # Load existing history from disk
         self._load_history_from_disk()
+
+    def _initialize_media_index(self) -> None:
+        """Create the persistent media metadata index if needed."""
+        self._media_index_path.parent.mkdir(parents=True, exist_ok=True)
+        with sqlite3.connect(self._media_index_path) as connection:
+            connection.execute("PRAGMA journal_mode=WAL")
+            connection.execute(
+                """
+                CREATE TABLE IF NOT EXISTS media (
+                    path TEXT PRIMARY KEY,
+                    video_id TEXT NOT NULL,
+                    size INTEGER NOT NULL,
+                    modification_time REAL NOT NULL,
+                    duration REAL,
+                    upload_state TEXT NOT NULL DEFAULT 'never_uploaded',
+                    thumbnail_url TEXT,
+                    indexed_at TEXT NOT NULL
+                )
+                """
+            )
+
+    def _get_indexed_duration_sync(self, video_path: Path, size: int, mtime: float) -> Optional[float]:
+        """Return cached duration, probing only a new or changed file."""
+        path_key = str(video_path.resolve())
+        with self._media_index_lock, sqlite3.connect(self._media_index_path) as connection:
+            row = connection.execute(
+                "SELECT duration, size, modification_time FROM media WHERE path = ?",
+                (path_key,),
+            ).fetchone()
+        if row and int(row[1]) == size and float(row[2]) == mtime:
+            return row[0]
+
+        duration = get_video_duration(video_path)
+        video_id = f"{video_path.parent.name}:{video_path.stem}"
+        with self._media_index_lock, sqlite3.connect(self._media_index_path) as connection:
+            connection.execute(
+                """
+                INSERT INTO media (
+                    path, video_id, size, modification_time, duration, indexed_at
+                ) VALUES (?, ?, ?, ?, ?, ?)
+                ON CONFLICT(path) DO UPDATE SET
+                    video_id = excluded.video_id,
+                    size = excluded.size,
+                    modification_time = excluded.modification_time,
+                    duration = excluded.duration,
+                    indexed_at = excluded.indexed_at
+                """,
+                (path_key, video_id, size, mtime, duration, datetime.utcnow().isoformat()),
+            )
+        return duration
+
+    def _update_index_state(self, video_path: Path, upload_state: str) -> None:
+        """Persist the latest derived upload state for indexed media."""
+        with self._media_index_lock, sqlite3.connect(self._media_index_path) as connection:
+            connection.execute(
+                "UPDATE media SET upload_state = ? WHERE path = ?",
+                (upload_state, str(video_path.resolve())),
+            )
+
+    def _get_cached_media_rows_sync(self) -> Dict[str, Dict[str, Any]]:
+        """Load the lightweight portion of the media index in one query."""
+        with self._media_index_lock, sqlite3.connect(self._media_index_path) as connection:
+            rows = connection.execute(
+                "SELECT path, size, modification_time, duration, upload_state FROM media"
+            ).fetchall()
+        return {
+            row[0]: {
+                "size": int(row[1]),
+                "modification_time": float(row[2]),
+                "duration": row[3],
+                "upload_state": row[4],
+            }
+            for row in rows
+        }
 
     def _initialize_results_dir(self) -> Path:
         """Initialize and return the results directory path."""
@@ -160,6 +243,7 @@ class VideoService(BaseService):
                     videos.append(
                         {
                             "id": video_id,
+                            "video_path": str(video_file.resolve()),
                             "filename": video_file.name,
                             "platforms": [],
                             "caption_mode": "",
@@ -175,19 +259,52 @@ class VideoService(BaseService):
         return videos
 
     async def get_video(self, video_id: str) -> Optional[Dict[str, Any]]:
-        """Get a single video by ID.
-        
-        Args:
-            video_id: The unique video identifier
-            
-        Returns:
-            The video dictionary if found, None otherwise
-        """
-        videos = await self.list_videos()
-        for video in videos:
-            if video.get("id") == video_id:
-                return video
-        return None
+        """Get indexed metadata for one library video."""
+        video_path_value = self.get_video_path(video_id)
+        if video_path_value is None:
+            return None
+
+        video_path = Path(video_path_value)
+        metadata = await self.get_video_metadata_with_history(video_path)
+        if metadata is None:
+            return None
+        return {"id": video_id, **metadata}
+
+    async def get_indexed_video(
+        self,
+        video_id: str,
+        upload_history_service: Optional[Any] = None,
+    ) -> Optional[Dict[str, Any]]:
+        """Return the canonical explorer metadata for one library video."""
+        video_path_value = self.get_video_path(video_id)
+        if video_path_value is None:
+            return None
+
+        history = []
+        if upload_history_service is not None:
+            history = upload_history_service.get_upload_history(video_id)
+
+        metadata = await self.get_video_metadata_with_history(
+            Path(video_path_value),
+            history,
+        )
+        if metadata is None:
+            return None
+        return {"id": video_id, **metadata}
+
+    def get_video_path(self, video_id: str) -> Optional[str]:
+        """Resolve a library video ID without allowing traversal outside results."""
+        if not video_id or ":" not in video_id:
+            return None
+        source_folder, filename_stem = video_id.split(":", 1)
+        if any(part in source_folder or part in filename_stem for part in ("..", "\\", "/")):
+            return None
+        candidate = (self.results_dir / source_folder / f"{filename_stem}.mp4").resolve()
+        try:
+            candidate.relative_to(self.results_dir)
+        except ValueError:
+            return None
+        return str(candidate) if candidate.is_file() else None
 
     async def create_video(
         self,
@@ -241,6 +358,7 @@ class VideoService(BaseService):
         subreddit: Optional[str] = None,
         post_id: Optional[str] = None,
         max_parallel: int = 1,
+        encoding_profile: str = "balanced",
     ) -> Dict[str, Any]:
         """Initialize a new generation record in history.
         
@@ -269,6 +387,7 @@ class VideoService(BaseService):
             "settings": {
                 "video_count": int(video_count),
                 "max_parallel": int(max_parallel),
+                "encoding_profile": encoding_profile,
             },
             "source": subreddit or post_id or "unknown",
             # Individual video tracking with timestamps
@@ -345,7 +464,13 @@ class VideoService(BaseService):
             entry = videos[int(current) - 1]
             previous_status = entry.get("status")
             
-            entry["percentage"] = int(max(0, min(100, percentage)))
+            # Ordinary subprocess log lines carry no percentage. Preserve the
+            # highest observed value so progress never jumps back to zero.
+            previous_percentage = int(entry.get("percentage") or 0)
+            entry["percentage"] = max(
+                previous_percentage,
+                int(max(0, min(100, percentage))),
+            )
             entry["status"] = status
             if message:
                 entry["message"] = message
@@ -426,6 +551,27 @@ class VideoService(BaseService):
         finally:
             # Ensure task is removed from jobs dict regardless of outcome
             self._jobs.pop(job_id, None)
+
+    async def wait_for_generation(self, job_id: str) -> None:
+        """Wait for an active generation job and propagate its failure."""
+        task = self._jobs.get(job_id)
+        if task is None:
+            record = self._find_generation(job_id)
+            if record and record.get("status") == "success":
+                return
+            error = record.get("error") if record else None
+            raise RuntimeError(error or "Generation job is no longer available")
+        await task
+
+    def get_generation_state(self, job_id: str) -> Dict[str, Any]:
+        """Return a read-only progress snapshot for workflow orchestration."""
+        record = self._find_generation(job_id) or {}
+        return {
+            "active": job_id in self._jobs,
+            "status": record.get("status"),
+            "completed_count": int(record.get("completed_count") or 0),
+            "error": record.get("error"),
+        }
 
     async def clear_generation_history(self) -> Dict[str, Any]:
         """Clear all generation history."""
@@ -572,8 +718,51 @@ class VideoService(BaseService):
         # DEBUG: Log all progress lines for diagnosis
         logger.debug(f"[VideoService] [PARSE_DEBUG] Raw line: {line_str[:100]}")
 
+        # Parallel workers tag every line so progress from simultaneous videos
+        # is not incorrectly attributed to the first item in the queue.
+        tagged_line = re.match(r'^\[VIDEO:(\d+)/(\d+)\]\s?(.*)$', line_str)
+        if tagged_line:
+            current_video = int(tagged_line.group(1))
+            total_videos = int(tagged_line.group(2))
+            line_str = tagged_line.group(3)
+
+        stage_start = re.match(r"^STAGE_START:\s*([a-z_]+)$", line_str, re.IGNORECASE)
+        stage_timing = re.match(
+            r"^STAGE_TIMING:\s*([a-z_]+)\s+(\d+)$",
+            line_str,
+            re.IGNORECASE,
+        )
+        stage_labels = {
+            "reddit": "Fetching Reddit post",
+            "tts": "Generating narration",
+            "screenshots": "Creating screenshots",
+            "background": "Preparing background",
+            "render": "Encoding final video",
+        }
+
+        # Match the specific render marker before the generic PROGRESS marker;
+        # ``RENDER_PROGRESS`` contains the latter as a substring.
+        if stage_start:
+            stage = stage_start.group(1).lower()
+            message = stage_labels.get(stage, stage.replace("_", " ").title())
+        elif stage_timing:
+            stage = stage_timing.group(1).lower()
+            duration_ms = int(stage_timing.group(2))
+            label = stage_labels.get(stage, stage.replace("_", " ").title())
+            message = f"{label} finished in {duration_ms / 1000:.1f}s"
+        elif "RENDER_PROGRESS:" in line_str:
+            try:
+                render_percentage = float(line_str.split("RENDER_PROGRESS:", 1)[1].strip())
+                percentage = min(
+                    99,
+                    70 + round(max(0.0, min(100.0, render_percentage)) * 0.29),
+                )
+                message = f"Rendering video: {render_percentage:.0f}%"
+            except (TypeError, ValueError, IndexError):
+                message = "Rendering video"
+
         # Handle intermediate PROGRESS messages (give feedback but don't update percentage)
-        if "PROGRESS:" in line_str:
+        elif "PROGRESS:" in line_str:
             # Extract progress message but keep percentage at current level
             progress_msg = line_str.replace("PROGRESS:", "").strip()
             message = progress_msg if progress_msg else "Processing..."
@@ -588,7 +777,7 @@ class VideoService(BaseService):
                 if step_name in PROGRESS_STEPS:
                     percentage = PROGRESS_STEPS[step_name]
                     message = f"{step_name.replace('_', ' ').title()}"
-        
+
         elif "BATCH_START:" in line_str:
             message = "Starting batch generation"
             
@@ -645,6 +834,32 @@ class VideoService(BaseService):
             
         return current_video, total_videos, percentage, message
 
+    def _parse_stage_event(
+        self,
+        line_str: str,
+        times_to_run: int,
+    ) -> Tuple[int, Optional[str], Optional[int]]:
+        """Extract a tagged stage start or completed timing from generator output."""
+        current_video = 1
+        tagged_line = re.match(r"^\[VIDEO:(\d+)/(\d+)\]\s?(.*)$", line_str)
+        if tagged_line:
+            current_video = int(tagged_line.group(1))
+            line_str = tagged_line.group(3)
+
+        started = re.match(r"^STAGE_START:\s*([a-z_]+)$", line_str, re.IGNORECASE)
+        if started:
+            return current_video, started.group(1).lower(), None
+
+        completed = re.match(
+            r"^STAGE_TIMING:\s*([a-z_]+)\s+(\d+)$",
+            line_str,
+            re.IGNORECASE,
+        )
+        if completed:
+            return current_video, completed.group(1).lower(), int(completed.group(2))
+
+        return current_video, None, None
+
     def _parse_iteration_number(self, line_str: str) -> Optional[int]:
         """Extract current iteration from progress line.
         
@@ -659,7 +874,15 @@ class VideoService(BaseService):
             pass
         return None
 
-    async def _create_generation_process(self, times_to_run: int, max_parallel: int = 1) -> asyncio.subprocess.Process:
+    async def _create_generation_process(
+        self,
+        times_to_run: int,
+        max_parallel: int = 1,
+        subreddit: Optional[str] = None,
+        post_id: Optional[str] = None,
+        hardware_acceleration: Optional[str] = None,
+        encoding_profile: str = "balanced",
+    ) -> asyncio.subprocess.Process:
         """Create the video generation subprocess.
         
         Args:
@@ -669,8 +892,23 @@ class VideoService(BaseService):
         Returns:
             The created subprocess
         """
-        # Use -u flag for unbuffered output so progress updates are immediate
-        args = ["-u", "main.py", "--no-migration-prompt"]
+        # A frozen one-file app cannot execute ``python main.py``. Route the
+        # child process back through the launcher's internal generation mode.
+        if getattr(sys, "frozen", False):
+            args = ["--mode", "generate", "--no-migration-prompt"]
+            # Do not run inside PyInstaller's disposable _MEI extraction tree.
+            # The active configuration, assets and results live beside the
+            # application (or beside an explicitly configured config file).
+            config_path_value = getattr(self.config_service, "config_path", None)
+            if config_path_value:
+                config_path = Path(config_path_value).expanduser().resolve()
+                args.extend(["--config", str(config_path)])
+                generation_cwd = config_path.parent
+            else:
+                generation_cwd = Path.cwd().resolve()
+        else:
+            args = ["-u", "main.py", "--no-migration-prompt"]
+            generation_cwd = import_root
         if times_to_run > 1:
             args.extend(["--times-to-run", str(times_to_run)])
         if max_parallel > 1:
@@ -679,13 +917,38 @@ class VideoService(BaseService):
         # Create environment with UTF-8 encoding to fix Unicode errors on Windows
         env = os.environ.copy()
         env["PYTHONIOENCODING"] = "utf-8"
+        cpu_count = max(1, os.cpu_count() or 1)
+        env["VIDEOMAKER2_FFMPEG_THREADS"] = str(
+            max(1, cpu_count // max(1, max_parallel))
+        )
+        if subreddit:
+            env["VIDEOMAKER2_SUBREDDIT_OVERRIDE"] = subreddit
+        if post_id:
+            env["VIDEOMAKER2_POST_ID_OVERRIDE"] = post_id
+        if hardware_acceleration:
+            env["VIDEOMAKER2_GPU_ENCODER"] = hardware_acceleration
+        env["VIDEOMAKER2_ENCODING_PROFILE"] = encoding_profile
+        credential_store = getattr(self.config_service, "credential_store", None)
+        if credential_store is not None:
+            for key, value in credential_store.load_account("reddit").items():
+                env[f"VIDEOMAKER2_REDDIT_{key.upper()}"] = value
+            tts_credentials = credential_store.load_account("tts_tiktok")
+            if not tts_credentials:
+                tts_credentials = credential_store.load_account("tiktok")
+            session_value = (
+                tts_credentials.get("tiktok_sessionid")
+                or tts_credentials.get("session_id")
+                or tts_credentials.get("sessionid")
+            )
+            if session_value:
+                env["VIDEOMAKER2_TTS_TIKTOK_SESSIONID"] = session_value
         
         logger.info(f"[VideoService] Creating subprocess: {sys.executable} {' '.join(args)}")
         
         return await asyncio.create_subprocess_exec(
             sys.executable,
             *args,
-            cwd=str(import_root),
+            cwd=str(generation_cwd),
             stdout=asyncio.subprocess.PIPE,
             stderr=asyncio.subprocess.PIPE,
             env=env
@@ -717,6 +980,10 @@ class VideoService(BaseService):
                 logger.debug(f"[VideoService] [{job_id}] [main.py] {line_str}")
                 
                 current, total, percentage, message = self._parse_progress_line(line_str, times_to_run)
+                stage_video, stage_name, stage_duration_ms = self._parse_stage_event(
+                    line_str,
+                    times_to_run,
+                )
                 
                 # Update progress in state
                 status = "completed" if percentage >= 100 else "processing"
@@ -728,17 +995,31 @@ class VideoService(BaseService):
                     message=message,
                     status=status
                 )
+
+                if stage_name:
+                    record = self._find_generation(job_id)
+                    videos = record.get("videos", []) if record else []
+                    if 1 <= stage_video <= len(videos):
+                        entry = videos[stage_video - 1]
+                        entry["current_stage"] = stage_name
+                        if stage_duration_ms is not None:
+                            entry.setdefault("stage_timings_ms", {})[stage_name] = stage_duration_ms
                 
                 # Emit websocket event
+                event_payload = {
+                    "job_id": job_id,
+                    "current": current,
+                    "total": total,
+                    "percentage": percentage,
+                    "message": message,
+                }
+                if stage_name:
+                    event_payload["stage"] = stage_name
+                if stage_duration_ms is not None:
+                    event_payload["stage_duration_ms"] = stage_duration_ms
                 await self.emit_event(
                     "generation:progress",
-                    {
-                        "job_id": job_id,
-                        "current": current,
-                        "total": total,
-                        "percentage": percentage,
-                        "message": message,
-                    }
+                    event_payload,
                 )
                 
                 # Check for newly created videos
@@ -747,8 +1028,8 @@ class VideoService(BaseService):
         except Exception as exc:
             logger.error(f"[VideoService] [{job_id}] Error monitoring stdout: {exc}", exc_info=True)
 
-    async def _monitor_stderr(self, stream: asyncio.StreamReader, job_id: str) -> None:
-        """Monitor stderr of the generation process.
+    async def _monitor_stderr(self, stream: asyncio.StreamReader, job_id: str) -> Optional[str]:
+        """Monitor stderr and return the last actionable error line.
         
         Args:
             stream: The stderr stream to monitor
@@ -757,6 +1038,7 @@ class VideoService(BaseService):
         # Increase buffer limit to handle large FFmpeg error output
         stream._limit = 1024 * 1024  # 1MB buffer limit
         
+        last_error: Optional[str] = None
         try:
             while True:
                 line = await stream.readline()
@@ -769,8 +1051,22 @@ class VideoService(BaseService):
                         logger.warning(f"[VideoService] [{job_id}] FFmpeg DTS warning (non-critical): {line_str[:200]}...")
                         continue
                     logger.error(f"[VideoService] [{job_id}] [main.py Error] {line_str}")
+                    lowered = line_str.lower()
+                    if any(
+                        marker in lowered
+                        for marker in (
+                            "error:",
+                            "exception:",
+                            "modulenotfounderror",
+                            "packagenotfounderror",
+                            "requestexception",
+                        )
+                    ):
+                        last_error = line_str[-1200:]
         except Exception as exc:
             logger.error(f"[VideoService] [{job_id}] Error monitoring stderr: {exc}", exc_info=True)
+            last_error = f"Unable to read generator error output: {exc}"
+        return last_error
 
     async def _run_real_generation(
         self,
@@ -780,6 +1076,8 @@ class VideoService(BaseService):
         subreddit: Optional[str] = None,
         post_id: Optional[str] = None,
         max_parallel: int = 1,
+        hardware_acceleration: Optional[str] = None,
+        encoding_profile: str = "balanced",
     ) -> None:
         """Run real video generation using main.py.
 
@@ -808,11 +1106,18 @@ class VideoService(BaseService):
                 logger.warning(f"[VideoService] [{job_id}] Invalid or missing 'settings' in config")
 
             # Start the subprocess
-            process = await self._create_generation_process(times_to_run, max_parallel)
+            process = await self._create_generation_process(
+                times_to_run,
+                max_parallel,
+                subreddit=subreddit,
+                post_id=post_id,
+                hardware_acceleration=hardware_acceleration,
+                encoding_profile=encoding_profile,
+            )
             logger.info(f"[VideoService] [{job_id}] Subprocess started with PID={process.pid}")
 
             # Run monitors and wait for process
-            await asyncio.gather(
+            _, stderr_detail, _ = await asyncio.gather(
                 self._monitor_stdout(process.stdout, job_id, times_to_run, baseline_time),
                 self._monitor_stderr(process.stderr, job_id),
                 process.wait()
@@ -820,7 +1125,23 @@ class VideoService(BaseService):
 
             return_code = process.returncode
             if return_code != 0:
-                raise RuntimeError(f"main.py failed with return code {return_code}")
+                detail = f" Last error: {stderr_detail}" if stderr_detail else ""
+                raise RuntimeError(f"main.py failed with return code {return_code}.{detail}")
+
+            generated_paths = [
+                path
+                for path in self.results_dir.rglob("*.mp4")
+                if path.is_file() and path.stat().st_mtime >= baseline_time
+            ]
+            if len(generated_paths) < times_to_run:
+                record = self._find_generation(job_id)
+                last_message = ""
+                if record and record.get("videos"):
+                    last_message = str(record["videos"][-1].get("message", "")).strip()
+                detail = f" Last message: {last_message}" if last_message else ""
+                raise RuntimeError(
+                    f"Generation exited without producing {times_to_run} video file(s).{detail}"
+                )
 
             # Final completion
             duration_ms = int((time.perf_counter() - start_time) * 1000)
@@ -892,6 +1213,12 @@ class VideoService(BaseService):
             if record is not None:
                 record["status"] = "failed"
                 record["duration_ms"] = duration_ms
+                record["error"] = str(exc)
+                videos = record.get("videos") or []
+                if videos:
+                    videos[-1]["status"] = "failed"
+                    videos[-1]["message"] = str(exc)
+                    videos[-1]["completed_at"] = datetime.now().isoformat()
 
             # Save history to disk
             self._save_history_to_disk()
@@ -977,6 +1304,8 @@ class VideoService(BaseService):
         post_id: Optional[str] = None,
         times_to_run: int = 1,
         max_parallel: int = 1,
+        hardware_acceleration: Optional[str] = None,
+        encoding_profile: str = "balanced",
     ) -> Dict[str, Any]:
         """Trigger video generation.
 
@@ -1004,6 +1333,7 @@ class VideoService(BaseService):
             subreddit=subreddit,
             post_id=post_id,
             max_parallel=max_parallel,
+            encoding_profile=encoding_profile,
         )
 
         await self.emit_event(
@@ -1020,6 +1350,8 @@ class VideoService(BaseService):
                 subreddit=subreddit,
                 post_id=post_id,
                 max_parallel=max_parallel,
+                hardware_acceleration=hardware_acceleration,
+                encoding_profile=encoding_profile,
             )
         )
         self._jobs[job_id] = task
@@ -1030,6 +1362,7 @@ class VideoService(BaseService):
             "video_id": video_id,
             "video_count": int(times_to_run),
             "max_parallel": int(max_parallel),
+            "encoding_profile": encoding_profile,
             "message": "Video generation started",
         }
         logger.info(f"[VideoService] generate_video() returning: {response}")
@@ -1093,12 +1426,24 @@ class VideoService(BaseService):
             created_at = datetime.utcfromtimestamp(stat.st_ctime)
             modified_at = datetime.utcfromtimestamp(stat.st_mtime)
             
-            # Get video duration using ffprobe
-            duration_seconds = get_video_duration(video_path)
+            # FFprobe is used only for new or modified files and never on the event loop.
+            async with self._metadata_semaphore:
+                duration_seconds = await asyncio.to_thread(
+                    self._get_indexed_duration_sync,
+                    video_path,
+                    file_size_bytes,
+                    stat.st_mtime,
+                )
             
-            # Determine upload status from history
-            upload_status = "never_uploaded"
-            if upload_history:
+            # Only replace the indexed state when history was explicitly supplied.
+            # Lightweight callers such as queue validation do not load history and
+            # must not accidentally reset an existing uploaded/failed state.
+            if upload_history is None:
+                cached_rows = await asyncio.to_thread(self._get_cached_media_rows_sync)
+                cached = cached_rows.get(str(video_path.resolve()), {})
+                upload_status = cached.get("upload_state", "never_uploaded")
+            else:
+                upload_status = "never_uploaded"
                 has_success = any(entry.get("status") == "success" for entry in upload_history)
                 has_failed = any(entry.get("status") == "failed" for entry in upload_history)
                 
@@ -1108,6 +1453,8 @@ class VideoService(BaseService):
                     upload_status = "uploaded"
                 elif has_failed:
                     upload_status = "failed"
+
+                await asyncio.to_thread(self._update_index_state, video_path, upload_status)
             
             return {
                 "filename": video_path.name,
@@ -1223,8 +1570,12 @@ class VideoService(BaseService):
             }
         
         try:
-            # Collect all videos
+            # Directory walking and stat calls are cheap compared with probing media.
+            # Build a lightweight catalogue first, paginate it, and only then run
+            # ffprobe for the handful of files that will actually be displayed.
+            cached_rows = await asyncio.to_thread(self._get_cached_media_rows_sync)
             all_videos = []
+            folder_stats: Dict[str, Dict[str, Any]] = {}
             
             for subreddit_dir in self.results_dir.iterdir():
                 if not subreddit_dir.is_dir():
@@ -1234,31 +1585,73 @@ class VideoService(BaseService):
                 if subreddit_dir.name.startswith('.'):
                     continue
                 
-                # Apply folder filter
-                if filter_folder and subreddit_dir.name != filter_folder:
-                    continue
-                
                 for video_file in subreddit_dir.glob("*.mp4"):
+                    try:
+                        stat = video_file.stat()
+                    except OSError:
+                        continue
+
+                    stats = folder_stats.setdefault(subreddit_dir.name, {
+                        "name": subreddit_dir.name,
+                        "path": str(subreddit_dir),
+                        "video_count": 0,
+                        "total_size_bytes": 0,
+                        "last_modified": None,
+                    })
+                    stats["video_count"] += 1
+                    stats["total_size_bytes"] += stat.st_size
+                    modified_at = datetime.utcfromtimestamp(stat.st_mtime)
+                    if stats["last_modified"] is None or modified_at > stats["last_modified"]:
+                        stats["last_modified"] = modified_at
+
+                    if filter_folder and subreddit_dir.name != filter_folder:
+                        continue
+
                     # Apply search filter
                     if search and search.lower() not in video_file.name.lower():
                         continue
-                    
+
                     video_id = f"{subreddit_dir.name}:{video_file.stem}"
-                    
-                    # Get upload history
                     upload_history = []
-                    if upload_history_service:
+                    if upload_history_service and filter_status:
                         upload_history = upload_history_service.get_upload_history(video_id)
-                    
-                    # Get metadata
-                    metadata = await self.get_video_metadata_with_history(video_file, upload_history)
-                    if metadata:
-                        metadata["id"] = video_id
-                        all_videos.append(metadata)
+                    cached = cached_rows.get(str(video_file.resolve()))
+                    unchanged = bool(
+                        cached
+                        and cached["size"] == stat.st_size
+                        and cached["modification_time"] == stat.st_mtime
+                    )
+                    upload_status = cached.get("upload_state", "never_uploaded") if unchanged else "never_uploaded"
+                    if upload_history:
+                        has_success = any(item.get("status") == "success" for item in upload_history)
+                        has_failed = any(item.get("status") == "failed" for item in upload_history)
+                        upload_status = (
+                            "partially_uploaded" if has_success and has_failed else
+                            "uploaded" if has_success else
+                            "failed" if has_failed else
+                            "never_uploaded"
+                        )
+                    all_videos.append({
+                        "id": video_id,
+                        "path": video_file,
+                        "filename": video_file.name,
+                        "file_size_bytes": stat.st_size,
+                        "duration_seconds": cached.get("duration") if unchanged else None,
+                        "source_folder": subreddit_dir.name,
+                        "created_at": datetime.utcfromtimestamp(stat.st_ctime),
+                        "modified_at": modified_at,
+                        "upload_status": upload_status,
+                    })
             
             # Apply status filter
             if filter_status:
-                all_videos = [v for v in all_videos if v.get("upload_status") == filter_status]
+                allowed_statuses = {
+                    status.strip() for status in filter_status.split(",") if status.strip()
+                }
+                all_videos = [
+                    video for video in all_videos
+                    if video.get("upload_status") in allowed_statuses
+                ]
             
             # Sort videos
             reverse = sort_order.lower() == "desc"
@@ -1274,14 +1667,51 @@ class VideoService(BaseService):
             
             all_videos.sort(key=sort_key, reverse=reverse)
             
-            # Get folders for response
-            folders = await self.get_folders_with_stats()
-            
             # Paginate
             total_count = len(all_videos)
             start_idx = (page - 1) * per_page
             end_idx = start_idx + per_page
-            paginated_videos = all_videos[start_idx:end_idx]
+            page_entries = all_videos[start_idx:end_idx]
+
+            # A library listing must never launch ffprobe. Cached duration is
+            # useful when present; otherwise the single click-to-preview player
+            # can read media metadata without loading every file in the folder.
+            paginated_videos = []
+            for entry in page_entries:
+                history = []
+                if upload_history_service:
+                    history = upload_history_service.get_upload_history(entry["id"])
+                upload_status = entry["upload_status"]
+                if history:
+                    has_success = any(item.get("status") == "success" for item in history)
+                    has_failed = any(item.get("status") == "failed" for item in history)
+                    upload_status = (
+                        "partially_uploaded" if has_success and has_failed else
+                        "uploaded" if has_success else
+                        "failed" if has_failed else
+                        "never_uploaded"
+                    )
+                paginated_videos.append({
+                    "id": entry["id"],
+                    "filename": entry["filename"],
+                    "file_size_bytes": entry["file_size_bytes"],
+                    "file_size_formatted": format_file_size(entry["file_size_bytes"]),
+                    "duration_seconds": entry["duration_seconds"],
+                    "duration_formatted": format_duration(entry["duration_seconds"]),
+                    "source_folder": entry["source_folder"],
+                    "created_at": entry["created_at"],
+                    "modified_at": entry["modified_at"],
+                    "upload_status": upload_status,
+                    "upload_history": history,
+                    "thumbnail_url": None,
+                })
+
+            folders = []
+            for stats in sorted(folder_stats.values(), key=lambda item: item["name"].lower()):
+                folders.append({
+                    **stats,
+                    "total_size_formatted": format_file_size(stats["total_size_bytes"]),
+                })
             
             total_pages = (total_count + per_page - 1) // per_page if per_page > 0 else 0
             

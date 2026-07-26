@@ -1,11 +1,10 @@
-import React, { useState, useEffect, useRef } from 'react';
+import React, { useState, useEffect, useCallback } from 'react';
 import { useNavigate } from 'react-router-dom';
-import { createVideo, generateVideo, getVideo, getVideos } from '../api/videos';
+import { createVideo, generateVideo, getVideo } from '../api/videos';
 import { getConfig, updateConfig } from '../api/config';
 import { useWebSocket } from '../hooks/useWebSocket';
-import { validateUrl } from '../utils/validators';
 import { formatDateTime } from '../utils/formatters';
-import { PLATFORMS, VIDEO_LENGTHS } from '../utils/constants';
+import { VIDEO_LENGTHS } from '../utils/constants';
 import Loading from '../components/Loading';
 import Error from '../components/Error';
 import { Toast, ToastContainer } from '../components/Toast';
@@ -76,32 +75,16 @@ const VideoGeneration = () => {
   
   const { connected: wsConnected, lastMessage } = useWebSocket('/ws/status', { autoConnect: true });
   
-  const showToast = (title, message, type = 'info') => {
+  const showToast = useCallback((title, message, type = 'info') => {
     const id = Date.now();
     setToasts((prev) => [...prev, { id, title, message, type }]);
-  };
+  }, []);
   
   const removeToast = (id) => {
     setToasts((prev) => prev.filter((t) => t.id !== id));
   };
   
-  useEffect(() => {
-    loadConfig();
-  }, []);
-  
-  useEffect(() => {
-    if (lastMessage?.type === 'generation_progress') {
-      const data = lastMessage.data || {};
-      setProgress(data.progress || 0);
-      setStatusMessage(data.message || '');
-      
-      if (data.status === 'completed' && data.video_id) {
-        loadGeneratedVideo(data.video_id);
-      }
-    }
-  }, [lastMessage]);
-  
-  const loadConfig = async () => {
+  const loadConfig = useCallback(async () => {
     try {
       setConfigLoading(true);
       const response = await getConfig();
@@ -137,9 +120,9 @@ const VideoGeneration = () => {
     } finally {
       setConfigLoading(false);
     }
-  };
+  }, [showToast]);
   
-  const loadGeneratedVideo = async (videoId) => {
+  const loadGeneratedVideo = useCallback(async (videoId) => {
     try {
       const response = await getVideo(videoId);
       setGeneratedVideo(response.data);
@@ -148,7 +131,20 @@ const VideoGeneration = () => {
     } catch (err) {
       console.error('Failed to load video:', err);
     }
-  };
+  }, [showToast]);
+
+  useEffect(() => {
+    loadConfig();
+  }, [loadConfig]);
+
+  useEffect(() => {
+    if (lastMessage?.type === 'generation_progress') {
+      const data = lastMessage.data || {};
+      setProgress(data.progress || 0);
+      setStatusMessage(data.message || '');
+      if (data.status === 'completed' && data.video_id) loadGeneratedVideo(data.video_id);
+    }
+  }, [lastMessage, loadGeneratedVideo]);
   
   const handleGenerate = async (e) => {
     e.preventDefault();
@@ -560,4 +556,3 @@ const VideoGeneration = () => {
 };
 
 export default VideoGeneration;
-

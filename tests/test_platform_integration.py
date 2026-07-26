@@ -16,6 +16,8 @@ from unittest.mock import Mock, patch, MagicMock
 
 import pytest
 
+pytestmark = pytest.mark.integration
+
 from video_creation.final_video import make_final_video_with_platforms
 from video_creation.platform_profiles import get_profile
 from utils import settings

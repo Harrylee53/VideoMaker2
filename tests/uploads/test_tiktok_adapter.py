@@ -1,248 +1,177 @@
-"""
-Tests for TikTok upload adapter.
-"""
+"""Tests for the current TikTok Content Posting API adapter."""
+
+from unittest.mock import MagicMock
 
 import pytest
-from unittest.mock import MagicMock, patch
 import requests
 
-from uploads.tiktok import TikTokAdapter
+from uploads.exceptions import AuthenticationError, QuotaExceededError, ValidationError
 from uploads.models import UploadJob, UploadStatus
-from uploads.exceptions import (
-    AuthenticationError, ValidationError, FileError,
-    NetworkError, QuotaExceededError
-)
+from uploads.tiktok import TikTokAdapter
+
+
+def _response(payload=None, status_code=200):
+    response = MagicMock()
+    response.status_code = status_code
+    response.json.return_value = payload or {}
+    response.raise_for_status.return_value = None
+    return response
+
+
+def _job(video_path, visibility="public"):
+    return UploadJob(
+        job_id="test-123",
+        platform="tiktok",
+        video_path=str(video_path),
+        title="Test Video",
+        description="Test description",
+        tags=["test", "video"],
+        visibility=visibility,
+    )
 
 
 class TestTikTokAdapter:
-    """Tests for TikTok adapter."""
-    
     def test_platform_name(self, tiktok_config):
-        """Test platform name property."""
+        assert TikTokAdapter(tiktok_config).platform_name == "tiktok"
+
+    def test_authentication_requires_oauth_access_token(self, tiktok_config):
         adapter = TikTokAdapter(tiktok_config)
-        assert adapter.platform_name == "tiktok"
-    
-    def test_authentication_no_session_id(self, tiktok_config):
-        """Test authentication without session ID."""
-        adapter = TikTokAdapter(tiktok_config)
-        
-        with pytest.raises(AuthenticationError) as exc_info:
+        adapter._read_token_file = MagicMock(return_value=None)
+        with pytest.raises(AuthenticationError, match="access token not found"):
             adapter.authenticate()
-        
-        assert "session ID not found" in str(exc_info.value)
-    
-    def test_authentication_with_session_id(self, tiktok_config, tmp_path):
-        """Test authentication with session ID."""
-        session_file = tmp_path / "tiktok_session.txt"
-        session_file.write_text("test_session_id_123")
-        
-        config = tiktok_config.copy()
-        config["session_id_path"] = str(session_file)
-        
-        adapter = TikTokAdapter(config)
-        result = adapter.authenticate()
-        
-        assert result is True
+
+    def test_browser_assisted_authentication_requires_no_token(self, tmp_path):
+        adapter = TikTokAdapter({
+            "upload_mode": "browser_assisted",
+            "profile_dir": str(tmp_path / "profiles"),
+            "browser_profile": "Main Account",
+        })
+
+        assert adapter.authenticate() is True
         assert adapter._authenticated is True
-        assert adapter._auth_token == "test_session_id_123"
-    
-    def test_prepare_payload_valid(self, tiktok_config):
-        """Test preparing valid payload."""
-        adapter = TikTokAdapter(tiktok_config)
-        
-        job = UploadJob(
-            job_id="test-123",
-            platform="tiktok",
-            video_path="/path/to/video.mp4",
-            title="Test Video",
-            description="Test video description",
-            tags=["test", "video"],
-            visibility="public"
+        assert adapter._browser_profile_dir() == tmp_path / "profiles" / "Main-Account"
+
+    def test_browser_assisted_upload_dispatches_without_api(self, tmp_path, test_video_file):
+        adapter = TikTokAdapter({
+            "upload_mode": "browser_assisted",
+            "profile_dir": str(tmp_path / "profiles"),
+        })
+        adapter._upload_with_browser = MagicMock(return_value={
+            "platform_id": "browser-job",
+            "platform_url": "https://www.tiktok.com/tiktokstudio/content",
+        })
+
+        result = adapter.upload(_job(test_video_file))
+
+        assert result["platform_id"] == "browser-job"
+        adapter._upload_with_browser.assert_called_once()
+
+    def test_browser_login_attempt_limit_stops_without_retrying(self, event_collector):
+        adapter = TikTokAdapter(
+            {"upload_mode": "browser_assisted"},
+            event_callback=event_collector,
         )
-        
-        payload = adapter.prepare_payload(job)
-        
-        assert "title" in payload
-        assert "privacy_level" in payload
+        page = MagicMock()
+        page.is_closed.return_value = False
+        page.locator.return_value.inner_text.return_value = (
+            "Maximum number of attempts reached. Try again later."
+        )
+
+        with pytest.raises(QuotaExceededError, match="temporarily blocked"):
+            adapter._wait_for_upload_page(page, _job("video.mp4"))
+
+        assert any(event.event_type == "action_required" for event in event_collector.events)
+        page.goto.assert_not_called()
+
+    def test_legacy_string_hashtags_are_normalized(self):
+        adapter = TikTokAdapter({
+            "max_hashtags": 3,
+            "default_hashtags": "['reddit', 'storytime']",
+        })
+        adapter.creator_info = {"privacy_level_options": ["PUBLIC_TO_EVERYONE"]}
+
+        payload = adapter.prepare_payload(_job("video.mp4"))
+
+        assert "#test" in payload["title"]
+        assert "#reddit" in payload["title"]
+
+    def test_authentication_queries_creator_permissions(self):
+        adapter = TikTokAdapter({"access_token": "oauth-token"})
+        adapter.session = MagicMock()
+        adapter._read_token_file = MagicMock(side_effect=AssertionError("legacy file read"))
+        adapter.session.post.return_value = _response({
+            "data": {
+                "creator_username": "creator",
+                "privacy_level_options": ["PUBLIC_TO_EVERYONE", "SELF_ONLY"],
+            },
+            "error": {"code": "ok", "message": ""},
+        })
+
+        assert adapter.authenticate() is True
+        assert adapter._auth_token == "oauth-token"
+        assert adapter.creator_info["creator_username"] == "creator"
+        assert adapter.session.post.call_args.args[0].endswith("/creator_info/query/")
+
+    def test_prepare_payload_honors_creator_privacy(self):
+        adapter = TikTokAdapter({})
+        adapter.creator_info = {"privacy_level_options": ["SELF_ONLY"]}
+        with pytest.raises(ValidationError, match="does not allow public"):
+            adapter.prepare_payload(_job("video.mp4"))
+
+    def test_prepare_payload_and_hashtag_limit(self):
+        adapter = TikTokAdapter({"max_hashtags": 2})
+        adapter.creator_info = {"privacy_level_options": ["PUBLIC_TO_EVERYONE"]}
+        payload = adapter.prepare_payload(_job("video.mp4"))
         assert payload["privacy_level"] == "PUBLIC_TO_EVERYONE"
-        assert "#test" in payload["title"] or "#video" in payload["title"]
-    
-    def test_prepare_payload_invalid_visibility(self, tiktok_config):
-        """Test preparing payload with invalid visibility."""
-        adapter = TikTokAdapter(tiktok_config)
-        
-        job = UploadJob(
-            job_id="test-123",
-            platform="tiktok",
-            video_path="/path/to/video.mp4",
-            title="Test Video",
-            description="Test description",
-            visibility="invalid"
-        )
-        
-        with pytest.raises(ValidationError) as exc_info:
-            adapter.prepare_payload(job)
-        
-        assert "Invalid visibility" in str(exc_info.value)
-    
-    def test_prepare_payload_hashtag_limit(self, tiktok_config):
-        """Test hashtag limit in payload."""
-        adapter = TikTokAdapter(tiktok_config)
-        
-        # Create job with many tags
-        many_tags = [f"tag{i}" for i in range(20)]
-        
-        job = UploadJob(
-            job_id="test-123",
-            platform="tiktok",
-            video_path="/path/to/video.mp4",
-            title="Test Video",
-            description="Test description",
-            tags=many_tags,
-            visibility="public"
-        )
-        
-        payload = adapter.prepare_payload(job)
-        
-        # Count hashtags in title
-        hashtag_count = payload["title"].count("#")
-        # Should not exceed max_hashtags (8)
-        assert hashtag_count <= 8
-    
-    @patch("uploads.tiktok.requests.Session")
-    def test_upload_success(self, mock_session_class, tiktok_config, test_video_file, 
-                           tmp_path, event_collector):
-        """Test successful upload."""
-        # Setup session file
-        session_file = tmp_path / "tiktok_session.txt"
-        session_file.write_text("test_session_id")
-        
-        config = tiktok_config.copy()
-        config["session_id_path"] = str(session_file)
-        
-        adapter = TikTokAdapter(config, event_callback=event_collector)
-        
-        # Mock session
-        mock_session = MagicMock()
-        adapter.session = mock_session
+        assert payload["title"].count("#") == 2
+        assert payload["is_aigc"] is True
+
+    def test_chunk_plan_merges_small_final_remainder(self):
+        adapter = TikTokAdapter({})
+        chunk_size, count = adapter._chunk_plan(65 * 1024 * 1024)
+        assert chunk_size == 32 * 1024 * 1024
+        assert count == 2
+
+    def test_upload_uses_init_and_sequential_content_ranges(self, test_video_file, event_collector):
+        adapter = TikTokAdapter({"access_token": "oauth-token"}, event_callback=event_collector)
+        adapter.session = MagicMock()
         adapter._authenticated = True
-        adapter._auth_token = "test_session_id"
-        
-        # Mock successful response
-        mock_response = MagicMock()
-        mock_response.json.return_value = {
-            "status_code": 0,
-            "status_msg": "success",
-            "data": {"share_id": "tiktok_123"}
-        }
-        mock_response.raise_for_status.return_value = None
-        mock_session.post.return_value = mock_response
-        
-        job = UploadJob(
-            job_id="test-123",
-            platform="tiktok",
-            video_path=test_video_file,
-            title="Test Video",
-            description="Test description",
-            visibility="public"
-        )
-        
-        result = adapter.upload(job)
-        
-        assert result["platform_id"] == "tiktok_123"
-        assert job.status == UploadStatus.PROCESSING
+        adapter.creator_info = {"privacy_level_options": ["PUBLIC_TO_EVERYONE"]}
+        adapter.session.post.return_value = _response({
+            "data": {"publish_id": "publish-123", "upload_url": "https://upload.example/video"},
+            "error": {"code": "ok", "message": ""},
+        })
+        adapter.session.put.return_value = _response(status_code=201)
+
+        result = adapter.upload(_job(test_video_file))
+
+        assert result["platform_id"] == "publish-123"
+        assert adapter.session.post.call_args.kwargs["json"]["source_info"]["source"] == "FILE_UPLOAD"
+        headers = adapter.session.put.call_args.kwargs["headers"]
+        assert headers["Content-Range"].startswith("bytes 0-")
+        assert headers["Content-Length"] == str(len(adapter.session.put.call_args.kwargs["data"]))
         assert len(event_collector.events) > 0
-    
-    def test_upload_file_too_large(self, tiktok_config, tmp_path):
-        """Test upload with file exceeding size limit."""
-        # Create large file
-        large_file = tmp_path / "large_video.mp4"
-        large_file.write_bytes(b"x" * (300 * 1024 * 1024))  # 300 MB
-        
-        adapter = TikTokAdapter(tiktok_config)
+
+    def test_upload_maps_rate_limit(self, test_video_file):
+        adapter = TikTokAdapter({"access_token": "oauth-token"})
+        adapter.session = MagicMock()
         adapter._authenticated = True
-        
-        job = UploadJob(
-            job_id="test-123",
-            platform="tiktok",
-            video_path=str(large_file),
-            title="Test Video",
-            description="Test description",
-            visibility="public"
-        )
-        
-        with pytest.raises(ValidationError) as exc_info:
-            adapter.upload(job)
-        
-        assert "too large" in str(exc_info.value)
-    
-    @patch("uploads.tiktok.requests.Session")
-    def test_upload_rate_limit(self, mock_session_class, tiktok_config, test_video_file, tmp_path):
-        """Test upload with rate limit error."""
-        session_file = tmp_path / "tiktok_session.txt"
-        session_file.write_text("test_session_id")
-        
-        config = tiktok_config.copy()
-        config["session_id_path"] = str(session_file)
-        
-        adapter = TikTokAdapter(config)
-        adapter._authenticated = True
-        
-        # Mock session
-        mock_session = MagicMock()
-        adapter.session = mock_session
-        
-        # Mock rate limit error
-        mock_response = MagicMock()
-        mock_response.status_code = 429
-        mock_error = requests.exceptions.HTTPError(response=mock_response)
-        mock_session.post.side_effect = mock_error
-        
-        job = UploadJob(
-            job_id="test-123",
-            platform="tiktok",
-            video_path=test_video_file,
-            title="Test Video",
-            description="Test description",
-            visibility="public"
-        )
-        
+        adapter.creator_info = {"privacy_level_options": ["PUBLIC_TO_EVERYONE"]}
+        response = _response(status_code=429)
+        adapter.session.post.side_effect = requests.exceptions.HTTPError(response=response)
         with pytest.raises(QuotaExceededError):
-            adapter.upload(job)
-    
-    @patch("uploads.tiktok.requests.Session")
-    def test_upload_network_error(self, mock_session_class, tiktok_config, test_video_file, tmp_path):
-        """Test upload with network error."""
-        session_file = tmp_path / "tiktok_session.txt"
-        session_file.write_text("test_session_id")
-        
-        config = tiktok_config.copy()
-        config["session_id_path"] = str(session_file)
-        
-        adapter = TikTokAdapter(config)
+            adapter.upload(_job(test_video_file))
+
+    def test_uploaded_job_enters_processing(self, test_video_file):
+        adapter = TikTokAdapter({"access_token": "oauth-token"})
+        adapter.session = MagicMock()
         adapter._authenticated = True
-        
-        # Mock session
-        mock_session = MagicMock()
-        adapter.session = mock_session
-        
-        # Mock network timeout
-        mock_session.post.side_effect = requests.exceptions.Timeout()
-        
-        job = UploadJob(
-            job_id="test-123",
-            platform="tiktok",
-            video_path=test_video_file,
-            title="Test Video",
-            description="Test description",
-            visibility="public"
-        )
-        
-        with pytest.raises(NetworkError):
-            adapter.upload(job)
-    
-    def test_refresh_token(self, tiktok_config):
-        """Test token refresh (no-op for TikTok)."""
-        adapter = TikTokAdapter(tiktok_config)
-        result = adapter.refresh_token()
-        assert result is True
+        adapter.creator_info = {"privacy_level_options": ["PUBLIC_TO_EVERYONE"]}
+        adapter.session.post.return_value = _response({
+            "data": {"publish_id": "publish-123", "upload_url": "https://upload.example/video"},
+            "error": {"code": "ok", "message": ""},
+        })
+        adapter.session.put.return_value = _response(status_code=201)
+        job = _job(test_video_file)
+        adapter.upload(job)
+        assert job.status == UploadStatus.PROCESSING

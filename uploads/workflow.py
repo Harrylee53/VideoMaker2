@@ -21,7 +21,12 @@ logger = logging.getLogger(__name__)
 class UploadWorkflow:
     """Coordinates video generation and upload workflows."""
 
-    def __init__(self, upload_config: Dict[str, Any], storage_path: str = "upload_history.json"):
+    def __init__(
+        self,
+        upload_config: Dict[str, Any],
+        storage_path: str = "upload_history.json",
+        credential_resolver: Optional[Callable[[str, Optional[str]], Dict[str, str]]] = None,
+    ):
         """Initialize upload workflow.
 
         Args:
@@ -29,7 +34,7 @@ class UploadWorkflow:
             storage_path: Path to persistent upload history file
         """
         self.upload_config = upload_config
-        self.manager = UploadManager(upload_config, storage_path)
+        self.manager = UploadManager(upload_config, storage_path, credential_resolver=credential_resolver)
         self.event_callbacks: List[Callable] = []
         
         # Lifecycle debugging
@@ -55,7 +60,10 @@ class UploadWorkflow:
         reddit_obj: Dict[str, Any],
         platform_list: Optional[List[str]] = None,
         schedule_offset_minutes: Optional[int] = None,
-        force_platforms: Optional[List[str]] = None
+        force_platforms: Optional[List[str]] = None,
+        schedule_time: Optional[datetime] = None,
+        account_map: Optional[Dict[str, Dict[str, str]]] = None,
+        job_metadata: Optional[Dict[str, Any]] = None,
     ) -> List[UploadJob]:
         """
         Queue a video for upload to specified platforms.
@@ -125,10 +133,10 @@ class UploadWorkflow:
                 continue
             
             # Determine schedule time
-            schedule_time = None
+            platform_schedule_time = schedule_time
             offset_minutes = schedule_offset_minutes or platform_cfg.get('schedule_offset_minutes', 0)
-            if offset_minutes > 0:
-                schedule_time = datetime.now() + timedelta(minutes=offset_minutes)
+            if platform_schedule_time is None and offset_minutes > 0:
+                platform_schedule_time = datetime.now() + timedelta(minutes=offset_minutes)
             
             # Get platform-specific settings
             visibility = platform_cfg.get('visibility', 'private')
@@ -136,7 +144,7 @@ class UploadWorkflow:
             
             self.logger.info(f"Creating job for {platform}:")
             self.logger.info(f"  Schedule offset: {offset_minutes} minutes")
-            self.logger.info(f"  Schedule time: {schedule_time}")
+            self.logger.info(f"  Schedule time: {platform_schedule_time}")
             self.logger.info(f"  Visibility: {visibility}")
             self.logger.info(f"  Tags: {tags}")
             
@@ -153,12 +161,17 @@ class UploadWorkflow:
                         'subreddit': reddit_obj.get('subreddit', 'unknown'),
                         'post_id': reddit_obj.get('thread_id', ''),
                         'original_title': reddit_obj.get('thread_title', ''),
-                        'scheduled_for': schedule_time.isoformat() if schedule_time else None,
+                        'scheduled_for': platform_schedule_time.isoformat() if platform_schedule_time else None,
+                        **(job_metadata or {}),
+                        **({
+                            'account_id': account_map[platform]['id'],
+                            'account_name': account_map[platform]['name'],
+                        } if account_map and platform in account_map else {}),
                     }
                 )
                 
-                if schedule_time:
-                    job.schedule_time = schedule_time
+                if platform_schedule_time:
+                    job.schedule_time = platform_schedule_time
                 
                 # Queue the job
                 self.manager.queue_job(job)

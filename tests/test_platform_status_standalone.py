@@ -45,11 +45,11 @@ def format_platform_status(platform, config):
     if not resolved or not resolved.exists():
         return f"Status: {base_status} (credentials file not found)"
     
-    if resolved.stat().st_size == 0:
-        return f"Status: {base_status} (credentials file empty)"
-    
-    # File exists and has content - check last modified time
     try:
+        if resolved.stat().st_size == 0:
+            return f"Status: {base_status} (credentials file empty)"
+
+        # File exists and has content - check last modified time
         mtime = resolved.stat().st_mtime
         last_modified = datetime.datetime.fromtimestamp(mtime)
         now = datetime.datetime.now()
@@ -264,11 +264,12 @@ class TestPlatformStatus:
             class MockPath:
                 def __init__(self, real_path):
                     self._real_path = real_path
-                    self._should_raise = False
+                    self._stat_calls = 0
                 def exists(self):
                     return self._real_path.exists()
                 def stat(self, *args, **kwargs):
-                    if self._should_raise:
+                    self._stat_calls += 1
+                    if self._stat_calls > 1:
                         raise OSError("Permission denied")
                     # Return normal stat for other calls
                     return self._real_path.stat(*args, **kwargs)
@@ -276,8 +277,6 @@ class TestPlatformStatus:
                     return self._real_path.resolve()
                 def __getattr__(self, name):
                     return getattr(self._real_path, name)
-                def set_raise(self):
-                    self._should_raise = True
             
             with patch('tests.test_platform_status_standalone.resolve_secret_path', side_effect=lambda p: MockPath(Path(p))):
                 config = {"enabled": True, "refresh_token_path": str(cred_file)}
@@ -303,7 +302,7 @@ class TestPlatformStatus:
         relative_path = "secrets/test.txt"
         resolved = resolve_secret_path(relative_path)
         # Should resolve relative to /tmp in our test environment
-        expected = Path("/tmp") / relative_path
+        expected = Path("/tmp").resolve() / relative_path
         assert resolved == expected
 
     def test_resolve_secret_path_empty(self):

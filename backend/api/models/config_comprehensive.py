@@ -34,7 +34,7 @@ class BackgroundSettings(BaseModel):
 # TTS Settings
 class TTSSettings(BaseModel):
     """Text-to-speech configuration."""
-    voice_choice: str = Field(default="awspolly", description="TTS provider")
+    voice_choice: str = Field(default="edge-tts", description="TTS provider")
     random_voice: bool = Field(default=False, description="Use random voice")
     elevenlabs_voice_name: str = Field(default="Adam", description="ElevenLabs voice")
     elevenlabs_api_key: str = Field(default="", description="ElevenLabs API key")
@@ -46,6 +46,13 @@ class TTSSettings(BaseModel):
     py_voice_num: int = Field(default=2, description="Python voice number")
     piper_model: str = Field(default="en_US-ryan-high.onnx", description="Piper voice model")
     piper_executable: str = Field(default="piper", description="Piper binary path")
+    edge_voice: str = Field(default="en-US-AriaNeural", description="Edge neural voice")
+    edge_rate: str = Field(default="+0%", description="Edge speech rate")
+    edge_pitch: str = Field(default="+0Hz", description="Edge speech pitch")
+    edge_volume: str = Field(default="+0%", description="Edge speech volume")
+    supertonic_voice: str = Field(default="F3", description="Supertonic voice style")
+    supertonic_speed: float = Field(default=1.05, ge=0.7, le=2.0, description="Supertonic speed")
+    supertonic_steps: int = Field(default=8, ge=2, le=12, description="Supertonic quality steps")
     parallel_synthesis: bool = Field(default=False, description="Parallel TTS processing")
     max_workers: int = Field(default=4, ge=1, le=16, description="Parallel workers")
     retry_attempts: int = Field(default=3, description="TTS retry count")

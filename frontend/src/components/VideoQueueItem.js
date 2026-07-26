@@ -1,110 +1,91 @@
 import React from 'react';
 import classNames from 'classnames';
-import VideoCircularProgress from './VideoCircularProgress';
 import { formatCompactDurationMs } from '../utils/formatTime';
 
 const statusConfig = {
-  processing: {
-    label: 'Processing',
-    icon: '⚙️',
-    colorClass: 'status-processing',
-  },
-  waiting: {
-    label: 'Waiting',
-    icon: '⏳',
-    colorClass: 'status-waiting',
-  },
-  completed: {
-    label: 'Completed',
-    icon: '✅',
-    colorClass: 'status-completed',
-  },
-  error: {
-    label: 'Error',
-    icon: '❌',
-    colorClass: 'status-error',
-  },
-  cancelled: {
-    label: 'Cancelled',
-    icon: '🚫',
-    colorClass: 'status-cancelled',
-  },
+  processing: { label: 'Generating', colorClass: 'status-processing' },
+  waiting: { label: 'Queued', colorClass: 'status-waiting' },
+  completed: { label: 'Complete', colorClass: 'status-completed' },
+  error: { label: 'Failed', colorClass: 'status-error' },
+  cancelled: { label: 'Cancelled', colorClass: 'status-cancelled' },
 };
 
-const defaultMessageForStatus = (status) => {
-  const map = {
-    processing: 'Processing…',
-    waiting: 'Waiting to start…',
-    completed: 'Completed',
-    error: 'Error',
-    cancelled: 'Cancelled',
-  };
-  return map[status] || 'Waiting…';
+const defaultMessageForStatus = (status) => ({
+  processing: 'Creating video...',
+  waiting: 'Waiting for a free worker',
+  completed: 'Saved to results',
+  error: 'Generation failed',
+  cancelled: 'Generation cancelled',
+}[status] || 'Waiting for a free worker');
+
+const stageLabels = {
+  reddit: 'Reddit',
+  tts: 'Narration',
+  screenshots: 'Screenshots',
+  background: 'Background',
+  render: 'Encoding',
 };
 
-const VideoQueueItem = ({ videoNumber, totalVideos, progress, status, message, durationMs }) => {
-  // DEBUG: Log props to diagnose missing messages
-  console.log('[DEBUG VideoQueueItem] Received props:', {
-    videoNumber,
-    totalVideos,
-    progress,
-    status,
-    message,
-    durationMs,
-    timestamp: new Date().toISOString()
-  });
+const VideoQueueItem = ({
+  videoNumber,
+  totalVideos,
+  progress,
+  status,
+  message,
+  durationMs,
+  stageTimingsMs = {},
+}) => {
+  const normalizedStatus = status || 'waiting';
+  const config = statusConfig[normalizedStatus] || statusConfig.waiting;
+  const safeProgress = Math.max(0, Math.min(100, Number(progress) || 0));
+  const displayMessage = message || defaultMessageForStatus(normalizedStatus);
+  const paddedNumber = String(videoNumber).padStart(String(totalVideos || 1).length, '0');
 
-  const displayMessage = message || defaultMessageForStatus(status);
-  const config = statusConfig[status] || statusConfig.waiting;
-  const isProcessing = status === 'processing';
-  const isCompleted = status === 'completed';
-  const isError = status === 'error';
-  const isWaiting = status === 'waiting' || !status;
+  let timeLabel = '--';
+  if (durationMs != null && durationMs > 0) timeLabel = formatCompactDurationMs(durationMs);
+  else if (normalizedStatus === 'processing') timeLabel = 'Working';
+  else if (normalizedStatus === 'waiting') timeLabel = 'Pending';
 
   return (
     <div
-      className={classNames('video-queue-item', `status-${status || 'waiting'}`)}
+      className={classNames('generation-file-row', config.colorClass)}
       data-testid={`queue-item-${videoNumber}`}
+      role="listitem"
     >
-      <VideoCircularProgress percentage={progress} status={status} />
-
-      <div className="video-queue-item-content">
-        <div className="video-queue-item-title">
-          <span className="video-queue-item-name">Video {videoNumber}</span>
-          {totalVideos ? (
-            <span className="text-secondary" style={{ fontSize: '0.875rem' }}>
-              / {totalVideos}
-            </span>
-          ) : null}
-        </div>
-
-        <div className="video-queue-item-status-row">
-          <span className={classNames('video-queue-item-status-indicator', config.colorClass)}>
-            {config.icon} {config.label}
-          </span>
-          {isProcessing && progress != null && (
-            <span className="video-queue-item-progress-text">
-              {Math.round(progress)}%
+      <div className="generation-file-name-cell">
+        <span className="generation-video-file-icon" aria-hidden="true">
+          <span />
+        </span>
+        <div className="generation-file-copy">
+          <strong>Video {paddedNumber} of {totalVideos}</strong>
+          <span title={displayMessage}>{displayMessage}</span>
+          {Object.keys(stageTimingsMs).length > 0 && (
+            <span className="generation-stage-timings" aria-label="Completed stage timings">
+              {Object.entries(stageTimingsMs).map(([stage, milliseconds]) => (
+                <small key={stage}>
+                  {stageLabels[stage] || stage}: {formatCompactDurationMs(milliseconds)}
+                </small>
+              ))}
             </span>
           )}
         </div>
-
-        <div
-          className={classNames('video-queue-item-message', {
-            'video-queue-item-message-error': isError,
-          })}
-        >
-          {displayMessage}
-        </div>
-
-        {(isCompleted || isError || isWaiting) && durationMs != null && (
-          <div className="text-secondary" style={{ fontSize: '0.75rem', marginTop: '4px' }}>
-            {isCompleted && `Completed in ${formatCompactDurationMs(durationMs)}`}
-            {isError && durationMs > 0 && `Failed after ${formatCompactDurationMs(durationMs)}`}
-            {isWaiting && durationMs > 0 && `Waited ${formatCompactDurationMs(durationMs)}`}
-          </div>
-        )}
       </div>
+
+      <div className="generation-file-status-cell">
+        <span className={classNames('generation-status-pill', config.colorClass)}>
+          <span className="generation-status-dot" aria-hidden="true" />
+          {config.label}
+        </span>
+      </div>
+
+      <div className="generation-file-progress-cell">
+        <div className="generation-file-progress-track">
+          <span style={{ width: `${safeProgress}%` }} />
+        </div>
+        <strong>{Math.round(safeProgress)}%</strong>
+      </div>
+
+      <div className="generation-file-time-cell">{timeLabel}</div>
     </div>
   );
 };

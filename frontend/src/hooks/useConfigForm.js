@@ -4,11 +4,12 @@ import logger from '../utils/logger';
 
 export const useConfigForm = () => {
   const [config, setConfig] = useState({});
-  const [originalConfig, setOriginalConfig] = useState({});
+  const [, setOriginalConfig] = useState({});
   const [modified, setModified] = useState({});
   const [loading, setLoading] = useState(true);
   const [errors, setErrors] = useState({});
   const [lastSaved, setLastSaved] = useState(null);
+  const [assetOptions, setAssetOptions] = useState({ videos: [], audios: [] });
 
   const fetchConfig = useCallback(async () => {
     logger.info('[useConfigForm] Fetching config from backend');
@@ -16,6 +17,10 @@ export const useConfigForm = () => {
     try {
       const response = await getConfig();
       const settings = response.data.settings || {};
+      setAssetOptions({
+        videos: response.data.background_video_options || [],
+        audios: response.data.background_audio_options || [],
+      });
       logger.debug('[useConfigForm] Config loaded:', settings);
       setConfig(settings);
       setOriginalConfig(JSON.parse(JSON.stringify(settings)));
@@ -75,8 +80,21 @@ export const useConfigForm = () => {
         await updateConfigSection(sec, config?.[sec] || {});
       }
 
-      logger.info('[Hook] [INFO] Config saved, reloading from backend');
-      await fetchConfig();
+      // Only clear the sections that this save actually covered. Reloading the
+      // complete configuration here used to discard edits made in other
+      // sections while the request was in flight.
+      setModified((current) => {
+        const remaining = { ...current };
+        sectionsToSave.forEach((savedSection) => delete remaining[savedSection]);
+        return remaining;
+      });
+      setOriginalConfig((current) => {
+        const next = { ...current };
+        sectionsToSave.forEach((savedSection) => {
+          next[savedSection] = JSON.parse(JSON.stringify(config?.[savedSection] || {}));
+        });
+        return next;
+      });
 
       setLastSaved(new Date());
       return { success: true };
@@ -110,6 +128,7 @@ export const useConfigForm = () => {
     lastSaved,
     isValid,
     setConfig,
+    assetOptions,
   };
 };
 

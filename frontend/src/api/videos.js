@@ -15,7 +15,7 @@ const logError = (name, error) => {
 
 export const getVideos = () => client.get('/videos').catch(err => { logError('getVideos', err); throw err; });
 
-export const getVideo = (id) => client.get(`/videos/${id}`).catch(err => { logError('getVideo', err); throw err; });
+export const getVideo = (id) => client.get(`/videos/${encodeURIComponent(id)}`).catch(err => { logError('getVideo', err); throw err; });
 
 export const createVideo = (data) => client.post('/videos', data).catch(err => { logError('createVideo', err); throw err; });
 
@@ -43,18 +43,32 @@ export const createVideoFromUpload = (options) => {
   }).catch(err => { logError('createVideoFromUpload', err); throw err; });
 };
 
+export const importVideoFile = (file, { sourceFolder = 'Imported' } = {}) => client.post('/videos/import', file, {
+  params: { filename: file.name, source_folder: sourceFolder || 'Imported' },
+  headers: { 'Content-Type': 'application/octet-stream' },
+  maxContentLength: 500 * 1024 * 1024,
+  maxBodyLength: 500 * 1024 * 1024,
+}).catch(err => { logError('importVideoFile', err); throw err; });
+
 export const updateVideo = (id, data) => client.patch(`/videos/${id}`, data).catch(err => { logError('updateVideo', err); throw err; });
 
 export const deleteVideo = (id) => client.delete(`/videos/${id}`).catch(err => { logError('deleteVideo', err); throw err; });
 
 export const generateVideo = (id, options) => client.post(`/videos/${id}/generate`, options).catch(err => { logError('generateVideo', err); throw err; });
 
-export const startVideoGeneration = ({ subreddit, post_id, video_count, max_parallel } = {}) => {
+export const startVideoGeneration = ({
+  subreddit,
+  post_id,
+  video_count,
+  max_parallel,
+  encoding_profile,
+} = {}) => {
   return client.post('/videos/generate', {
     subreddit,
     post_id: post_id || null,
     video_count: video_count || null,
     max_parallel: max_parallel || null,
+    encoding_profile: encoding_profile || 'balanced',
   }).catch(err => { logError('startVideoGeneration', err); throw err; });
 };
 

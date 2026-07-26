@@ -7,13 +7,11 @@ import {
   openResultsFolder as openResultsFolderApi,
   startVideoGeneration,
 } from '../api/videos';
-import { getSystemPaths } from '../api/system';
-import { listResults } from '../api/results';
 import { calculateElapsedMs, estimateRemainingMs } from '../utils/progressCalculations';
 import logger from '../utils/logger';
-import { useOptimalParallelCount } from './useOptimalParallelCount';
 
 const VIDEO_GENERATION_STATE_KEY = 'videoGenerationState';
+const ENCODING_PROFILE_KEY = 'videoEncodingProfile';
 
 const loadPersistedState = () => {
   try {
@@ -50,6 +48,8 @@ const buildInitialVideos = (total) => {
     startedAt: null,
     completedAt: null,
     durationMs: null,
+    currentStage: null,
+    stageTimingsMs: {},
   }));
 };
 
@@ -100,8 +100,14 @@ export const useVideoGeneration = () => {
 
   const [videoCount, setVideoCount] = useState(1);
   const [maxParallel, setMaxParallel] = useState(1);
-  const { optimalCount, loading: optimalLoading, refetch: refetchOptimalCount } = useOptimalParallelCount();
-
+  const [encodingProfile, setEncodingProfileState] = useState(
+    () => localStorage.getItem(ENCODING_PROFILE_KEY) || 'balanced'
+  );
+  const setEncodingProfile = useCallback((profile) => {
+    const next = ['fast', 'balanced', 'quality'].includes(profile) ? profile : 'balanced';
+    localStorage.setItem(ENCODING_PROFILE_KEY, next);
+    setEncodingProfileState(next);
+  }, []);
   const isConfigured = useMemo(() => configIssues.length === 0 && !!config, [config, configIssues.length]);
 
   const loadConfig = useCallback(async () => {
@@ -148,25 +154,52 @@ export const useVideoGeneration = () => {
         if (reset && generationState.jobId) {
           const runningJob = generations.find((g) => g.id === generationState.jobId);
           if (runningJob) {
+            const terminalStatuses = new Set(['success', 'failed', 'cancelled', 'completed', 'error']);
+            const isTerminal = terminalStatuses.has(String(runningJob.status || '').toLowerCase());
+            if (isTerminal) clearPersistedState();
+
             setGenerationState((prev) => {
               if (!prev.jobId || prev.jobId !== runningJob.id) return prev;
 
               const normalizedVideos = (runningJob.videos || []).map((video, idx) => ({
                 index: idx + 1,
                 percentage: video.percentage ?? 0,
-                status: video.status ?? 'waiting',
+                status: video.status === 'failed' ? 'error' : (video.status ?? 'waiting'),
                 message: video.message,
-                startedAt: null,
-                completedAt: null,
-                durationMs: null,
+                startedAt: video.started_at ? new Date(video.started_at).getTime() : null,
+                completedAt: video.completed_at ? new Date(video.completed_at).getTime() : null,
+                durationMs: video.duration_ms ?? null,
+                currentStage: video.current_stage ?? null,
+                stageTimingsMs: video.stage_timings_ms ?? {},
               }));
 
               return {
                 ...prev,
+                isRunning: !isTerminal,
                 totalCount: runningJob.video_count ?? prev.totalCount,
                 completedCount: runningJob.completed_count ?? prev.completedCount,
                 videos: normalizedVideos.length ? normalizedVideos : prev.videos,
+                startTimeMs: isTerminal ? null : prev.startTimeMs,
+                elapsedMs: isTerminal
+                  ? Math.max(0, Number(runningJob.duration_ms) || 0)
+                  : prev.elapsedMs,
+                etaMs: isTerminal ? 0 : prev.etaMs,
               };
+            });
+          } else {
+            // A persisted job that is absent from the backend's newest history
+            // cannot still be the active job. Discard the orphaned browser
+            // timer instead of allowing it to run indefinitely across days.
+            clearPersistedState();
+            setGenerationState({
+              jobId: null,
+              isRunning: false,
+              videos: [],
+              completedCount: 0,
+              totalCount: 0,
+              startTimeMs: null,
+              elapsedMs: 0,
+              etaMs: null,
             });
           }
         }
@@ -178,8 +211,8 @@ export const useVideoGeneration = () => {
     },
     [generationState.jobId, historyOffset]
   );
-  const startGeneration = useCallback(async (overrideVideoCount) => {
-    logger.info(`[startGeneration] Starting generation with subreddit=${config.subreddit}, times_to_run=${overrideVideoCount ?? config.videoCount}, max_parallel=${maxParallel ?? 1}`);
+  const startGeneration = useCallback(async (overrideVideoCount, overrideMaxParallel) => {
+    logger.info(`[startGeneration] Starting generation with subreddit=${config.subreddit}, times_to_run=${overrideVideoCount ?? config.videoCount}, max_parallel=${overrideMaxParallel ?? maxParallel ?? 1}`);
     if (!config?.subreddit) {
       logger.warn('[startGeneration] Subreddit not configured');
       throw new Error('Subreddit is not configured');
@@ -189,12 +222,13 @@ export const useVideoGeneration = () => {
       // Use overrideVideoCount if provided, otherwise fall back to config.videoCount
       const countToUse = overrideVideoCount ?? config.videoCount ?? 1;
       // Use maxParallel from state
-      const parallelToUse = maxParallel ?? 1;
+      const parallelToUse = Math.min(countToUse, overrideMaxParallel ?? maxParallel ?? 1);
       const response = await startVideoGeneration({ 
         subreddit: config.subreddit, 
         post_id: config.postId, 
         video_count: countToUse,
         max_parallel: parallelToUse,
+        encoding_profile: encodingProfile,
       });
       const data = response.data || {};
       logger.debug(`[startGeneration] Generation state updated: jobId=${data.job_id}, isRunning=true, totalCount=${data.video_count ?? countToUse}`);
@@ -217,7 +251,7 @@ export const useVideoGeneration = () => {
       logger.error('[startGeneration] Failed:', err);
       throw err;
     }
-  }, [config, maxParallel]);
+  }, [config, encodingProfile, maxParallel]);
 
   const stopGeneration = useCallback(async () => {
     logger.info(`[stopGeneration] Stopping generation with jobId=${generationState.jobId}`);
@@ -256,12 +290,10 @@ export const useVideoGeneration = () => {
       
       if (resultsPath) {
         logger.info(`[openResultsFolder] Opened folder: ${resultsPath}`);
-        showToast('Folder Opened', `Results folder opened: ${resultsPath}`, 'success');
         return resultsPath;
       }
     } catch (error) {
       logger.error('[openResultsFolder] Failed:', error);
-      showToast('Open Failed', error.message || 'Failed to open results folder', 'error');
       throw error;
     }
   }, []);
@@ -337,17 +369,25 @@ export const useVideoGeneration = () => {
           }
 
           const startedAt = video.startedAt || now;
-          const isDone = percentage >= 100;
+          const nextPercentage = Math.max(
+            Number(video.percentage) || 0,
+            Math.max(0, Math.min(100, percentage)),
+          );
+          const isDone = nextPercentage >= 100;
           const status = isDone ? 'completed' : 'processing';
 
           return {
             ...video,
-            percentage: Math.max(0, Math.min(100, percentage)),
+            percentage: nextPercentage,
             status,
             message: data.message || video.message,
             startedAt,
             completedAt: isDone ? (video.completedAt || now) : video.completedAt,
             durationMs: isDone ? (video.durationMs ?? Math.max(0, now - startedAt)) : video.durationMs,
+            currentStage: data.stage || video.currentStage,
+            stageTimingsMs: data.stage && data.stage_duration_ms != null
+              ? { ...video.stageTimingsMs, [data.stage]: Number(data.stage_duration_ms) }
+              : video.stageTimingsMs,
           };
         });
 
@@ -460,7 +500,7 @@ export const useVideoGeneration = () => {
       }, 500);
       return () => clearTimeout(timeoutId);
     }
-  }, [generationState.isRunning, generationState.jobId, generationState.completedCount]);
+  }, [generationState]);
 
   useEffect(() => {
     if (!generationState.isRunning || !generationState.startTimeMs) return undefined;
@@ -518,5 +558,7 @@ export const useVideoGeneration = () => {
     setVideoCount,
     maxParallel,
     setMaxParallel,
+    encodingProfile,
+    setEncodingProfile,
   };
 };

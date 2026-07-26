@@ -25,7 +25,7 @@ class FacebookAdapter(BaseUploadAdapter):
     """
     
     # Facebook Graph API endpoints
-    GRAPH_API_VERSION = "v18.0"
+    GRAPH_API_VERSION = "v23.0"
     BASE_URL = f"https://graph.facebook.com/{GRAPH_API_VERSION}"
     
     # File size limits
@@ -109,10 +109,14 @@ class FacebookAdapter(BaseUploadAdapter):
                 )
 
             page_token_path = self._get_page_access_token_path()
-            page_access_token = self._read_token_file(page_token_path)
+            page_access_token = (
+                self.config.get("page_access_token")
+                or self.config.get("access_token")
+                or self._read_token_file(page_token_path)
+            )
 
             user_token_path = self._get_user_access_token_path()
-            user_access_token = self._read_token_file(user_token_path)
+            user_access_token = self.config.get("user_access_token") or self._read_token_file(user_token_path)
 
             if not page_access_token and user_access_token:
                 page_access_token = self._fetch_page_access_token(user_access_token)
@@ -348,7 +352,7 @@ class FacebookAdapter(BaseUploadAdapter):
             )
         
         # If status code is not 2xx, raise error
-        if status_code < 200 or status_code >= 300:
+        if isinstance(status_code, int) and (status_code < 200 or status_code >= 300):
             response.raise_for_status()
         
         # Check for video ID

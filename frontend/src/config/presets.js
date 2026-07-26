@@ -10,7 +10,7 @@ export const CONFIG_PRESETS = {
         storymode_max_length: 3000,
       },
       tts: {
-        voice_choice: 'googletranslate',
+        voice_choice: 'edge-tts',
         tts_lang: 'en',
       },
       background: {
@@ -36,7 +36,7 @@ export const CONFIG_PRESETS = {
         allow_nsfw: false,
       },
       tts: {
-        voice_choice: 'googletranslate',
+        voice_choice: 'edge-tts',
         tts_lang: 'en',
         elevenlabs_voice: 'default',
         tiktok_voice: 'en_us_ghostface',
@@ -104,7 +104,7 @@ export const CONFIG_PRESETS = {
         reddit_id: null,
       },
       tts: {
-        voice_choice: 'googletranslate',
+        voice_choice: 'edge-tts',
         tts_lang: 'en',
         elevenlabs_voice: 'default',
         elevenlabs_model: 'eleven_monolingual_v1',

@@ -17,6 +17,8 @@ from pathlib import Path
 from unittest.mock import Mock, patch, MagicMock
 
 import pytest
+
+pytestmark = pytest.mark.integration
 import ffmpeg
 
 from video_creation.platform_renderer import PlatformRenderer, render_platform_videos

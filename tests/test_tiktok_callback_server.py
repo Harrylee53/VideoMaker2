@@ -12,6 +12,10 @@ from unittest.mock import Mock, MagicMock, patch
 from http.server import HTTPServer
 from urllib.parse import urlparse
 
+import pytest
+
+pytestmark = pytest.mark.integration
+
 sys.path.insert(0, '/home/engine/project')
 
 from uploads.credential_flows import TikTokSessionCredentialFlow, TikTokCallbackHandler

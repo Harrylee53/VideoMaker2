@@ -1,11 +1,14 @@
 """Video CRUD endpoints."""
 
+import asyncio
 import logging
 import os
 import subprocess
 import sys
 from datetime import datetime
 import uuid
+import re
+from pathlib import Path
 from typing import List, Optional
 
 from fastapi import APIRouter, HTTPException, Request, Query
@@ -67,11 +70,16 @@ async def get_video_explorer(
     sort_order: str = Query("desc", description="Sort order: asc or desc"),
     filter_folder: Optional[str] = Query(None, description="Filter by source folder"),
     filter_status: Optional[str] = Query(None, description="Filter by upload status"),
+    ready_for_upload: bool = Query(False, description="Filter videos ready for upload (never uploaded or failed)"),
     search: Optional[str] = Query(None, description="Search in filename"),
     page: int = Query(1, ge=1, description="Page number"),
     per_page: int = Query(50, ge=1, le=200, description="Items per page"),
 ):
+    effective_filter_status = filter_status
+    if ready_for_upload:
+        effective_filter_status = "never_uploaded,failed"  # Comma-separated for OR filter
     """Get paginated list of videos with extended metadata for explorer view.
+    Supports cache busting to prevent stale responses.
     
     Returns videos with file size, duration, upload status, and folder information.
     Supports sorting, filtering, and searching.
@@ -87,7 +95,7 @@ async def get_video_explorer(
         sort_by=sort_by,
         sort_order=sort_order,
         filter_folder=filter_folder,
-        filter_status=filter_status,
+        filter_status=effective_filter_status,
         search=search,
         page=page,
         per_page=per_page,
@@ -208,16 +216,22 @@ async def open_results_folder(request: Request):
             results_dir.mkdir(parents=True, exist_ok=True)
             logger.info(f"[open_results_folder] Created results directory: {results_path}")
         
-        # Use the appropriate method based on the operating system
-        if sys.platform == "win32":
-            # On Windows, use os.startfile to open the folder
-            os.startfile(results_path)
-        elif sys.platform == "darwin":
-            # On macOS, use open command
-            subprocess.Popen(["open", results_path])
-        else:
-            # On Linux, try xdg-open or fall back to file manager
-            subprocess.Popen(["xdg-open", results_path])
+        def _open_folder() -> None:
+            """Launch the desktop file manager without blocking the API loop."""
+            if sys.platform == "win32":
+                # Calling Explorer explicitly is more reliable from a frozen
+                # application than relying on the file-association handler.
+                subprocess.Popen(
+                    ["explorer.exe", results_path],
+                    close_fds=True,
+                    creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0),
+                )
+            elif sys.platform == "darwin":
+                subprocess.Popen(["open", results_path], close_fds=True)
+            else:
+                subprocess.Popen(["xdg-open", results_path], close_fds=True)
+
+        await asyncio.to_thread(_open_folder)
         
         logger.info(f"[open_results_folder] Successfully opened folder: {results_path}")
         return {"success": True, "path": results_path}
@@ -312,6 +326,51 @@ class GenerateVideosRequest(BaseModel):
     post_id: Optional[str] = None
     video_count: Optional[int] = None
     max_parallel: Optional[int] = None
+    encoding_profile: str = "balanced"
+
+
+@router.post("/import", response_model=dict, status_code=201)
+async def import_video_file(
+    request: Request,
+    filename: str = Query(..., min_length=1, max_length=255),
+    source_folder: str = Query("Imported", min_length=1, max_length=80),
+):
+    """Stream a local browser-selected video into the managed results library."""
+    safe_name = Path(filename).name
+    if safe_name != filename or not re.fullmatch(r"[^\\/:*?\"<>|]+\.(mp4|mov|avi|wmv|mkv|webm)", safe_name, re.IGNORECASE):
+        raise HTTPException(status_code=422, detail="Unsupported or unsafe video filename")
+    service = request.app.state.video_service
+    safe_folder = re.sub(r"[^A-Za-z0-9 _-]", "", source_folder).strip()
+    if not safe_folder:
+        raise HTTPException(status_code=422, detail="Invalid library folder")
+    destination_dir = service.results_dir / safe_folder
+    destination_dir.mkdir(parents=True, exist_ok=True)
+    destination = destination_dir / safe_name
+    if destination.exists():
+        destination = destination_dir / f"{destination.stem}-{uuid.uuid4().hex[:8]}{destination.suffix.lower()}"
+    temporary = destination.with_suffix(destination.suffix + ".uploading")
+    size = 0
+    max_size = 500 * 1024 * 1024
+    try:
+        with open(temporary, "wb") as handle:
+            async for chunk in request.stream():
+                size += len(chunk)
+                if size > max_size:
+                    raise HTTPException(status_code=413, detail="Video exceeds the 500 MB import limit")
+                handle.write(chunk)
+        if size == 0:
+            raise HTTPException(status_code=422, detail="The uploaded video is empty")
+        os.replace(temporary, destination)
+    except Exception:
+        temporary.unlink(missing_ok=True)
+        raise
+    return {
+        "id": f"{safe_folder}:{destination.stem}",
+        "filename": destination.name,
+        "source_folder": safe_folder,
+        "size_bytes": size,
+        "status": "created",
+    }
 
 
 @router.post("/generate", response_model=dict)
@@ -359,6 +418,12 @@ async def generate_videos(payload: GenerateVideosRequest, request: Request):
                 max_parallel = 1
     
     logger.debug(f"max_parallel set to {max_parallel}")
+    encoding_profile = str(payload.encoding_profile or "balanced").strip().lower()
+    if encoding_profile not in {"fast", "balanced", "quality"}:
+        raise HTTPException(
+            status_code=422,
+            detail="encoding_profile must be fast, balanced, or quality",
+        )
 
     video_id = f"gen_{uuid.uuid4().hex}"
     logger.info(f"Triggering generation for video_id={video_id}")
@@ -368,6 +433,7 @@ async def generate_videos(payload: GenerateVideosRequest, request: Request):
         post_id=post_id,
         times_to_run=times_to_run,
         max_parallel=max_parallel,
+        encoding_profile=encoding_profile,
     )
 
 
@@ -476,24 +542,44 @@ async def cancel_generation(job_id: str, request: Request):
     return {"success": True, "job_id": job_id}
 
 
-@router.get("/{video_id}", response_model=VideoMetadata)
+@router.get("/{video_id}", response_model=VideoExplorerMetadata)
 async def get_video(video_id: str, request: Request):
     service = request.app.state.video_service
-    item = await service.get_video(video_id)
+    upload_history_service = getattr(request.app.state, "upload_history_service", None)
+    item = await service.get_indexed_video(video_id, upload_history_service)
     if not item:
         raise HTTPException(status_code=404, detail="Video not found")
 
     created_at = parse_timestamp(item.get("created_at"))
+    modified_at = parse_timestamp(item.get("modified_at"))
+    status_value = str(item.get("upload_status") or "never_uploaded")
+    try:
+        upload_status = UploadStatus(status_value)
+    except ValueError:
+        upload_status = UploadStatus.NEVER_UPLOADED
+    upload_history = [
+        UploadHistoryEntry(
+            platform=str(entry.get("platform") or ""),
+            uploaded_at=parse_timestamp(entry.get("uploaded_at")),
+            status=str(entry.get("status") or ""),
+            error_message=entry.get("error_message"),
+        )
+        for entry in item.get("upload_history", [])
+    ]
 
-    return VideoMetadata(
+    return VideoExplorerMetadata(
         id=str(item.get("id")),
         filename=str(item.get("filename")),
-        platforms=list(item.get("platforms") or []),
-        caption_mode=str(item.get("caption_mode") or ""),
-        scheduled_time=item.get("scheduled_time"),
-        upload_status=str(item.get("upload_status") or "pending"),
+        file_size_bytes=int(item.get("file_size_bytes") or 0),
+        file_size_formatted=str(item.get("file_size_formatted") or "0 B"),
+        duration_seconds=item.get("duration_seconds"),
+        duration_formatted=item.get("duration_formatted"),
         source_folder=str(item.get("source_folder") or ""),
         created_at=created_at,
+        modified_at=modified_at,
+        upload_status=upload_status,
+        upload_history=upload_history,
+        thumbnail_url=item.get("thumbnail_url"),
     )
 
 

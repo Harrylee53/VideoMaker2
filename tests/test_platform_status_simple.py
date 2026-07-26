@@ -6,6 +6,17 @@ from pathlib import Path
 from unittest.mock import MagicMock, patch
 import pytest
 
+
+def resolve_secret_path(path_value):
+    """Resolve a test credential path relative to the temporary root."""
+    if not path_value:
+        return None
+    path = Path(path_value).expanduser()
+    if not path.is_absolute():
+        path = Path("/tmp") / path
+    return path.resolve()
+
+
 # Define functions inline to avoid import issues
 def format_platform_status(platform, config):
     """Generate a human-readable status string for a platform with timestamps and detailed info."""
@@ -34,24 +45,15 @@ def format_platform_status(platform, config):
         return f"Status: {base_status} (missing {path_key})"
     
     # Check if token file exists and has content
-    def resolve_secret_path(path_value):
-        if not path_value:
-            return None
-        path = Path(path_value).expanduser()
-        if not path.is_absolute():
-            # Mock BASE_DIR for testing
-            path = Path("/tmp") / path
-        return path.resolve()
-    
     resolved = resolve_secret_path(token_path)
     if not resolved or not resolved.exists():
         return f"Status: {base_status} (credentials file not found)"
     
-    if resolved.stat().st_size == 0:
-        return f"Status: {base_status} (credentials file empty)"
-    
-    # File exists and has content - check last modified time
     try:
+        if resolved.stat().st_size == 0:
+            return f"Status: {base_status} (credentials file empty)"
+
+        # File exists and has content - check last modified time
         mtime = resolved.stat().st_mtime
         last_modified = datetime.datetime.fromtimestamp(mtime)
         now = datetime.datetime.now()
@@ -97,7 +99,7 @@ class TestPlatformStatus:
                 def __getattr__(self, name):
                     return getattr(self._real_path, name)
             
-            with patch('tests.test_platform_status_standalone.resolve_secret_path', side_effect=lambda p: MockPath(Path(p))):
+            with patch('tests.test_platform_status_simple.resolve_secret_path', side_effect=lambda p: MockPath(Path(p))):
                 config = {"enabled": True, "refresh_token_path": str(cred_file)}
                 status = format_platform_status("youtube", config)
                 print(f"DEBUG: Actual status: {status}")

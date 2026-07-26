@@ -10,7 +10,7 @@ const ModelSelector = ({ models, value, onChange, loading, onFetchModels, freeOn
       setIsLoading(true);
       onFetchModels?.().finally(() => setIsLoading(false));
     }
-  }, []);
+  }, [models, onFetchModels]);
 
   const filteredModels = useMemo(() => {
     if (!models) return [];
@@ -43,11 +43,13 @@ const ModelSelector = ({ models, value, onChange, loading, onFetchModels, freeOn
 
   return (
     <div className="model-selector">
-      <div
+      <button
+        type="button"
         className={`form-input ${isOpen ? 'open' : ''}`}
         onClick={() => !isFetching && setIsOpen(!isOpen)}
         role="combobox"
         aria-expanded={isOpen}
+        aria-controls="model-selector-options"
       >
         {selectedModel ? (
           <div className="selected">
@@ -60,10 +62,10 @@ const ModelSelector = ({ models, value, onChange, loading, onFetchModels, freeOn
         ) : (
           <span className="option-meta">Select a model...</span>
         )}
-      </div>
+      </button>
 
       {isOpen && (
-        <div className="selector-options">
+        <div className="selector-options" id="model-selector-options" role="listbox">
           <input
             type="text"
             className="selector-search form-input"
@@ -83,10 +85,13 @@ const ModelSelector = ({ models, value, onChange, loading, onFetchModels, freeOn
             </div>
           ) : (
             filteredModels.map((model) => (
-              <div
+              <button
+                type="button"
                 key={model.id}
                 className={`selector-option ${value === model.id ? 'active' : ''}`}
                 onClick={() => handleSelect(model.id)}
+                role="option"
+                aria-selected={value === model.id}
               >
                 <span className="option-name">
                   {model.name}
@@ -97,7 +102,7 @@ const ModelSelector = ({ models, value, onChange, loading, onFetchModels, freeOn
                   {model.context_length?.toLocaleString()} context
                   {model.pricing && ` • $${model.pricing}/1M tokens`}
                 </span>
-              </div>
+              </button>
             ))
           )}
         </div>

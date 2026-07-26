@@ -8,11 +8,14 @@ import sys
 import time
 import threading
 import requests
+import pytest
 from unittest.mock import Mock
 
 sys.path.insert(0, '/home/engine/project')
 
 from uploads.credential_flows import TikTokSessionCredentialFlow, TikTokCallbackHandler
+
+pytestmark = pytest.mark.integration
 
 
 def test_end_to_end_callback_flow():

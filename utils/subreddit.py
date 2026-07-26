@@ -4,7 +4,6 @@ from os.path import exists
 from time import time
 
 from utils import settings
-from utils.ai_methods import sort_by_similarity
 from utils.console import print_substep
 
 # Session tracking for processed threads
@@ -24,10 +23,15 @@ def get_subreddit_undone(submissions: list, subreddit, times_checked=0, similari
     """
     # Second try of getting a valid Submission
     if times_checked and settings.config["ai"]["ai_similarity_enabled"]:
-        print("Sorting based on similarity for a different date filter and thread limit..")
-        submissions = sort_by_similarity(
-            submissions, keywords=settings.config["ai"]["ai_similarity_enabled"]
-        )
+        try:
+            from utils.ai_methods import sort_by_similarity
+
+            print("Sorting based on similarity for a different date filter and thread limit..")
+            submissions = sort_by_similarity(
+                submissions, keywords=settings.config["ai"]["ai_similarity_enabled"]
+            )
+        except ImportError:
+            print_substep("AI similarity is unavailable; using Reddit ranking.", style="yellow")
 
     # recursively checks if the top submission in the list was already done.
     if not exists("./video_creation/data/videos.json"):

@@ -469,9 +469,9 @@ export const TOOLTIPS = {
   },
 
   // UPLOAD SETTINGS
-  'uploads.tiktok.session_id': {
-    text: 'TikTok session ID for video upload. Get from browser authentication.',
-    recommended: 'Your TikTok session',
+  'uploads.tiktok.access_token': {
+    text: 'Optional TikTok OAuth token used only when upload_mode is official_api.',
+    recommended: 'Not needed for browser-assisted uploads',
     advanced: false
   },
   'uploads.tiktok.profile_dir': {
@@ -534,7 +534,7 @@ export const TOOLTIPS = {
     advanced: false
   },
   'upload.tiktok.enabled': {
-    text: 'Enable TikTok video uploads. Requires TikTok session authentication.',
+    text: 'Enable TikTok browser-assisted uploads. TikTok Studio opens for final review and posting.',
     recommended: 'Enable for TikTok uploads',
     advanced: false
   },

@@ -1,6 +1,6 @@
 """Configuration models."""
 
-from typing import Dict, Any
+from typing import Any, Dict, List
 from pydantic import BaseModel, Field
 
 
@@ -12,6 +12,8 @@ class ConfigResponse(BaseModel):
         default_factory=dict, 
         description="Which platform credentials are configured"
     )
+    background_video_options: List[Dict[str, Any]] = Field(default_factory=list)
+    background_audio_options: List[Dict[str, Any]] = Field(default_factory=list)
 
 
 class ConfigUpdateRequest(BaseModel):
@@ -22,5 +24,12 @@ class ConfigUpdateRequest(BaseModel):
 
 class CredentialSetRequest(BaseModel):
     """Request to set platform credentials."""
-    platform: str = Field(..., description="Platform name")
     credentials: Dict[str, str] = Field(..., description="Credential data")
+
+
+class AccountSetRequest(BaseModel):
+    """Create or update a named write-only platform account."""
+
+    name: str = Field(..., min_length=1, max_length=80)
+    credentials: Dict[str, str] = Field(default_factory=dict)
+    make_default: bool = False

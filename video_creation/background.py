@@ -3,7 +3,7 @@ import random
 import re
 from pathlib import Path
 from random import randrange
-from typing import Any, Dict, Tuple, Union
+from typing import Any, Dict, List, Tuple, Union
 
 # =============================================================================
 # PIL Compatibility Patch for Pillow 10.0.0+
@@ -123,6 +123,21 @@ def load_background_options():
     return background_options
 
 
+_pool_bags = {"video": [], "audio": []}
+_pool_signatures = {"video": (), "audio": ()}
+
+
+def _choose_from_pool(mode: str, choices: List[str]) -> str:
+    """Choose without replacement, reshuffling after every pool cycle."""
+    signature = tuple(sorted(choices))
+    if _pool_signatures[mode] != signature or not _pool_bags[mode]:
+        bag = list(choices)
+        random.shuffle(bag)
+        _pool_bags[mode] = bag
+        _pool_signatures[mode] = signature
+    return _pool_bags[mode].pop()
+
+
 def get_start_and_end_times(video_length: int, length_of_clip: int) -> Tuple[int, int]:
     """Generates a random interval of time to be used as the background of the video.
 
@@ -148,7 +163,18 @@ def get_background_config(mode: str):
     """Fetch the background/s configuration"""
     try:
         bg_config = settings.get_background_settings()
-        choice = str(bg_config.get(f"background_{mode}", "")).casefold()
+        selection_mode = str(bg_config.get(f"background_{mode}_mode", "single")).casefold()
+        configured_pool = bg_config.get(f"background_{mode}_pool", [])
+        valid_pool = [
+            str(item).casefold()
+            for item in configured_pool
+            if str(item).casefold() in background_options[mode]
+        ] if isinstance(configured_pool, list) else []
+        if selection_mode == "random_pool":
+            choices = valid_pool or list(background_options[mode].keys())
+            choice = _choose_from_pool(mode, choices)
+        else:
+            choice = str(bg_config.get(f"background_{mode}", "")).casefold()
     except AttributeError:
         print_substep("No background selected. Picking random background'")
         choice = None

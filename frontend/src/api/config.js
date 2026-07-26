@@ -27,13 +27,13 @@ export const updateConfig = async (section, data) => {
 };
 
 export const getConfigSection = (section) => {
-  apiLogger.debug(`GET /config/${section}`);
-  return client.get(`/config/${section}`);
+  apiLogger.debug(`GET /config/sections/${section}`);
+  return client.get(`/config/sections/${section}`);
 };
 
 export const updateConfigSection = async (section, data) => {
-  apiLogger.debug(`POST /config/${section}`, data);
-  const response = await client.post(`/config/${section}`, data);
+  apiLogger.debug(`POST /config/sections/${section}`, data);
+  const response = await client.post(`/config/sections/${section}`, data);
   apiLogger.debug('Config save response:', response.data);
 
   if (response?.data?.success === false) {
@@ -52,12 +52,30 @@ export const loadProfile = (name) => client.post(`/config/profiles/${name}/load`
 
 export const deleteProfile = (name) => client.delete(`/config/profiles/${name}`);
 
-export const getCredentialStatus = () => client.get('/credentials');
+export const getCredentialStatus = () => client.get('/config/credentials');
 
 // Backwards-compatible aliases used by older pages
 export const getCredentialsStatus = () => getCredentialStatus();
 
-export const updateCredentials = (platform, credentials) => client.post(`/credentials/${platform}`, { credentials });
+export const updateCredentials = (platform, credentials) =>
+  client.post(`/config/credentials/${platform}`, { credentials });
+
+export const getPlatformAccounts = () => client.get('/config/accounts');
+
+export const createPlatformAccount = (platform, payload) =>
+  client.post(`/config/accounts/${platform}`, payload);
+
+export const updatePlatformAccount = (platform, accountId, payload) =>
+  client.put(`/config/accounts/${platform}/${encodeURIComponent(accountId)}`, payload);
+
+export const setDefaultPlatformAccount = (platform, accountId) =>
+  client.post(`/config/accounts/${platform}/${encodeURIComponent(accountId)}/default`);
+
+export const validatePlatformAccount = (platform, accountId) =>
+  client.post(`/config/accounts/${platform}/${encodeURIComponent(accountId)}/validate`);
+
+export const deletePlatformAccount = (platform, accountId) =>
+  client.delete(`/config/accounts/${platform}/${encodeURIComponent(accountId)}`);
 
 // Backwards-compatible alias
 export const setCredentials = (platform, credentials) => updateCredentials(platform, credentials);

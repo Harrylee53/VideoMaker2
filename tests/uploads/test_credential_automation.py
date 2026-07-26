@@ -13,6 +13,8 @@ from unittest.mock import MagicMock, Mock, patch
 
 import pytest
 
+pytestmark = pytest.mark.integration
+
 from uploads.credential_automation import (
     CredentialAutomationManager,
     CredentialFlow,

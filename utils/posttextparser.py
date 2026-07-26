@@ -1,35 +1,31 @@
-import os
 import re
-import time
 from typing import List
 
-import spacy
+import logging
 
-from utils.console import print_step
 from utils.voice import sanitize_text
 
+logger = logging.getLogger(__name__)
 
-# working good
+
+def _basic_sentence_split(text: str) -> List[str]:
+    """Split prose without requiring a heavyweight language model."""
+
+    sentences = re.split(r"(?<=[.!?])\s+|\n+", text)
+    return [sentence.strip() for sentence in sentences if sanitize_text(sentence.strip())]
+
+
 def posttextparser(obj, *, tried: bool = False) -> List[str]:
-    text: str = re.sub("\n", " ", obj)
+    """Split story text, using spaCy when installed and a safe fallback otherwise."""
+
+    text: str = re.sub(r"\s+", " ", obj).strip()
     try:
+        import spacy
+
         nlp = spacy.load("en_core_web_sm")
-    except OSError as e:
-        if not tried:
-            os.system("python -m spacy download en_core_web_sm")
-            time.sleep(5)
-            return posttextparser(obj, tried=True)
-        print_step(
-            "The spacy model can't load. You need to install it with the command \npython -m spacy download en_core_web_sm "
-        )
-        raise e
+    except (ImportError, OSError):
+        logger.info("spaCy sentence model unavailable; using built-in story splitter")
+        return _basic_sentence_split(text)
 
     doc = nlp(text)
-
-    newtext: list = []
-
-    for line in doc.sents:
-        if sanitize_text(line.text):
-            newtext.append(line.text)
-
-    return newtext
+    return [line.text for line in doc.sents if sanitize_text(line.text)]

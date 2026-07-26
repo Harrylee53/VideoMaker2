@@ -3,6 +3,7 @@ YouTube Data API v3 upload adapter.
 """
 
 import os
+from datetime import timezone
 from pathlib import Path
 from typing import Dict, Any, Optional
 
@@ -87,7 +88,7 @@ class YouTubeAdapter(BaseUploadAdapter):
             
             # Check for existing refresh token
             refresh_token_path = self.config.get("refresh_token_path", "secrets/youtube_refresh_token.txt")
-            refresh_token = self._read_token_file(refresh_token_path)
+            refresh_token = self.config.get("refresh_token") or self._read_token_file(refresh_token_path)
             
             if refresh_token:
                 # Try to use existing refresh token
@@ -215,6 +216,15 @@ class YouTubeAdapter(BaseUploadAdapter):
                 "selfDeclaredMadeForKids": False
             }
         }
+
+        if job.schedule_time is not None:
+            publish_at = job.schedule_time
+            if publish_at.tzinfo is None:
+                publish_at = publish_at.replace(tzinfo=timezone.utc)
+            metadata["status"]["privacyStatus"] = "private"
+            metadata["status"]["publishAt"] = (
+                publish_at.astimezone(timezone.utc).isoformat().replace("+00:00", "Z")
+            )
         
         # Add to playlist if configured
         playlist_id = self.config.get("playlist_id")

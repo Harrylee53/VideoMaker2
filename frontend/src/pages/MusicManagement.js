@@ -1,72 +1,114 @@
-import React, { useState, useEffect } from 'react';
+import React, { useCallback, useEffect, useMemo, useState } from 'react';
 import { Toast, ToastContainer } from '../components/Toast';
+import client from '../api/client';
+import { useNotifications } from '../context/NotificationContext';
+
+const emptyForm = { key: '', youtube_url: '', filename: '', credit: '' };
 
 const MusicManagement = () => {
   const [tracks, setTracks] = useState([]);
   const [toasts, setToasts] = useState([]);
   const [showForm, setShowForm] = useState(false);
-  const [formData, setFormData] = useState({
-    key: '',
-    youtube_url: '',
-    filename: '',
-    citation: '',
-    duration: 0,
-    position: 0,
-  });
+  const [loading, setLoading] = useState(false);
+  const [formData, setFormData] = useState(emptyForm);
+  const { onAudioDownloadComplete } = useNotifications();
 
   const showToast = (title, message, type = 'info') => {
-    const id = Date.now();
-    setToasts((prev) => [...prev, { id, title, message, type }]);
+    setToasts((previous) => [...previous, { id: Date.now(), title, message, type }]);
   };
 
-  const removeToast = (id) => {
-    setToasts((prev) => prev.filter((t) => t.id !== id));
-  };
-
-  // Placeholder data until backend endpoint is implemented
-  useEffect(() => {
-    const mockData = [
-      {
-        key: 'lofi-2',
-        youtube_url: 'https://www.youtube.com/watch?v=example3',
-        filename: 'lofi_track.mp3',
-        citation: 'LoFi Music Track',
-        duration: 180,
-        position: 1,
-      },
-    ];
-    setTracks(mockData);
+  const fetchTracks = useCallback(async () => {
+    setLoading(true);
+    try {
+      const response = await client.get('/background-audio/list');
+      setTracks(response.data);
+    } catch (error) {
+      console.error('Failed to load music:', error);
+      showToast('Error', 'Failed to load music tracks', 'error');
+    } finally {
+      setLoading(false);
+    }
   }, []);
 
-  const handleSubmit = (e) => {
-    e.preventDefault();
-    showToast('Success', 'Music track saved (mock)', 'success');
-    setShowForm(false);
-    setFormData({ key: '', youtube_url: '', filename: '', citation: '', duration: 0, position: 0 });
+  useEffect(() => {
+    fetchTracks();
+  }, [fetchTracks]);
+
+  useEffect(() => {
+    if (!onAudioDownloadComplete) return undefined;
+    return onAudioDownloadComplete(({ success }) => {
+      fetchTracks();
+      if (!success) showToast('Import Failed', 'The YouTube audio could not be extracted', 'error');
+    });
+  }, [fetchTracks, onAudioDownloadComplete]);
+
+  const isEditing = useMemo(
+    () => Boolean(formData.key && tracks.some((track) => track.key === formData.key)),
+    [formData.key, tracks],
+  );
+
+  const handleSubmit = async (event) => {
+    event.preventDefault();
+    setLoading(true);
+    const payload = {
+      youtube_url: formData.youtube_url,
+      filename: formData.filename || undefined,
+      credit: formData.credit || '',
+    };
+    try {
+      if (isEditing) {
+        await client.put(`/background-audio/${formData.key}`, payload);
+        showToast('Saved', 'Music track details updated', 'success');
+      } else {
+        await client.post('/background-audio', { key: formData.key, ...payload });
+        await client.post(`/background-audio/${formData.key}/download`);
+        showToast('Import Started', 'The sound is being extracted as an MP3', 'info');
+      }
+      setShowForm(false);
+      setFormData(emptyForm);
+      await fetchTracks();
+    } catch (error) {
+      console.error('Failed to save music:', error);
+      showToast('Error', error.response?.data?.detail || 'Failed to import music', 'error');
+    } finally {
+      setLoading(false);
+    }
   };
 
-  const handleDelete = (key) => {
-    if (window.confirm(`Delete music track "${key}"?`)) {
-      showToast('Success', 'Music track deleted (mock)', 'success');
-      setTracks((prev) => prev.filter((t) => t.key !== key));
+  const handleDownload = async (key) => {
+    try {
+      await client.post(`/background-audio/${key}/download`);
+      showToast('Import Started', 'The sound is being extracted as an MP3', 'info');
+    } catch (error) {
+      console.error('Failed to extract audio:', error);
+      showToast('Error', 'Failed to start audio extraction', 'error');
+    }
+  };
+
+  const handleDelete = async (key) => {
+    if (!window.confirm(`Delete music track "${key}"?`)) return;
+    try {
+      await client.delete(`/background-audio/${key}`);
+      setTracks((previous) => previous.filter((track) => track.key !== key));
+      showToast('Deleted', 'Music track removed', 'success');
+    } catch (error) {
+      console.error('Failed to delete music:', error);
+      showToast('Error', 'Failed to delete music track', 'error');
     }
   };
 
   return (
     <div>
       <div className="page-header">
-        <h1 className="page-title">Music Management</h1>
-        <p className="page-description">Manage background music tracks</p>
+        <h1 className="page-title">Background Music</h1>
+        <p className="page-description">Paste a YouTube link to extract its sound as an MP3</p>
       </div>
 
       <div className="card" style={{ marginBottom: '16px' }}>
         <div className="card-header">
           <h3 className="card-title">Music Tracks</h3>
-          <button
-            className="btn btn-primary"
-            onClick={() => setShowForm(!showForm)}
-          >
-            {showForm ? 'Cancel' : 'Add New'}
+          <button className="btn btn-primary" onClick={() => setShowForm(!showForm)}>
+            {showForm ? 'Cancel' : 'Import from YouTube'}
           </button>
         </div>
 
@@ -75,67 +117,33 @@ const MusicManagement = () => {
             <form onSubmit={handleSubmit}>
               <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(240px, 1fr))', gap: '16px' }}>
                 <div className="form-group">
-                  <label className="form-label">Key/Identifier</label>
-                  <input
-                    className="input"
-                    type="text"
-                    required
-                    value={formData.key}
-                    onChange={(e) => setFormData({ ...formData, key: e.target.value })}
-                    placeholder="e.g., lofi-2"
-                  />
+                  <label className="form-label">Name {isEditing && '(cannot change)'}</label>
+                  <input className="input" required disabled={isEditing} value={formData.key}
+                    onChange={(event) => setFormData({ ...formData, key: event.target.value })}
+                    placeholder="e.g., calm-lofi" />
                 </div>
                 <div className="form-group">
-                  <label className="form-label">YouTube URL or File Path</label>
-                  <input
-                    className="input"
-                    type="text"
-                    value={formData.youtube_url}
-                    onChange={(e) => setFormData({ ...formData, youtube_url: e.target.value })}
-                  />
+                  <label className="form-label">YouTube URL</label>
+                  <input className="input" type="url" required value={formData.youtube_url}
+                    onChange={(event) => setFormData({ ...formData, youtube_url: event.target.value })}
+                    placeholder="https://www.youtube.com/watch?v=..." />
                 </div>
                 <div className="form-group">
-                  <label className="form-label">Filename</label>
-                  <input
-                    className="input"
-                    type="text"
-                    value={formData.filename}
-                    onChange={(e) => setFormData({ ...formData, filename: e.target.value })}
-                    placeholder="track.mp3"
-                  />
+                  <label className="form-label">MP3 filename (optional)</label>
+                  <input className="input" value={formData.filename}
+                    onChange={(event) => setFormData({ ...formData, filename: event.target.value })}
+                    placeholder="calm-lofi.mp3" />
                 </div>
                 <div className="form-group">
-                  <label className="form-label">Citation</label>
-                  <input
-                    className="input"
-                    type="text"
-                    value={formData.citation}
-                    onChange={(e) => setFormData({ ...formData, citation: e.target.value })}
-                  />
-                </div>
-                <div className="form-group">
-                  <label className="form-label">Duration (seconds)</label>
-                  <input
-                    className="input"
-                    type="number"
-                    min="0"
-                    value={formData.duration}
-                    onChange={(e) => setFormData({ ...formData, duration: parseFloat(e.target.value) || 0 })}
-                  />
-                </div>
-                <div className="form-group">
-                  <label className="form-label">Position</label>
-                  <input
-                    className="input"
-                    type="number"
-                    value={formData.position}
-                    onChange={(e) => setFormData({ ...formData, position: parseInt(e.target.value) || 0 })}
-                  />
+                  <label className="form-label">Credit (optional)</label>
+                  <input className="input" value={formData.credit}
+                    onChange={(event) => setFormData({ ...formData, credit: event.target.value })}
+                    placeholder="Creator / source attribution" />
                 </div>
               </div>
               <div style={{ marginTop: '16px' }}>
-                <button type="submit" className="btn btn-primary">
-                  Save Music Track
+                <button type="submit" className="btn btn-primary" disabled={loading}>
+                  {isEditing ? 'Save Changes' : 'Extract Sound'}
                 </button>
               </div>
             </form>
@@ -144,78 +152,34 @@ const MusicManagement = () => {
 
         <div style={{ padding: '16px' }}>
           <table className="table">
-            <thead>
-              <tr>
-                <th>Key</th>
-                <th>Source</th>
-                <th>Filename</th>
-                <th>Citation</th>
-                <th>Duration</th>
-                <th>Position</th>
-                <th>Actions</th>
-              </tr>
-            </thead>
+            <thead><tr><th>Name</th><th>Source</th><th>Filename</th><th>Credit</th><th>Duration</th><th>Status</th><th>Actions</th></tr></thead>
             <tbody>
-              {tracks.length === 0 ? (
-                <tr>
-                  <td colSpan="7" style={{ textAlign: 'center', padding: '24px' }}>
-                    No music tracks configured
+              {loading && tracks.length === 0 ? (
+                <tr><td colSpan="7" style={{ textAlign: 'center', padding: '24px' }}>Loading music...</td></tr>
+              ) : tracks.length === 0 ? (
+                <tr><td colSpan="7" style={{ textAlign: 'center', padding: '24px' }}>No music tracks configured</td></tr>
+              ) : tracks.map((track) => (
+                <tr key={track.key}>
+                  <td><strong>{track.key}</strong></td>
+                  <td><a href={track.youtube_url} target="_blank" rel="noopener noreferrer">YouTube</a></td>
+                  <td>{track.filename}</td>
+                  <td>{track.credit || '-'}</td>
+                  <td>{track.duration || '-'}</td>
+                  <td>{track.downloaded ? <span style={{ color: 'var(--success-color)' }}>Downloaded</span> : 'Not downloaded'}</td>
+                  <td>
+                    {!track.downloaded && <button className="btn btn-secondary" style={{ marginRight: '4px' }} onClick={() => handleDownload(track.key)}>Extract Sound</button>}
+                    <button className="btn btn-secondary" style={{ marginRight: '4px' }} onClick={() => { setFormData(track); setShowForm(true); }}>Edit</button>
+                    <button className="btn btn-secondary" onClick={() => handleDelete(track.key)}>Delete</button>
                   </td>
                 </tr>
-              ) : (
-                tracks.map((track) => (
-                  <tr key={track.key}>
-                    <td><strong>{track.key}</strong></td>
-                    <td>
-                      {track.youtube_url ? (
-                        <a href={track.youtube_url} target="_blank" rel="noopener noreferrer">
-                          {track.youtube_url.substring(0, 40)}...
-                        </a>
-                      ) : (
-                        <span className="text-secondary">-</span>
-                      )}
-                    </td>
-                    <td>{track.filename || '-'}</td>
-                    <td>{track.citation || '-'}</td>
-                    <td>{track.duration ? `${track.duration}s` : '-'}</td>
-                    <td>{track.position}</td>
-                    <td>
-                      <button
-                        className="btn btn-secondary"
-                        style={{ padding: '4px 12px', fontSize: '0.875rem', marginRight: '4px' }}
-                        onClick={() => {
-                          setFormData(track);
-                          setShowForm(true);
-                        }}
-                      >
-                        Edit
-                      </button>
-                      <button
-                        className="btn btn-secondary"
-                        style={{ padding: '4px 12px', fontSize: '0.875rem' }}
-                        onClick={() => handleDelete(track.key)}
-                      >
-                        Delete
-                      </button>
-                    </td>
-                  </tr>
-                ))
-              )}
+              ))}
             </tbody>
           </table>
         </div>
       </div>
 
       <ToastContainer>
-        {toasts.map((toast) => (
-          <Toast
-            key={toast.id}
-            title={toast.title}
-            message={toast.message}
-            type={toast.type}
-            onClose={() => removeToast(toast.id)}
-          />
-        ))}
+        {toasts.map((toast) => <Toast key={toast.id} {...toast} onClose={() => setToasts((previous) => previous.filter((item) => item.id !== toast.id))} />)}
       </ToastContainer>
     </div>
   );

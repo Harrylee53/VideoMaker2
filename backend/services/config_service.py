@@ -23,6 +23,11 @@ from typing import Any, Dict, List
 
 from backend.utils.runtime import app_root
 from backend.utils.websocket_manager import manager
+from backend.services.credential_store import (
+    CredentialStore,
+    contains_sensitive_keys,
+    redact_sensitive,
+)
 
 project_root = app_root()
 sys.path.insert(0, str(project_root))
@@ -49,10 +54,12 @@ UPLOAD_PLATFORM_DEFAULTS: Dict[str, Dict[str, Any]] = {
     },
     "tiktok": {
         "enabled": False,
-        "session_id_path": "secrets/tiktok_session.txt",
-        "username": "",
-        "password": "",
+        "upload_mode": "browser_assisted",
+        "access_token_path": "secrets/tiktok_access_token.txt",
         "profile_dir": "profiles/tiktok",
+        "browser_channel": "msedge",
+        "browser_login_timeout_seconds": 600,
+        "browser_review_timeout_seconds": 1800,
         "output_profile": "tiktok_1080x1920",
         "visibility": "public",
         "schedule_offset_minutes": 0,
@@ -63,6 +70,7 @@ UPLOAD_PLATFORM_DEFAULTS: Dict[str, Dict[str, Any]] = {
         "auto_captions": True,
         "duet_enabled": False,
         "stitch_enabled": False,
+        "is_aigc": True,
     },
     "instagram": {
         "enabled": False,
@@ -161,6 +169,7 @@ class ConfigService:
             # Store services or use lazy initialization
             self._background_service = background_service
             self._music_service = music_service
+            self.credential_store = CredentialStore()
 
     @classmethod
     def get_instance(cls, background_service=None, music_service=None):
@@ -364,7 +373,7 @@ class ConfigService:
                 if not isinstance(platform_config, dict):
                     continue
                 enabled = bool(platform_config.get("enabled", False))
-                has_creds = bool(platform_config.get("credentials"))
+                has_creds = self.credential_store.is_configured(platform, platform_config)
                 credentials_status[platform] = enabled and has_creds
 
             # Get background video and audio options
@@ -409,7 +418,7 @@ class ConfigService:
 
             return {
                 "version": "3.3.0",
-                "settings": config_data,
+                "settings": redact_sensitive(config_data),
                 "credentials_configured": credentials_status,
                 "background_video_options": background_video_options,
                 "background_audio_options": background_audio_options
@@ -422,6 +431,18 @@ class ConfigService:
                 "settings": {},
                 "credentials_configured": {},
             }
+
+    def is_credential_configured(self, platform: str) -> bool:
+        """Return credential readiness without exposing credential values."""
+
+        raw = self._load_raw_config()
+        if platform == "reddit":
+            reddit = raw.get("reddit", {}) if isinstance(raw.get("reddit"), dict) else {}
+            legacy = reddit.get("creds", {}) if isinstance(reddit.get("creds"), dict) else {}
+        else:
+            uploads = raw.get("uploads", {}) if isinstance(raw.get("uploads"), dict) else {}
+            legacy = uploads.get(platform, {}) if isinstance(uploads.get(platform), dict) else {}
+        return self.credential_store.is_configured(platform, legacy)
 
     async def update_config(self, section: str, data: Dict[str, Any]) -> Dict[str, Any]:
         """Update a configuration section and persist the full config back to disk.
@@ -442,9 +463,18 @@ class ConfigService:
                 logger.error(f"[ConfigService] [ERROR] Invalid section: {section}")
                 return {"success": False, "message": "Invalid section"}
 
+            if contains_sensitive_keys(data):
+                logger.warning(
+                    "[ConfigService] Rejected secret fields submitted to generic config API"
+                )
+                return {
+                    "success": False,
+                    "message": "Secret fields must be submitted through the credentials endpoint",
+                }
+
             section_label = self._log_section_label(section, normalized_section)
             logger.info(f"[ConfigService] [INFO] Updating section: {section_label}")
-            logger.debug(f"[ConfigService] [DEBUG] Section data: {data}")
+            logger.debug(f"[ConfigService] [DEBUG] Section data: {redact_sensitive(data)}")
 
             full_config = self._load_raw_config()
 
@@ -504,27 +534,81 @@ class ConfigService:
             return {"success": False, "message": str(e)}
 
     async def set_credentials(self, platform: str, credentials: Dict[str, str]) -> Dict[str, Any]:
-        """Set platform credentials."""
+        """Persist write-only platform credentials outside config.toml."""
 
         try:
-            section = f"upload.{platform}"
-            res = await self.update_config(section, {"credentials": credentials})
+            self.credential_store.save(platform, credentials)
+            configured = bool(credentials)
+            res = {
+                "success": True,
+                "message": f"Credentials {'stored' if configured else 'cleared'} for {platform}",
+                "configured": configured,
+            }
 
             if res.get("success"):
                 payload = {
                     "type": "credentials:status:updated",
                     "data": {
                         "platform": platform,
-                        "connected": True,
+                        "connected": configured,
                         "last_updated": datetime.now().isoformat(),
                     },
                 }
                 await manager.broadcast(payload, "status")
             return res
-
         except Exception as e:
             logger.error(f"Error setting credentials: {e}")
             return {"success": False, "message": str(e)}
+
+    async def save_account(
+        self,
+        platform: str,
+        name: str,
+        credentials: Dict[str, str],
+        *,
+        account_id: str | None = None,
+        make_default: bool = False,
+    ) -> Dict[str, Any]:
+        """Create or update a named write-only platform account."""
+        try:
+            account = self.credential_store.save_account(
+                platform,
+                name,
+                credentials,
+                account_id=account_id,
+                make_default=make_default,
+            )
+            await manager.broadcast(
+                {"type": "credentials:accounts:updated", "data": {"platform": platform}},
+                "status",
+            )
+            return {"success": True, "account": account}
+        except ValueError as error:
+            return {"success": False, "message": str(error)}
+
+    async def set_default_account(self, platform: str, account_id: str) -> Dict[str, Any]:
+        """Select the default named account without returning credentials."""
+        try:
+            account = self.credential_store.set_default_account(platform, account_id)
+            await manager.broadcast(
+                {"type": "credentials:accounts:updated", "data": {"platform": platform}},
+                "status",
+            )
+            return {"success": True, "account": account}
+        except ValueError as error:
+            return {"success": False, "message": str(error)}
+
+    async def delete_account(self, platform: str, account_id: str) -> Dict[str, Any]:
+        """Delete one named account and broadcast redacted status."""
+        try:
+            self.credential_store.delete_account(platform, account_id)
+            await manager.broadcast(
+                {"type": "credentials:accounts:updated", "data": {"platform": platform}},
+                "status",
+            )
+            return {"success": True}
+        except ValueError as error:
+            return {"success": False, "message": str(error)}
 
     async def get_config_section(self, section: str) -> Dict[str, Any]:
         """Get a specific configuration section."""

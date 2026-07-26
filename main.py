@@ -14,6 +14,80 @@ import threading
 import ssl
 import traceback
 import warnings
+import time
+
+
+def _configure_console_encoding() -> None:
+    """Use UTF-8 for redirected output and legacy Windows consoles.
+
+    The web service captures this process's output and status messages may
+    contain emoji.  A Windows process launched with a legacy ANSI code page
+    otherwise raises ``UnicodeEncodeError`` before the real error can be
+    reported.
+    """
+    for stream_name in ("stdout", "stderr"):
+        stream = getattr(sys, stream_name, None)
+        reconfigure = getattr(stream, "reconfigure", None)
+        if reconfigure is None:
+            continue
+        try:
+            reconfigure(encoding="utf-8", errors="replace")
+        except (AttributeError, OSError, ValueError):
+            # Some embedded/frozen launchers expose immutable or closed streams.
+            # In that case, leave the launcher-provided stream unchanged.
+            continue
+
+
+_configure_console_encoding()
+
+
+class _ThreadTaggedOutput:
+    """Prefix worker output so parallel progress stays attached to its video."""
+
+    def __init__(self, stream, total: int) -> None:
+        self._stream = stream
+        self._total = total
+        self._local = threading.local()
+        self._lock = threading.RLock()
+
+    def set_video(self, index: int) -> None:
+        self._local.index = index
+        self._local.buffer = ""
+
+    def clear_video(self) -> None:
+        self.flush()
+        self._local.index = None
+        self._local.buffer = ""
+
+    def write(self, text: str) -> int:
+        index = getattr(self._local, "index", None)
+        if index is None:
+            with self._lock:
+                return self._stream.write(text)
+
+        pending = getattr(self._local, "buffer", "") + text
+        lines = pending.splitlines(keepends=True)
+        self._local.buffer = ""
+        with self._lock:
+            for line in lines:
+                if line.endswith(("\n", "\r")):
+                    content = line.rstrip("\r\n")
+                    self._stream.write(f"[VIDEO:{index}/{self._total}] {content}\n")
+                else:
+                    self._local.buffer = line
+        return len(text)
+
+    def flush(self) -> None:
+        index = getattr(self._local, "index", None)
+        pending = getattr(self._local, "buffer", "")
+        with self._lock:
+            if index is not None and pending:
+                self._stream.write(f"[VIDEO:{index}/{self._total}] {pending}\n")
+                self._local.buffer = ""
+            self._stream.flush()
+
+    def __getattr__(self, name):
+        return getattr(self._stream, name)
 
 # =============================================================================
 # SSL CERTIFICATE FIX FOR WINDOWS PYTHON
@@ -342,28 +416,39 @@ def main(POST_ID=None, upload_workflow=None, target_platforms: Optional[List[str
     global redditid, reddit_object
     # Ensure modules are loaded (may have been preloaded already)
     _ensure_video_dependencies_loaded()
+    stage_started = time.perf_counter()
+    print("STAGE_START: reddit", flush=True)
     print("STATUS: Getting subreddit threads...", flush=True)
     reddit_object = get_subreddit_threads(POST_ID)
     print(f"STEP_COMPLETE: GET_THREADS {PROGRESS_SCREENSHOT}", flush=True)
+    print(f"STAGE_TIMING: reddit {int((time.perf_counter() - stage_started) * 1000)}", flush=True)
     redditid = id(reddit_object)
     
     # TTS generation - this can take a while, so emit progress during it
+    stage_started = time.perf_counter()
+    print("STAGE_START: tts", flush=True)
     print("STATUS: Generating TTS (voice)...", flush=True)
     print("PROGRESS: TTS starting...", flush=True)
     length, number_of_comments = save_text_to_mp3(reddit_object)
     length = math.ceil(length)
     print("PROGRESS: TTS voice generation complete", flush=True)
     print(f"STEP_COMPLETE: TTS {PROGRESS_COMMENT}", flush=True)
+    print(f"STAGE_TIMING: tts {int((time.perf_counter() - stage_started) * 1000)}", flush=True)
 
     # Get the actual number of screenshots/images created
     # This will be different in story mode due to the "End of Post" frame
+    stage_started = time.perf_counter()
+    print("STAGE_START: screenshots", flush=True)
     print("STATUS: Downloading screenshots...", flush=True)
     print("PROGRESS: SCREENSHOTS starting - fetching Reddit post...", flush=True)
     actual_screenshot_count = get_screenshots_of_reddit_posts(reddit_object, number_of_comments)
     print(f"DEBUG: actual_screenshot_count = {actual_screenshot_count}", flush=True)
     print("PROGRESS: SCREENSHOTS download complete", flush=True)
     print(f"STEP_COMPLETE: SCREENSHOTS {PROGRESS_VOICE}", flush=True)
+    print(f"STAGE_TIMING: screenshots {int((time.perf_counter() - stage_started) * 1000)}", flush=True)
 
+    stage_started = time.perf_counter()
+    print("STAGE_START: background", flush=True)
     print("STATUS: Preparing background...", flush=True)
     print("PROGRESS: BACKGROUND getting config...", flush=True)
     bg_config = {
@@ -390,33 +475,41 @@ def main(POST_ID=None, upload_workflow=None, target_platforms: Optional[List[str
         print("ERROR: The background audio could not be downloaded because it was not found (404). "
               "Please check the audio URL or select a different background.", flush=True)
         log_path = debug_logger.save_failure_log(error_msg=error_msg, exception_obj=e)
-        print(f"📝 Debug log saved to: {log_path}", flush=True)
+        print(f"[INFO] Debug log saved to: {log_path}", flush=True)
         raise
     print("PROGRESS: BACKGROUND processing video...", flush=True)
     chop_background(bg_config, length, reddit_object)
     print("PROGRESS: BACKGROUND processing complete", flush=True)
     print(f"STEP_COMPLETE: BACKGROUND {PROGRESS_BACKGROUND}", flush=True)
+    print(f"STAGE_TIMING: background {int((time.perf_counter() - stage_started) * 1000)}", flush=True)
 
-    # Use the actual screenshot count for final video creation
-    # Check if platform rendering is enabled
+    # Platform-specific variants are only useful when this generation run is
+    # explicitly coupled to an upload workflow.  The web API queues publishing
+    # separately, so rendering every enabled platform here wastes several
+    # minutes and hundreds of megabytes for an ordinary Create request.
     upload_settings = None
     platform_configs = []
+
+    if upload_workflow is not None and not disable_uploads:
+        try:
+            from utils import settings
+            upload_settings = settings.get_upload_settings()
+
+            requested_platforms = set(target_platforms or [])
+            for platform, config in upload_settings.items():
+                if config.get('enabled', False) and (
+                    not requested_platforms or platform in requested_platforms
+                ):
+                    platform_configs.append({
+                        'platform': platform,
+                        'output_profile': config.get('output_profile', '')
+                    })
+        except Exception as e:
+            print(f"Warning: Could not load upload settings for platform rendering: {e}")
+            platform_configs = []
     
-    try:
-        from utils import settings
-        upload_settings = settings.get_upload_settings()
-        
-        # Build platform configs for enabled platforms
-        for platform, config in upload_settings.items():
-            if config.get('enabled', False):
-                platform_configs.append({
-                    'platform': platform,
-                    'output_profile': config.get('output_profile', '')
-                })
-    except Exception as e:
-        print(f"Warning: Could not load upload settings for platform rendering: {e}")
-        platform_configs = []
-    
+    stage_started = time.perf_counter()
+    print("STAGE_START: render", flush=True)
     if platform_configs:
         # Use platform-aware rendering
         print(f"STATUS: Creating platform variants for {len(platform_configs)} platforms...")
@@ -424,6 +517,7 @@ def main(POST_ID=None, upload_workflow=None, target_platforms: Optional[List[str
     else:
         # Use standard rendering
         make_final_video(actual_screenshot_count, length, reddit_object, bg_config)
+    print(f"STAGE_TIMING: render {int((time.perf_counter() - stage_started) * 1000)}", flush=True)
     
     # Queue uploads if enabled
     if upload_workflow and not disable_uploads:
@@ -452,7 +546,6 @@ def run_many(times, upload_workflow=None, target_platforms: Optional[List[str]] 
     # For parallel execution, use ThreadPoolExecutor
     if max_parallel > 1:
         from concurrent.futures import ThreadPoolExecutor, as_completed
-        import threading
         
         # Enable parallel mode for thread-safe Rich progress
         try:
@@ -461,11 +554,13 @@ def run_many(times, upload_workflow=None, target_platforms: Optional[List[str]] 
         except ImportError:
             pass
         
-        # Thread-local storage for each worker
-        local_storage = threading.local()
+        original_stdout = sys.stdout
+        tagged_output = _ThreadTaggedOutput(original_stdout, times)
+        sys.stdout = tagged_output
         
         def run_single_video(x):
             """Run a single video generation in a thread."""
+            tagged_output.set_video(x)
             thread_id = threading.current_thread().name
             if sys.platform == "win32":
                 print(f"[Thread-{thread_id}] Starting video {x}/{times}")
@@ -484,20 +579,23 @@ def run_many(times, upload_workflow=None, target_platforms: Optional[List[str]] 
                     error_msg=f"Iteration {x} failed: {e}",
                     exception_obj=e
                 )
-                print(f"📝 Debug log saved to: {log_path}")
+                print(f"[INFO] Debug log saved to: {log_path}")
                 return (x, False, str(e))
+            finally:
+                tagged_output.clear_video()
         
         # Run videos in parallel using ThreadPoolExecutor
-        with ThreadPoolExecutor(max_workers=max_parallel) as executor:
-            futures = {executor.submit(run_single_video, x): x for x in range(1, times + 1)}
-            
-            completed = 0
-            for future in as_completed(futures):
-                x, success, error = future.result()
-                completed += 1
-                if sys.platform == "win32":
-                    Popen("cls" if name == "nt" else "clear", shell=True).wait()
-                print(f"Batch Progress: {completed}/{times} videos completed")
+        try:
+            with ThreadPoolExecutor(max_workers=max_parallel) as executor:
+                futures = {executor.submit(run_single_video, x): x for x in range(1, times + 1)}
+                
+                completed = 0
+                for future in as_completed(futures):
+                    future.result()
+                    completed += 1
+                    print(f"Batch Progress: {completed}/{times} videos completed")
+        finally:
+            sys.stdout = original_stdout
         
         print("All videos completed!")
         return
@@ -524,7 +622,7 @@ def run_many(times, upload_workflow=None, target_platforms: Optional[List[str]] 
                 error_msg=f"Iteration {x} failed: {e}",
                 exception_obj=e
             )
-            print(f"📝 Debug log saved to: {log_path}")
+            print(f"[INFO] Debug log saved to: {log_path}")
             continue
 
         print(f"VIDEO_COMPLETE: {x}", flush=True)
@@ -673,11 +771,11 @@ if __name__ == "__main__":
     )
     checkversion(__VERSION__)
 
-    if sys.version_info.major != 3 or sys.version_info.minor not in [10, 11]:
+    if sys.version_info < (3, 10):
         print(
-            "Hey! Congratulations, you've made it so far (which is pretty rare with no Python 3.10). Unfortunately, this program only works on Python 3.10. Please install Python 3.10 and try again."
+            "VideoMaker requires Python 3.10 or newer. Please upgrade Python and try again."
         )
-        sys.exit()
+        sys.exit(1)
 
     ffmpeg_install()
 
@@ -691,6 +789,9 @@ if __name__ == "__main__":
         sys.exit()
 
     tts_settings = settings.get_tts_settings()
+    tiktok_tts_session = os.getenv("VIDEOMAKER2_TTS_TIKTOK_SESSIONID", "").strip()
+    if tiktok_tts_session:
+        tts_settings["tiktok_sessionid"] = tiktok_tts_session
     app_settings = settings.get_app_settings()
     reddit_settings = settings.get_reddit_settings()
 
@@ -760,8 +861,10 @@ if __name__ == "__main__":
         times_to_run = args.times_to_run if args.times_to_run is not None else app_settings.get("times_to_run", 0)
 
         thread_settings = reddit_settings.get("thread", {})
-        if thread_settings.get("post_id"):
-            post_ids = thread_settings.get("post_id").split("+")
+        post_id_override = os.getenv("VIDEOMAKER2_POST_ID_OVERRIDE", "").strip()
+        configured_post_ids = post_id_override or thread_settings.get("post_id")
+        if configured_post_ids:
+            post_ids = configured_post_ids.split("+")
             num_posts = len(post_ids)
             print(f"BATCH_START: {num_posts}", flush=True)
             for index, post_id in enumerate(post_ids):

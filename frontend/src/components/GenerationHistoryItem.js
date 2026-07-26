@@ -137,25 +137,6 @@ const statusLabel = (status) => {
   return status.charAt(0).toUpperCase() + status.slice(1);
 };
 
-// Get status color class based on status value
-const getStatusColorClass = (status) => {
-  switch (status) {
-    case 'success':
-    case 'completed':
-      return 'status-success';
-    case 'failed':
-    case 'error':
-      return 'status-failed';
-    case 'cancelled':
-      return 'status-cancelled';
-    case 'running':
-    case 'processing':
-      return 'status-running';
-    default:
-      return 'status-unknown';
-  }
-};
-
 const GenerationHistoryItem = ({ generation }) => {
   const [expanded, setExpanded] = useState(false);
 

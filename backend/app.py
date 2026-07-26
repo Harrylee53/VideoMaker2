@@ -26,6 +26,7 @@ try:
     from fastapi.responses import JSONResponse, Response
     from fastapi.staticfiles import StaticFiles
     from pydantic import ValidationError
+    from starlette.exceptions import HTTPException as StarletteHTTPException
 
     _FASTAPI_AVAILABLE = True
 except ImportError:  # pragma: no cover
@@ -57,10 +58,21 @@ def create_app() -> Any:
 
     @app.exception_handler(RequestValidationError)
     async def validation_exception_handler(request: Request, exc: RequestValidationError):
-        logger.warning(f"Validation error: {exc.errors()}")
+        # Pydantic contexts can contain non-serializable exception objects.
+        # Rejected input can also contain a password or token, so never echo
+        # or log the raw ``input``/``ctx`` fields.
+        safe_errors = [
+            {
+                key: value
+                for key, value in error.items()
+                if key in {"type", "loc", "msg", "url"}
+            }
+            for error in exc.errors()
+        ]
+        logger.warning("Request validation failed for %s: %s", request.url.path, safe_errors)
         return JSONResponse(
             status_code=422,
-            content={"error": "validation_error", "details": exc.errors()},
+            content={"error": "validation_error", "details": safe_errors},
         )
 
     frontend_url = os.getenv("FRONTEND_URL", "http://localhost:3000")
@@ -107,7 +119,7 @@ def create_app() -> Any:
         return {"status": "ok"}
 
     from backend.api.routes.videos import router as videos_router
-    from backend.api.routes.upload import router as upload_router
+    from backend.api.routes.uploads import router as upload_router
     from backend.api.routes.config import router as config_router
     from backend.api.routes.diagnostics import router as diagnostics_router
     from backend.api.routes.logs import router as logs_router
@@ -123,6 +135,8 @@ def create_app() -> Any:
     from backend.api.routes.llm import router as llm_router
     from backend.api.routes.materials import router as materials_router
     from backend.api.routes.ffmpeg import router as ffmpeg_router
+    from backend.api.routes.setup import router as setup_router
+    from backend.api.routes.campaigns import router as campaigns_router
 
     api_v1 = APIRouter(prefix="/api/v1")
     api_v1.include_router(videos_router)
@@ -141,6 +155,8 @@ def create_app() -> Any:
     api_v1.include_router(llm_router)
     api_v1.include_router(materials_router)
     api_v1.include_router(ffmpeg_router)
+    api_v1.include_router(setup_router)
+    api_v1.include_router(campaigns_router)
 
     app.include_router(api_v1)
     app.include_router(ws_router)
@@ -155,7 +171,8 @@ def create_app() -> Any:
     logger.info("=" * 60)
 
     @app.get("/api/{path:path}", include_in_schema=False)
-    async def _api_not_found(_: str):
+    async def _api_not_found(path: str):
+        _ = path
         raise HTTPException(status_code=404, detail="Not Found")
 
     from backend.utils.runtime import resolve_backend_static_dir, resolve_frontend_dir
@@ -170,13 +187,15 @@ def create_app() -> Any:
                 # If file exists and is not 404, return it
                 if response.status_code != 404:
                     return response
-            except HTTPException:
+            # StaticFiles raises Starlette's base HTTPException. Catching only
+            # FastAPI's subclass leaves deep React links as 404 on refresh.
+            except StarletteHTTPException:
                 pass  # Continue to fallback
             except FileNotFoundError:
                 pass  # Continue to fallback
 
             # For all other routes (including results-viewer, generate, etc.), serve index.html for SPA
-            index_path = self.directory / "index.html" if self.directory else None
+            index_path = Path(self.directory) / "index.html" if self.directory else None
             if index_path and index_path.exists():
                 from fastapi.responses import FileResponse
                 return FileResponse(
@@ -226,21 +245,7 @@ def create_app() -> Any:
             name="static",
         )
 
-    # Mount frontend SPA first (at "/") to handle all routes
-    # SPAStaticFiles will serve index.html for any path that isn't a file
-    if frontend_dir is not None:
-        logger.info(f"Mounting frontend SPA from: {frontend_dir}")
-        app.mount(
-            "/",
-            SPAStaticFiles(directory=str(frontend_dir), html=True),
-            name="frontend",
-        )
-    else:
-        logger.warning("No frontend directory found - frontend will not be available")
-
     # Mount results directory to serve generated videos
-    # This must be AFTER frontend mount so it can serve video files
-    # but not interfere with SPA routes like /results-viewer
     results_dir = os.getenv("VIDEOMAKER2_RESULTS_DIR")
     if results_dir:
         results_path = Path(results_dir).expanduser().resolve()
@@ -262,6 +267,18 @@ def create_app() -> Any:
     except Exception as exc:
         logger.error(f"Failed to mount results directory: {exc}")
         # Continue without mounting - graceful degradation
+
+    # The catch-all SPA mount must be last among static mounts so result files,
+    # previews and compiled assets retain route precedence.
+    if frontend_dir is not None:
+        logger.info(f"Mounting frontend SPA from: {frontend_dir}")
+        app.mount(
+            "/",
+            SPAStaticFiles(directory=str(frontend_dir), html=True),
+            name="frontend",
+        )
+    else:
+        logger.warning("No frontend directory found - frontend will not be available")
 
     from backend.services.config_service import ConfigService
     from backend.services.diagnostics_service import DiagnosticsService
@@ -302,6 +319,36 @@ def create_app() -> Any:
 
     logs_service = LogsService()
     app.state.logs_service = logs_service
+
+    # Upload workflow orchestration
+    from uploads.workflow import UploadWorkflow
+    from backend.services.config_service import _merge_upload_defaults
+    from backend.services.credential_store import overlay_upload_credentials
+
+    raw_config = config_service._load_raw_config()
+    upload_config = overlay_upload_credentials(
+        _merge_upload_defaults(raw_config.get("uploads", {})),
+        config_service.credential_store,
+    )
+    upload_state_path = Path(
+        os.getenv("VIDEOMAKER2_UPLOAD_STATE", Path.cwd() / "secrets" / "upload_state.json")
+    )
+    app.state.upload_workflow = UploadWorkflow(
+        upload_config,
+        storage_path=str(upload_state_path),
+        credential_resolver=config_service.credential_store.load_account,
+    )
+    from backend.services.campaign_service import CampaignService
+    app.state.campaign_service = CampaignService(
+        app.state.video_service,
+        app.state.upload_workflow,
+        config_service.credential_store,
+    )
+    if os.getenv("VIDEOMAKER2_RESUME_UPLOADS", "0") == "1":
+        from uploads.models import UploadStatus
+        pending_uploads = app.state.upload_workflow.manager.get_jobs_by_status(UploadStatus.PENDING)
+        if pending_uploads:
+            app.state.upload_workflow.start_upload_workers(1)
 
     app.state.changelog_service = ChangelogService()
     app.state.ws_manager = ws_manager

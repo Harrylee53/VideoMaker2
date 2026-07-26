@@ -1,11 +1,7 @@
-import React, { useState, useCallback, useMemo } from 'react';
+import React, { useState, useCallback, useEffect, useMemo } from 'react';
 import useConfigForm from '../hooks/useConfigForm';
-import useCredentialStatus from '../hooks/useCredentialStatus';
-import ConfigurationButtons from '../components/ConfigurationButtons';
-import CredentialStatusBadge from '../components/CredentialStatusBadge';
+import { useTheme } from '../hooks/useTheme';
 import ConfigForm from '../components/ConfigForm';
-import ProfileSelector from '../components/ProfileSelector';
-import Modal from '../components/Modal';
 import Loading from '../components/Loading';
 import ConfigHeader from '../components/ConfigHeader';
 import ConfigSidebar from '../components/ConfigSidebar';
@@ -14,8 +10,8 @@ import ConfigField from '../components/ConfigField';
 import ApiKeyField from '../components/ApiKeyField';
 import VoiceSelector from '../components/VoiceSelector';
 import ModelSelector from '../components/ModelSelector';
-import { ToastContainer, useToast, showToast } from '../components/Toast';
-import { saveProfile, loadProfile, exportConfig, importConfig, validateConfig, resetConfigSection, testApiConnection, getEdgeTTSVoices, getOpenRouterModels } from '../api/config';
+import { ToastContainer, showToast } from '../components/Toast';
+import { exportConfig, importConfig, validateConfig, resetConfigSection, testApiConnection, getEdgeTTSVoices, getOpenRouterModels } from '../api/config';
 import { CONFIG_PRESETS, applyPreset } from '../config/presets';
 import '../styles/configuration.css';
 
@@ -38,7 +34,7 @@ const SECTION_DEFINITIONS = [
   { key: 'gpu', title: 'GPU', icon: '🖥️', description: 'GPU acceleration settings' },
 ];
 
-const Configuration = () => {
+const Configuration = ({ initialSection = 'basic' }) => {
   const {
     config,
     updateField,
@@ -48,21 +44,23 @@ const Configuration = () => {
     loading,
     isValid,
     setConfig,
+    assetOptions,
   } = useConfigForm();
 
-  const { status: credStatus, refreshStatus } = useCredentialStatus();
-
   const [searchQuery, setSearchQuery] = useState('');
-  const [activeSection, setActiveSection] = useState('app');
-  const [activePreset, setActivePreset] = useState('advanced');
-  const [isDarkMode, setIsDarkMode] = useState(true);
-  const [showSaveProfileModal, setShowSaveProfileModal] = useState(false);
-  const [showLoadProfileModal, setShowLoadProfileModal] = useState(false);
-  const [newProfileName, setNewProfileName] = useState('');
-  const [isProcessing, setIsProcessing] = useState(false);
+  const sectionForMode = initialSection === 'advanced' ? 'ffmpeg' : 'app';
+  const [activeSection, setActiveSection] = useState(sectionForMode);
+  const [activePreset, setActivePreset] = useState(initialSection === 'basic' ? 'beginner' : 'advanced');
+  const { theme, toggleTheme } = useTheme();
+  const isDarkMode = theme === 'dark';
   const [validationResult, setValidationResult] = useState(null);
   const [edgeTTSVoices, setEdgeTTSVoices] = useState([]);
   const [openRouterModels, setOpenRouterModels] = useState([]);
+
+  useEffect(() => {
+    setActiveSection(initialSection === 'advanced' ? 'ffmpeg' : 'app');
+    setActivePreset(initialSection === 'basic' ? 'beginner' : 'advanced');
+  }, [initialSection]);
 
   const handleSaveAll = useCallback(async () => {
     const result = await saveConfig();
@@ -145,46 +143,8 @@ const Configuration = () => {
   }, [config, setConfig]);
 
   const handleThemeToggle = useCallback(() => {
-    setIsDarkMode((prev) => !prev);
-    document.body.classList.toggle('cfg-light');
-  }, []);
-
-  const handleSaveProfile = useCallback(async () => {
-    if (!newProfileName) return;
-    setIsProcessing(true);
-    try {
-      const res = await saveProfile(newProfileName);
-      if (res.data.success) {
-        showToast(`Profile "${newProfileName}" saved!`, 'success');
-        setShowSaveProfileModal(false);
-        setNewProfileName('');
-      } else {
-        showToast('Failed to save profile.', 'error');
-      }
-    } catch (error) {
-      showToast('Error saving profile: ' + error.message, 'error');
-    } finally {
-      setIsProcessing(false);
-    }
-  }, [newProfileName]);
-
-  const handleLoadProfile = useCallback(async (name) => {
-    setIsProcessing(true);
-    try {
-      const res = await loadProfile(name);
-      if (res.data.success) {
-        showToast(`Profile "${name}" loaded!`, 'success');
-        setShowLoadProfileModal(false);
-        reloadConfig();
-      } else {
-        showToast('Failed to load profile.', 'error');
-      }
-    } catch (error) {
-      showToast('Error loading profile: ' + error.message, 'error');
-    } finally {
-      setIsProcessing(false);
-    }
-  }, [reloadConfig]);
+    toggleTheme();
+  }, [toggleTheme]);
 
   const handleResetSection = useCallback(async (sectionKey) => {
     try {
@@ -274,10 +234,17 @@ const Configuration = () => {
     }
   }, []);
 
+  const availableSections = useMemo(() => {
+    const basicKeys = new Set(['app', 'tts', 'background', 'paths', 'compilations']);
+    if (initialSection === 'basic') return SECTION_DEFINITIONS.filter((section) => basicKeys.has(section.key));
+    if (initialSection === 'advanced') return SECTION_DEFINITIONS.filter((section) => !basicKeys.has(section.key));
+    return SECTION_DEFINITIONS;
+  }, [initialSection]);
+
   const filteredSections = useMemo(() => {
-    if (!searchQuery) return SECTION_DEFINITIONS;
+    if (!searchQuery) return availableSections;
     const query = searchQuery.toLowerCase();
-    return SECTION_DEFINITIONS.filter((section) => {
+    return availableSections.filter((section) => {
       const sectionConfig = config[section.key] || {};
       const matchesSection = section.title.toLowerCase().includes(query) || section.key.toLowerCase().includes(query);
       const matchesFields = Object.keys(sectionConfig).some((field) => {
@@ -286,7 +253,7 @@ const Configuration = () => {
       });
       return matchesSection || matchesFields;
     });
-  }, [searchQuery, config]);
+  }, [availableSections, searchQuery, config]);
 
   const validationStatus = useMemo(() => {
     if (!validationResult) return {};
@@ -922,12 +889,12 @@ const Configuration = () => {
         isModified={Object.keys(modified).length > 0}
         validationScore={validationResult?.score}
         onThemeToggle={handleThemeToggle}
-        isDarkMode={isDarkMode}
+        theme={theme}
       />
 
       <div className="config-layout">
         <ConfigSidebar
-          sections={SECTION_DEFINITIONS}
+          sections={availableSections}
           activeSection={activeSection}
           onSectionSelect={setActiveSection}
           modified={modified}
@@ -935,26 +902,23 @@ const Configuration = () => {
         />
 
         <main className="config-content">
-          {!credStatus || Object.keys(credStatus).length === 0 ? null : (
+          {false ? (
             <div className="card mb-4" style={{ background: 'var(--cfg-bg-card)', border: '1px solid var(--cfg-border)', borderRadius: 'var(--cfg-radius)', padding: '16px' }}>
               <h6 style={{ margin: '0 0 12px', color: 'var(--cfg-text-primary)' }}>📤 Upload Status</h6>
               <div style={{ display: 'flex', flexWrap: 'wrap', gap: '12px' }}>
-                {Object.entries(credStatus).map(([platform, connected]) => (
-                  <CredentialStatusBadge key={platform} platform={platform} connected={connected} />
-                ))}
               </div>
-              <button className="btn-secondary mt-3" onClick={refreshStatus} style={{ fontSize: '0.8rem', padding: '6px 12px' }}>
+              <button className="btn-secondary mt-3" type="button" style={{ fontSize: '0.8rem', padding: '6px 12px' }}>
                 Refresh Status
               </button>
             </div>
-          )}
+          ) : null}
 
           {filteredSections.map((sectionDef) => {
-            const legacySections = ['app', 'tts', 'background', 'paths', 'compilations', 'reddit', 'upload', 'playwright', 'gpu'];
-            if (legacySections.includes(sectionDef.key)) {
-              return null;
+            const modernSections = ['edge_tts', 'openrouter', 'external_media', 'ffmpeg', 'ai_text', 'video_quality', 'audio_mixing'];
+            if (modernSections.includes(sectionDef.key)) {
+              return renderModernSection(sectionDef);
             }
-            return renderModernSection(sectionDef);
+            return null;
           })}
 
           <ConfigForm
@@ -963,6 +927,8 @@ const Configuration = () => {
             saveConfig={saveConfig}
             modified={modified}
             isValid={isValid}
+            activeSection={activeSection}
+            assetOptions={assetOptions}
           />
 
           {Object.keys(modified).length > 0 && (
@@ -995,46 +961,6 @@ const Configuration = () => {
           )}
         </main>
       </div>
-
-      <Modal
-        isOpen={showSaveProfileModal}
-        title="Save Profile"
-        onClose={() => setShowSaveProfileModal(false)}
-      >
-        <div className="p-3">
-          <div className="mb-3">
-            <label className="form-label">Profile Name</label>
-            <input
-              type="text"
-              className="form-control"
-              value={newProfileName}
-              onChange={(e) => setNewProfileName(e.target.value)}
-              placeholder="e.g. My Awesome Config"
-            />
-          </div>
-          <div className="d-flex justify-content-end">
-            <button className="btn btn-secondary me-2" onClick={() => setShowSaveProfileModal(false)}>
-              Cancel
-            </button>
-            <button className="btn btn-primary" onClick={handleSaveProfile} disabled={isProcessing || !newProfileName}>
-              {isProcessing ? 'Saving...' : 'Save Profile'}
-            </button>
-          </div>
-        </div>
-      </Modal>
-
-      <Modal
-        isOpen={showLoadProfileModal}
-        title="Load Profile"
-        onClose={() => setShowLoadProfileModal(false)}
-      >
-        <div className="p-3">
-          <ProfileSelector
-            onSelect={handleLoadProfile}
-            onCancel={() => setShowLoadProfileModal(false)}
-          />
-        </div>
-      </Modal>
 
       <ToastContainer />
     </div>

@@ -2,9 +2,9 @@ import React, { useState, useEffect } from 'react';
 import '../styles/configuration.css';
 
 const PRESETS = [
-  { value: 'Beginner', label: 'Beginner' },
-  { value: 'Advanced', label: 'Advanced' },
-  { value: 'Expert', label: 'Expert' },
+  { value: 'beginner', label: 'Beginner' },
+  { value: 'advanced', label: 'Advanced' },
+  { value: 'expert', label: 'Expert' },
 ];
 
 const ConfigHeader = ({

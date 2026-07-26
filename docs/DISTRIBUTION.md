@@ -56,7 +56,12 @@ At runtime, the launcher sets `FFMPEG_BINARY` and `IMAGEIO_FFMPEG_EXE` if a bund
 python build_executable.py --frontend --clean
 ```
 
-Output will be in `dist/VideoMaker2*`.
+Output will be in `dist/VideoMaker2/`. Keep the folder together and launch
+`dist/VideoMaker2/VideoMaker2.exe`; the one-folder layout avoids re-extracting
+the full application for every generated video.
+
+On Windows, `Start VideoMaker2.cmd` launches that optimized build and opens the
+web interface without requiring the user to find the executable manually.
 
 ## Running the executable
 

@@ -87,3 +87,10 @@ async def websocket_progress(websocket: WebSocket):
     """Real-time progress updates (diagnostics/video generation/etc)."""
 
     await _ws_loop(websocket, "progress")
+
+
+@router.websocket("/ws/uploads")
+@router.websocket("/api/v1/ws/uploads")
+async def websocket_uploads(websocket: WebSocket):
+    """Real-time upload queue events."""
+    await _ws_loop(websocket, "uploads")

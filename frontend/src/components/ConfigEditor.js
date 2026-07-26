@@ -227,6 +227,8 @@ const ConfigEditor = () => {
                 value={config.tts?.voice_choice || ''} 
                 onChange={(e) => handleUpdate('tts', 'voice_choice', e.target.value)}
               >
+                <option value="edge-tts">Edge Neural (Recommended - Free)</option>
+                <option value="supertonic">Supertonic 3 (Local)</option>
                 <option value="piper">Piper</option>
                 <option value="googletranslate">Google Translate</option>
                 <option value="tiktok">TikTok</option>
@@ -234,7 +236,7 @@ const ConfigEditor = () => {
                 <option value="awspolly">AWS Polly</option>
               </select>
             </div>
-            <div className="form-group">
+            {config.tts?.voice_choice === 'piper' && <div className="form-group">
               <label className="form-label">Piper Model</label>
               <input 
                 className="input" 
@@ -242,7 +244,23 @@ const ConfigEditor = () => {
                 value={config.tts?.piper_model || ''} 
                 onChange={(e) => handleUpdate('tts', 'piper_model', e.target.value)}
               />
-            </div>
+            </div>}
+            {config.tts?.voice_choice === 'edge-tts' && <div className="form-group">
+              <label className="form-label">Edge Neural Voice</label>
+              <select className="select" value={config.tts?.edge_voice || 'en-US-AriaNeural'} onChange={(e) => handleUpdate('tts', 'edge_voice', e.target.value)}>
+                <option value="en-US-AriaNeural">Aria (US Female)</option>
+                <option value="en-US-JennyNeural">Jenny (US Female)</option>
+                <option value="en-US-GuyNeural">Guy (US Male)</option>
+                <option value="en-GB-SoniaNeural">Sonia (UK Female)</option>
+                <option value="en-GB-RyanNeural">Ryan (UK Male)</option>
+              </select>
+            </div>}
+            {config.tts?.voice_choice === 'supertonic' && <div className="form-group">
+              <label className="form-label">Supertonic Voice</label>
+              <select className="select" value={config.tts?.supertonic_voice || 'F3'} onChange={(e) => handleUpdate('tts', 'supertonic_voice', e.target.value)}>
+                {['F1', 'F2', 'F3', 'F4', 'F5', 'M1', 'M2', 'M3', 'M4', 'M5'].map((voice) => <option key={voice} value={voice}>{voice}</option>)}
+              </select>
+            </div>}
             <div className="form-group">
               <label className="form-label">Max Workers</label>
               <input 

@@ -154,6 +154,22 @@ class ConnectionManager:
 
         await self.broadcast(payload, "status")
 
+    async def broadcast_upload_event(self, event: Dict[str, Any]) -> None:
+        """Broadcast upload-specific event to 'uploads' channel."""
+        payload = {
+            "type": "upload_event",
+            "data": event
+        }
+        await self.broadcast(payload, "uploads")
+
+    def publish_upload_event(self, event: Dict[str, Any]) -> None:
+        """Thread-safe upload event broadcast."""
+        payload = {
+            "type": "upload_event",
+            "data": event
+        }
+        self.publish(payload, "uploads")
+
     def publish_status(
         self,
         upload_id: str,

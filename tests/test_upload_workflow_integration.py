@@ -19,6 +19,8 @@ from typing import Dict, List
 
 import pytest
 
+pytestmark = pytest.mark.integration
+
 from uploads.workflow import UploadWorkflow
 from uploads.models import UploadJob, UploadStatus, UploadEvent, ErrorCategory
 

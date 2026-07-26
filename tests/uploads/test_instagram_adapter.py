@@ -114,6 +114,7 @@ class TestInstagramAdapter:
         mock_post_response = MagicMock()
         mock_post_response.json.side_effect = [
             {"id": "container_123"},  # Container creation
+            {"success": True},  # Binary transfer
             {"id": "media_123"}  # Publish response
         ]
         mock_post_response.raise_for_status.return_value = None
@@ -142,6 +143,11 @@ class TestInstagramAdapter:
         assert result["platform_id"] == "media_123"
         assert "instagram.com" in result["platform_url"]
         assert len(event_collector.events) > 0
+        create_call = mock_post.call_args_list[0]
+        assert create_call.kwargs["data"]["upload_type"] == "resumable"
+        transfer_call = mock_post.call_args_list[1]
+        assert "rupload.facebook.com" in transfer_call.args[0]
+        assert transfer_call.kwargs["headers"]["Authorization"] == "OAuth test_token"
     
     def test_upload_file_too_large(self, instagram_config, tmp_path):
         """Test upload with file exceeding size limit."""
@@ -200,7 +206,8 @@ class TestInstagramAdapter:
     
     @patch("uploads.instagram.requests.get")
     @patch("uploads.instagram.requests.post")
-    def test_upload_processing_timeout(self, mock_post, mock_get, instagram_config, 
+    @pytest.mark.slow
+    def test_upload_processing_timeout(self, mock_post, mock_get, instagram_config,
                                        test_video_file, tmp_path):
         """Test upload with processing timeout."""
         token_file = tmp_path / "instagram_auth_token.txt"

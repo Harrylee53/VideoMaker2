@@ -14,6 +14,8 @@
     "start": "react-scripts start",
     "build": "react-scripts build",
     "test": "react-scripts test",
+    "lint": "eslint src --ext .js,.jsx",
+    "type-check": "tsc --allowJs --checkJs false --noEmit --jsx react-jsx --skipLibCheck src/index.js",
     "eject": "react-scripts eject"
   },
   "browserslist": {
@@ -27,5 +29,10 @@
       "last 1 firefox version",
       "last 1 safari version"
     ]
+  },
+  "devDependencies": {
+    "@testing-library/jest-dom": "^5.17.0",
+    "@testing-library/react": "^13.4.0",
+    "prop-types": "^15.8.1"
   }
 }

@@ -51,7 +51,7 @@ def _build_frontend(frontend_dir: Path) -> None:
 def _verify_executable(root: Path, exe_name: str = "VideoMaker2") -> Path:
     exe_filename = f"{exe_name}.exe" if sys.platform == "win32" else exe_name
     dist_dir = root / "dist"
-    exe_path = dist_dir / exe_filename
+    exe_path = dist_dir / exe_name / exe_filename
 
     if not exe_path.exists():
         raise RuntimeError(f"Build verification failed: executable not found at {exe_path}")

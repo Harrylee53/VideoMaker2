@@ -1,12 +1,15 @@
 import json
 import os
 import asyncio
+import logging
 from typing import List, Optional, Dict, Any
 from pathlib import Path
 from backend.services.base_service import BaseService
 from backend.api.models.background import Background, BackgroundCreate, BackgroundUpdate
 from backend.utils.runtime import app_root
 from utils.background_downloader import download_background_asset
+
+logger = logging.getLogger(__name__)
 
 class BackgroundService(BaseService):
     def __init__(self, config_service: Optional[Any] = None):
@@ -286,4 +289,6 @@ class BackgroundService(BaseService):
                 "message": f"Failed to download background video: {str(e)}",
                 "title": "Download Failed"
             }, channel="progress")
-            raise e
+            # The failure has already been reported to the UI. BackgroundTasks
+            # must not re-raise it into the HTTP stack and flood the Logs page.
+            logger.exception("Background download failed for %s", key)

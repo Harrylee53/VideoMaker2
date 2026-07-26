@@ -1,8 +1,8 @@
 import React, { useState, useEffect, useRef } from 'react';
-import { getUploadQueue, startUploads, cancelUpload, retryUpload } from '../api/uploads';
+import { getUploadStatus as getUploadQueue, queueUploads, startWorkers as startUploads, cancelJob as cancelUpload } from '../api/uploads';
 import { useWebSocket } from '../hooks/useWebSocket';
-import { formatDateTime, formatPlatforms } from '../utils/formatters';
-import { UPLOAD_STATUS, PLATFORMS } from '../utils/constants';
+import { formatDateTime } from '../utils/formatters';
+import { PLATFORMS } from '../utils/constants';
 import Loading from '../components/Loading';
 import Error from '../components/Error';
 import Modal from '../components/Modal';
@@ -23,7 +23,7 @@ const Queue = () => {
   const tableEndRef = useRef(null);
   const lastStatusUpdateRef = useRef(0);
 
-  const { connected: wsConnected, lastMessage } = useWebSocket('/ws/status', { autoConnect: true });
+  const { connected: wsConnected, lastMessage } = useWebSocket('/ws/uploads', { autoConnect: true });
 
   useEffect(() => {
     fetchQueue();
@@ -32,30 +32,29 @@ const Queue = () => {
   useEffect(() => {
     if (!lastMessage) return;
 
-    if (lastMessage.type === 'queue_update') {
+    if (lastMessage.type === 'queue_update' || lastMessage.type === 'job_queued') {
       fetchQueue();
       return;
     }
 
-    if (lastMessage.type === 'status_update') {
+    if (lastMessage.type === 'status_update' || lastMessage.job_id) {
       const now = Date.now();
       if (now - lastStatusUpdateRef.current < 200) return;
       lastStatusUpdateRef.current = now;
 
-      const update = lastMessage.data || {};
-      if (!update.upload_id) return;
+      const update = lastMessage.data || lastMessage;
+      const jobId = update.job_id || update.upload_id;
+      if (!jobId) return;
 
-      setQueue((prev) => {
-        const hasJob = prev.some((item) => item.video_id === update.upload_id);
-        if (!hasJob) return prev;
-
-        return prev.map((item) => {
-          if (item.video_id !== update.upload_id) return item;
+      setQueue((previousQueue) => {
+        if (!previousQueue.some((item) => item.job_id === jobId)) return previousQueue;
+        return previousQueue.map((item) => {
+          if (item.job_id !== jobId) return item;
           return {
             ...item,
             status: update.status ?? item.status,
             progress: update.progress ?? item.progress,
-            status_message: update.message ?? item.status_message,
+            error_message: update.error ?? item.error_message,
           };
         });
       });
@@ -86,7 +85,7 @@ const Queue = () => {
       setLoading(true);
       setError(null);
       const response = await getUploadQueue();
-      setQueue(response.data || []);
+      setQueue(response.jobs || []);
     } catch (err) {
       setError(err.response?.data?.message || err.message || 'Failed to load queue');
     } finally {
@@ -96,18 +95,18 @@ const Queue = () => {
 
   const handleSelectAll = (checked) => {
     if (checked) {
-      setSelectedItems(new Set(filteredQueue.map((item) => item.video_id)));
+      setSelectedItems(new Set(filteredQueue.map((item) => item.job_id)));
     } else {
       setSelectedItems(new Set());
     }
   };
 
-  const handleSelectItem = (videoId) => {
+  const handleSelectItem = (jobId) => {
     const newSelected = new Set(selectedItems);
-    if (newSelected.has(videoId)) {
-      newSelected.delete(videoId);
+    if (newSelected.has(jobId)) {
+      newSelected.delete(jobId);
     } else {
-      newSelected.add(videoId);
+      newSelected.add(jobId);
     }
     setSelectedItems(newSelected);
   };
@@ -119,7 +118,7 @@ const Queue = () => {
     try {
       setLoadingAction(true);
       if (action === 'start') {
-        await startUploads(items, null);
+        await startUploads(Math.min(items.length, 4));
         showToast('Success', `Started ${items.length} upload(s)`, 'success');
       } else if (action === 'cancel') {
         for (const id of items) {
@@ -127,10 +126,14 @@ const Queue = () => {
         }
         showToast('Success', `Cancelled ${items.length} upload(s)`, 'success');
       } else if (action === 'retry') {
-        for (const id of items) {
-          await retryUpload(id);
+        for (const jobId of items) {
+          const item = queue.find((candidate) => candidate.job_id === jobId);
+          if (item?.video_id && item?.platform) {
+            await queueUploads({ video_ids: [item.video_id], platforms: [item.platform] });
+          }
         }
-        showToast('Success', `Retried ${items.length} upload(s)`, 'success');
+        await startUploads(1);
+        showToast('Success', `Re-queued ${items.length} upload(s)`, 'success');
       }
       setSelectedItems(new Set());
       await fetchQueue();
@@ -156,12 +159,13 @@ const Queue = () => {
     try {
       setLoadingAction(true);
       if (action === 'cancel') {
-        await cancelUpload(item.video_id);
-        showToast('Success', 'Upload cancelled', 'success');
-      } else if (action === 'retry') {
-        await retryUpload(item.video_id);
-        showToast('Success', 'Upload retry started', 'success');
-      }
+          await cancelUpload(item.job_id);
+          showToast('Success', 'Upload cancelled', 'success');
+        } else if (action === 'retry') {
+          await queueUploads({ video_ids: [item.video_id], platforms: [item.platform] });
+          await startUploads(1);
+          showToast('Success', 'Upload re-queued', 'success');
+        }
       setActionModal({ isOpen: false, action: null, item: null });
       await fetchQueue();
     } catch (err) {
@@ -198,12 +202,20 @@ const Queue = () => {
     return statusMap[status] || 'badge-secondary';
   };
 
+  const getScheduleExplanation = (item) => {
+    if (!item.schedule_time) return 'Starts when workers run';
+    if (item.dispatch_mode === 'platform_scheduled') {
+      return 'Uploads privately first; the platform publishes it on time';
+    }
+    return 'Stored locally until this time';
+  };
+
   // Filter queue
   const filteredQueue = queue.filter((item) => {
     const matchesStatus = filterStatus === 'all' || item.status === filterStatus;
     const matchesPlatform = filterPlatform === 'all' || item.platform === filterPlatform;
     const matchesSearch =
-      !searchQuery || item.video_id.toLowerCase().includes(searchQuery.toLowerCase());
+      !searchQuery || (item.video_id || item.title || '').toLowerCase().includes(searchQuery.toLowerCase());
     return matchesStatus && matchesPlatform && matchesSearch;
   });
 
@@ -246,8 +258,8 @@ const Queue = () => {
         </div>
         <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(220px, 1fr))', gap: '16px' }}>
           <div className="form-group">
-            <label className="form-label">Status</label>
-            <select className="select" value={filterStatus} onChange={(e) => setFilterStatus(e.target.value)}>
+            <label className="form-label" htmlFor="queue-status-filter">Status</label>
+            <select id="queue-status-filter" className="select" value={filterStatus} onChange={(e) => setFilterStatus(e.target.value)}>
               <option value="all">All ({queue.length})</option>
               <option value="pending">Pending ({queue.filter((q) => q.status === 'pending').length})</option>
               <option value="uploading">
@@ -260,8 +272,8 @@ const Queue = () => {
             </select>
           </div>
           <div className="form-group">
-            <label className="form-label">Platform</label>
-            <select className="select" value={filterPlatform} onChange={(e) => setFilterPlatform(e.target.value)}>
+            <label className="form-label" htmlFor="queue-platform-filter">Platform</label>
+            <select id="queue-platform-filter" className="select" value={filterPlatform} onChange={(e) => setFilterPlatform(e.target.value)}>
               <option value="all">All Platforms</option>
               <option value={PLATFORMS.YOUTUBE}>YouTube</option>
               <option value={PLATFORMS.FACEBOOK}>Facebook</option>
@@ -270,8 +282,9 @@ const Queue = () => {
             </select>
           </div>
           <div className="form-group">
-            <label className="form-label">Search</label>
+            <label className="form-label" htmlFor="queue-search">Search</label>
             <input
+              id="queue-search"
               className="input"
               placeholder="Search by video ID..."
               value={searchQuery}
@@ -353,21 +366,21 @@ const Queue = () => {
               <tbody>
                 {filteredQueue.map((item) => (
                   <tr
-                    key={item.video_id}
-                    style={{ background: selectedItems.has(item.video_id) ? 'var(--bg-hover)' : 'transparent' }}
+                    key={item.job_id}
+                    style={{ background: selectedItems.has(item.job_id) ? 'var(--bg-hover)' : 'transparent' }}
                   >
                     <td>
                       <input
                         type="checkbox"
-                        checked={selectedItems.has(item.video_id)}
-                        onChange={() => handleSelectItem(item.video_id)}
+                        checked={selectedItems.has(item.job_id)}
+                        onChange={() => handleSelectItem(item.job_id)}
                       />
                     </td>
                     <td>
                       <div style={{ fontWeight: 500 }}>{item.video_id}</div>
-                      {item.last_error && (
+                      {item.error_message && (
                         <div className="text-secondary" style={{ fontSize: '0.75rem' }}>
-                          {item.last_error}
+                          {item.error_message}
                         </div>
                       )}
                     </td>
@@ -385,7 +398,8 @@ const Queue = () => {
                       )}
                     </td>
                     <td className="text-secondary" style={{ fontSize: '0.875rem' }}>
-                      {item.scheduled_time ? formatDateTime(item.scheduled_time) : '—'}
+                      <div>{item.schedule_time ? formatDateTime(item.schedule_time) : '—'}</div>
+                      <small>{getScheduleExplanation(item)}</small>
                     </td>
                     <td style={{ width: '180px' }}>
                       {item.status === 'completed' ? (
@@ -403,8 +417,8 @@ const Queue = () => {
                       ) : (
                         <div>
                           <div style={{ display: 'flex', justifyContent: 'space-between', fontSize: '0.75rem' }}>
-                            <span>{item.status_message || item.status}</span>
-                            <span>{Math.round(item.progress || 0)}%</span>
+                            <span>{item.progress?.status_message || item.status}</span>
+                            <span>{Math.round(item.progress?.percentage || 0)}%</span>
                           </div>
                           <div
                             style={{
@@ -418,10 +432,10 @@ const Queue = () => {
                             <div
                               style={{
                                 height: '100%',
-                                width: `${Math.round(item.progress || 0)}%`,
+                                width: `${Math.round(item.progress?.percentage || 0)}%`,
                                 background: 'var(--primary-color)',
                                 transition: 'width 0.2s ease',
-                                ...(Math.round(item.progress || 0) === 0
+                                ...(Math.round(item.progress?.percentage || 0) === 0
                                   ? { animation: 'pulse 2s infinite' }
                                   : {}),
                               }}
@@ -495,10 +509,10 @@ const Queue = () => {
           Are you sure you want to {actionModal.action} the upload for{' '}
           <strong>{actionModal.item?.video_id}</strong>?
         </p>
-        {actionModal.item?.last_error && (
+        {actionModal.item?.error_message && (
           <div style={{ marginTop: '12px', padding: '12px', background: 'var(--bg-primary)', borderRadius: 'var(--radius-md)' }}>
             <div style={{ fontWeight: 600, marginBottom: '4px' }}>Last Error:</div>
-            <div className="text-secondary">{actionModal.item.last_error}</div>
+            <div className="text-secondary">{actionModal.item.error_message}</div>
           </div>
         )}
       </Modal>

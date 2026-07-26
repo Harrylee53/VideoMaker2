@@ -158,7 +158,6 @@ class TestFacebookAdapter:
         mock_response = MagicMock()
         mock_response.json.side_effect = [
             {"upload_session_id": "session_123"},  # Init
-            {},  # Chunk upload (can be multiple)
             {"id": "video_123"}  # Finish
         ]
         mock_response.raise_for_status.return_value = None

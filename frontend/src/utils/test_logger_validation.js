@@ -1,5 +1,3 @@
-import logger from './logger';
-
 // Test valid log levels
 const validLevels = ['trace', 'debug', 'info', 'warn', 'error', 'silent'];
 

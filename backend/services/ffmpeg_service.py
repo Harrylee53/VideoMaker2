@@ -174,12 +174,29 @@ class FFmpegService(BaseService):
         self.ffprobe_path: str = "ffprobe"
         self.use_hwaccel: bool = True
         self.detected_gpu: Optional[str] = None
+        self.available_encoders: set[str] = set()
+        self.initialized: bool = False
         
     async def initialize(self):
         """Initialize service and detect hardware capabilities."""
-        self.detected_gpu = await self._detect_gpu()
+        self.detected_gpu, self.available_encoders = await asyncio.gather(
+            self._detect_gpu(),
+            self._detect_available_encoders(),
+        )
         if self.detected_gpu:
             logger.info(f"Detected GPU: {self.detected_gpu}")
+        self.initialized = True
+
+    async def _detect_available_encoders(self) -> set[str]:
+        """Return encoder names provided by the effective FFmpeg binary."""
+        try:
+            result = await self._run_command([self.ffmpeg_path, "-hide_banner", "-encoders"], capture_output=True)
+            if result.returncode != 0:
+                return set()
+            output = result.stdout.decode("utf-8", errors="ignore")
+            return {encoder.value for encoder in VideoEncoder if encoder.value in output}
+        except (FileNotFoundError, OSError):
+            return set()
         
     async def _detect_gpu(self) -> Optional[str]:
         """Detect available GPU hardware acceleration."""
@@ -292,11 +309,11 @@ class FFmpegService(BaseService):
         if not self.use_hwaccel:
             return VideoEncoder.H264_CPU
         
-        if self.detected_gpu == "nvidia":
+        if self.detected_gpu == "nvidia" and VideoEncoder.NVIDIA_H264.value in self.available_encoders:
             return VideoEncoder.NVIDIA_H264
-        elif self.detected_gpu == "amd":
+        elif self.detected_gpu == "amd" and VideoEncoder.AMD_H264.value in self.available_encoders:
             return VideoEncoder.AMD_H264
-        elif self.detected_gpu == "intel":
+        elif self.detected_gpu == "intel" and VideoEncoder.INTEL_H264.value in self.available_encoders:
             return VideoEncoder.INTEL_H264
         
         return VideoEncoder.H264_CPU

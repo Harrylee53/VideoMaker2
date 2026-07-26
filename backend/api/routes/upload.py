@@ -21,15 +21,30 @@ async def get_upload_queue(request: Request):
 
     items: List[UploadQueueItem] = []
     for item in raw:
+        # Clamp progress to valid range [0.0, 100.0]
+        raw_progress = item.get("progress", 0.0)
+        try:
+            progress = float(raw_progress or 0.0)
+            progress = max(0.0, min(100.0, progress))
+        except (ValueError, TypeError):
+            progress = 0.0
+
+        # Ensure retry_count is an integer
+        raw_retry = item.get("retry_count", 0)
+        try:
+            retry_count = int(raw_retry or 0)
+        except (ValueError, TypeError):
+            retry_count = 0
+
         items.append(
             UploadQueueItem(
-                video_id=item.get("video_id", ""),
-                platform=item.get("platform", "unknown"),
-                status=item.get("status", "pending"),
-                progress=float(item.get("progress", 0.0) or 0.0),
+                video_id=str(item.get("video_id", "")),
+                platform=str(item.get("platform", "unknown")),
+                status=str(item.get("status", "pending")),
+                progress=progress,
                 status_message=item.get("status_message"),
                 scheduled_time=item.get("scheduled_time"),
-                retry_count=item.get("retry_count", 0),
+                retry_count=retry_count,
                 last_error=item.get("last_error"),
             )
         )

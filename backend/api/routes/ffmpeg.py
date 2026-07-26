@@ -5,7 +5,7 @@ Provides video encoding and optimization endpoints.
 """
 
 from typing import List, Optional, Callable
-from fastapi import APIRouter, HTTPException, BackgroundTasks
+from fastapi import APIRouter, HTTPException, BackgroundTasks, Request
 from pydantic import BaseModel, Field
 
 from backend.services.ffmpeg_service import (
@@ -14,9 +14,6 @@ from backend.services.ffmpeg_service import (
 )
 
 router = APIRouter(prefix="/ffmpeg", tags=["ffmpeg"])
-service = FFmpegService()
-
-
 # Request/Response Models
 class TranscodeRequest(BaseModel):
     input_path: str = Field(..., description="Input video path")
@@ -77,19 +74,17 @@ class ConcatenateRequest(BaseModel):
     platform: Optional[str] = Field(default=None)
 
 
-@router.on_event("startup")
-async def startup_event():
-    """Initialize FFmpeg service on startup."""
-    await service.initialize()
-
-
 @router.get("/status")
-async def get_ffmpeg_status():
+async def get_ffmpeg_status(request: Request):
     """Get FFmpeg service status and detected hardware."""
+    service = request.app.state.ffmpeg_service
+    if not service.initialized:
+        await service.initialize()
     return {
         "detected_gpu": service.detected_gpu,
         "optimal_encoder": service.get_optimal_encoder().value,
         "hardware_acceleration": service.use_hwaccel,
+        "available_encoders": sorted(service.available_encoders),
         "platforms": [p.value for p in PlatformPreset],
         "encoders": [e.value for e in VideoEncoder]
     }
@@ -197,33 +192,34 @@ async def list_encoders():
 
 
 @router.post("/transcode")
-async def transcode_video(request: TranscodeRequest, background_tasks: BackgroundTasks):
+async def transcode_video(payload: TranscodeRequest, background_tasks: BackgroundTasks, request: Request):
     """Transcode a video with optimized settings."""
     try:
         # Determine settings based on platform or use defaults
-        if request.platform:
-            preset = PlatformPreset(request.platform)
-            settings = service.get_encoding_settings(preset, request.quality)
+        service = request.app.state.ffmpeg_service
+        if payload.platform:
+            preset = PlatformPreset(payload.platform)
+            settings = service.get_encoding_settings(preset, payload.quality)
         else:
             settings = EncodingSettings()
         
         # Override encoder if specified
-        if request.encoder:
-            settings.video_encoder = VideoEncoder(request.encoder)
+        if payload.encoder:
+            settings.video_encoder = VideoEncoder(payload.encoder)
         
         # Run transcode in background
         background_tasks.add_task(
             service.transcode_video,
-            request.input_path,
-            request.output_path,
+            payload.input_path,
+            payload.output_path,
             settings
         )
         
         return {
             "success": True,
             "message": "Transcoding started",
-            "input": request.input_path,
-            "output": request.output_path,
+            "input": payload.input_path,
+            "output": payload.output_path,
             "settings": {
                 "encoder": settings.video_encoder.value,
                 "preset": settings.preset,
@@ -236,18 +232,19 @@ async def transcode_video(request: TranscodeRequest, background_tasks: Backgroun
 
 
 @router.post("/optimize")
-async def optimize_for_platform(request: OptimizeRequest, background_tasks: BackgroundTasks):
+async def optimize_for_platform(payload: OptimizeRequest, background_tasks: BackgroundTasks, request: Request):
     """Optimize a video for a specific platform."""
     try:
-        platform = PlatformPreset(request.platform)
+        service = request.app.state.ffmpeg_service
+        platform = PlatformPreset(payload.platform)
         
         # Run optimization in background
         background_tasks.add_task(
             service.optimize_for_platform,
-            request.input_path,
-            request.output_path,
+            payload.input_path,
+            payload.output_path,
             platform,
-            request.quality
+            payload.quality
         )
         
         spec = PLATFORM_SPECS[platform]
@@ -255,8 +252,8 @@ async def optimize_for_platform(request: OptimizeRequest, background_tasks: Back
         return {
             "success": True,
             "message": f"Optimization for {spec.name} started",
-            "input": request.input_path,
-            "output": request.output_path,
+            "input": payload.input_path,
+            "output": payload.output_path,
             "target_resolution": spec.recommended_resolution,
             "target_fps": spec.recommended_fps
         }
@@ -266,24 +263,25 @@ async def optimize_for_platform(request: OptimizeRequest, background_tasks: Back
 
 
 @router.post("/batch-transcode")
-async def batch_transcode(request: BatchTranscodeRequest):
+async def batch_transcode(payload: BatchTranscodeRequest, request: Request):
     """Transcode multiple videos concurrently."""
     try:
         # Determine settings
-        if request.platform:
-            preset = PlatformPreset(request.platform)
-            settings = service.get_encoding_settings(preset, request.quality)
+        service = request.app.state.ffmpeg_service
+        if payload.platform:
+            preset = PlatformPreset(payload.platform)
+            settings = service.get_encoding_settings(preset, payload.quality)
         else:
             settings = None
         
         # Convert tuples to list of tuples
-        files = [(inp, out) for inp, out in request.files]
+        files = [(inp, out) for inp, out in payload.files]
         
         # Run batch transcode
         results = await service.batch_transcode(
             files=files,
             settings=settings,
-            max_concurrent=request.max_concurrent
+            max_concurrent=payload.max_concurrent
         )
         
         return {
@@ -299,9 +297,10 @@ async def batch_transcode(request: BatchTranscodeRequest):
 
 
 @router.get("/info/{video_path:path}")
-async def get_video_info(video_path: str):
+async def get_video_info(video_path: str, request: Request):
     """Get detailed information about a video file."""
     try:
+        service = request.app.state.ffmpeg_service
         info = await service.get_video_info(video_path)
         duration = await service.get_video_duration(video_path)
         
@@ -339,11 +338,12 @@ async def get_video_info(video_path: str):
 
 
 @router.post("/concatenate")
-async def concatenate_videos(request: ConcatenateRequest, background_tasks: BackgroundTasks):
+async def concatenate_videos(payload: ConcatenateRequest, background_tasks: BackgroundTasks, request: Request):
     """Concatenate multiple videos into one."""
     try:
-        if request.platform:
-            preset = PlatformPreset(request.platform)
+        service = request.app.state.ffmpeg_service
+        if payload.platform:
+            preset = PlatformPreset(payload.platform)
             settings = service.get_encoding_settings(preset)
         else:
             settings = None
@@ -351,16 +351,16 @@ async def concatenate_videos(request: ConcatenateRequest, background_tasks: Back
         # Run in background
         background_tasks.add_task(
             service.concatenate_videos,
-            request.video_paths,
-            request.output_path,
+            payload.video_paths,
+            payload.output_path,
             settings
         )
         
         return {
             "success": True,
             "message": "Concatenation started",
-            "videos": len(request.video_paths),
-            "output": request.output_path
+            "videos": len(payload.video_paths),
+            "output": payload.output_path
         }
         
     except Exception as e:
@@ -368,9 +368,10 @@ async def concatenate_videos(request: ConcatenateRequest, background_tasks: Back
 
 
 @router.get("/settings/presets/{platform_id}")
-async def get_encoding_preset(platform_id: str, quality: str = "balanced"):
+async def get_encoding_preset(platform_id: str, request: Request, quality: str = "balanced"):
     """Get the encoding settings for a platform preset."""
     try:
+        service = request.app.state.ffmpeg_service
         preset = PlatformPreset(platform_id)
         settings = service.get_encoding_settings(preset, quality)
         

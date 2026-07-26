@@ -25,6 +25,18 @@ class CompilationJob(BaseModel):
     created_at: datetime = Field(..., description="Timestamp when the job was created")
     completed_at: Optional[datetime] = Field(default=None, description="Timestamp when the job completed")
     error: Optional[str] = Field(default=None, description="Error message if job failed")
+    generation_job_id: Optional[str] = Field(
+        default=None, description="Upstream generation job for a full compilation"
+    )
+    stage: str = Field(default="compiling", description="Current workflow stage")
+    message: Optional[str] = Field(default=None, description="Human-readable progress message")
+
+
+class GeneratedCompilationRequest(BaseModel):
+    """Options for generating fresh clips and compiling them in one job."""
+
+    video_count: int = Field(default=10, ge=2, le=50)
+    max_parallel: int = Field(default=1, ge=1, le=10)
 
 
 class CompilationProgress(BaseModel):

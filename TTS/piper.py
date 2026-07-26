@@ -86,7 +86,7 @@ class Piper:
             logger.error("Piper TTS could not be initialized: %s", str(e))
             self.piper_tts = None
     
-    def run(self, text: str, filepath: str):
+    def run(self, text: str, filepath: str, random_voice: bool = False):
         """
         Generate audio using Piper TTS and save to the specified filepath.
         This follows the same interface as other TTS engines in the bot.

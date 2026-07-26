@@ -262,6 +262,17 @@ class YouTubeOAuthFlow(CredentialFlow):
         # Track server for cleanup
         self._server = None
         self._server_thread = None
+
+    @staticmethod
+    def _is_port_available(port: int) -> bool:
+        """Return whether the loopback OAuth callback port can be bound."""
+        try:
+            with socket.socket(socket.AF_INET, socket.SOCK_STREAM) as sock:
+                sock.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
+                sock.bind(("localhost", port))
+            return True
+        except OSError:
+            return False
     
     def prepare(self) -> bool:
         """Prepare YouTube OAuth flow."""
@@ -568,6 +579,21 @@ class YouTubeOAuthFlow(CredentialFlow):
         
         if "access_token" not in tokens:
             raise RuntimeError("No access token in response")
+
+        granted_scope_value = tokens.get("scope")
+        if granted_scope_value:
+            granted_scopes = set(str(granted_scope_value).split())
+            missing_scopes = [
+                required_scope
+                for required_scope in self.scope.split()
+                if required_scope not in granted_scopes
+            ]
+            if missing_scopes:
+                raise RuntimeError(
+                    f"Missing required scope(s): {', '.join(missing_scopes)}"
+                )
+        else:
+            logger.warning("Token response did not include a scope field; scope validation skipped")
         
         return tokens
     

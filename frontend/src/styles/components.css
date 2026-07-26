@@ -19,7 +19,7 @@
 
 .btn-primary {
   background-color: var(--accent-color);
-  color: white;
+  color: var(--accent-contrast);
 }
 
 .btn-primary:hover {
@@ -93,7 +93,7 @@
 .textarea:focus {
   outline: none;
   border-color: var(--accent-color);
-  box-shadow: 0 0 0 3px rgba(25, 118, 210, 0.15);
+  box-shadow: 0 0 0 3px var(--accent-soft);
 }
 
 .table {
@@ -124,22 +124,22 @@
 }
 
 .badge-success {
-  background-color: rgba(56, 142, 60, 0.15);
+  background-color: var(--success-soft);
   color: var(--success-color);
 }
 
 .badge-warning {
-  background-color: rgba(245, 124, 0, 0.15);
+  background-color: var(--warning-soft);
   color: var(--warning-color);
 }
 
 .badge-error {
-  background-color: rgba(211, 47, 47, 0.15);
+  background-color: var(--error-soft);
   color: var(--error-color);
 }
 
 .badge-info {
-  background-color: rgba(2, 136, 209, 0.15);
+  background-color: var(--info-soft);
   color: var(--info-color);
 }
 

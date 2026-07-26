@@ -6,4 +6,4 @@ reuse_browser = false  # Reuse browser across runs for better performance
 launch_timeout = 30000  # Browser launch timeout in milliseconds
 
 [gpu]
-encoder = "cpu"  # Options: cpu, nvidia, amd, intel
+encoder = "auto"  # Auto prefers NVIDIA/AMD hardware and safely falls back to CPU

@@ -8,6 +8,10 @@ import tempfile
 from pathlib import Path
 from unittest.mock import patch, MagicMock
 
+import pytest
+
+pytestmark = pytest.mark.integration
+
 # Add home/engine/project to Python path
 import sys
 sys.path.insert(0, '/home/engine/project')

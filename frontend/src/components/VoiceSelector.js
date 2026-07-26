@@ -11,7 +11,7 @@ const VoiceSelector = ({ voices, value, onChange, loading, onFetchVoices }) => {
       setIsLoading(true);
       onFetchVoices?.().finally(() => setIsLoading(false));
     }
-  }, []);
+  }, [onFetchVoices, voices]);
 
   const filteredVoices = useMemo(() => {
     if (!voices) return [];
@@ -46,7 +46,7 @@ const VoiceSelector = ({ voices, value, onChange, loading, onFetchVoices }) => {
 
   return (
     <div className="voice-selector">
-      <div className="selected" onClick={() => !isFetching && setIsOpen(!isOpen)}>
+      <button type="button" className="selected selector-trigger" onClick={() => !isFetching && setIsOpen(!isOpen)} aria-expanded={isOpen} aria-controls="voice-selector-options">
         {selectedVoice ? (
           <div>
             <div className="option-name">{selectedVoice.friendly_name}</div>
@@ -57,10 +57,10 @@ const VoiceSelector = ({ voices, value, onChange, loading, onFetchVoices }) => {
         ) : (
           <div className="option-name">{isFetching ? 'Loading voices...' : 'Select a voice'}</div>
         )}
-      </div>
+      </button>
 
       {isOpen && (
-        <div className="selector-options">
+        <div className="selector-options" id="voice-selector-options">
           <input
             type="text"
             className="selector-search form-input"
@@ -79,7 +79,8 @@ const VoiceSelector = ({ voices, value, onChange, loading, onFetchVoices }) => {
                   {language}
                 </div>
                 {langVoices.map((voice) => (
-                  <div
+                  <button
+                    type="button"
                     key={voice.name}
                     className={`selector-option ${value === voice.name ? 'selected' : ''}`}
                     onClick={() => handleSelect(voice)}
@@ -88,7 +89,7 @@ const VoiceSelector = ({ voices, value, onChange, loading, onFetchVoices }) => {
                     <div className="option-meta">
                       {voice.locale} - {voice.gender}
                     </div>
-                  </div>
+                  </button>
                 ))}
               </div>
             ))

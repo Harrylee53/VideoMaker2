@@ -111,7 +111,7 @@ class TestValidateBackgroundUrl:
             mock_response.raise_for_status.return_value = None
             mock_head.return_value = mock_response
             
-            with pytest.raises(InvalidURLError, match="Unsupported content type"):
+            with pytest.raises(UnsupportedMimeTypeError, match="File type '\\.txt' not supported"):
                 validate_background_url("https://example.com/file.txt")
 
 
@@ -171,65 +171,64 @@ class TestDownloadBackgroundAsset:
         shutil.rmtree(self.temp_dir, ignore_errors=True)
 
     @patch('utils.background_downloader._download_direct_file')
-    def test_successful_download(self, mock_download):
+    @patch('utils.background_downloader.validate_background_url', return_value=(True, "Valid", "video/mp4"))
+    def test_successful_download(self, _mock_validate, mock_download):
         """Test successful file download."""
         # Setup mock download to create a file
-        test_file = Path(self.temp_dir) / "temp_file.mp4"
-        test_file.write_bytes(b"fake video content")
-        
-        with patch('tempfile.mkstemp') as mock_mkstemp:
-            mock_mkstemp.return_value = (0, str(test_file))
-            mock_download.return_value = None
+        mock_download.side_effect = lambda _url, path, _headers, _callback=None: path.write_bytes(b"x" * 2048)
+
+        final_path, content_type = download_background_asset(
+            "https://example.com/video.mp4",
+            library_path=self.test_file_path,
+            force_overwrite=True
+        )
             
-            final_path, content_type = download_background_asset(
-                "https://example.com/video.mp4",
-                library_path=self.test_file_path,
-                force_overwrite=True
-            )
-            
-            assert final_path.exists()
-            assert final_path.suffix in ALLOWED_EXTENSIONS
-            assert content_type == "video/mp4"
+        assert final_path.exists()
+        assert final_path.suffix in bg_downloader.ALLOWED_EXTENSIONS
+        assert content_type == "video/mp4"
 
     @patch('utils.background_downloader._download_youtube_video')
-    def test_youtube_download(self, mock_download):
+    @patch('utils.background_downloader.validate_background_url', return_value=(True, "YouTube URL detected", "text/html"))
+    def test_youtube_download(self, _mock_validate, mock_download):
         """Test YouTube URL download."""
         # Setup mock download to create a file
-        test_file = Path(self.temp_dir) / "temp_file.mp4"
-        test_file.write_bytes(b"fake youtube video content")
-        
-        with patch('tempfile.mkstemp') as mock_mkstemp:
-            mock_mkstemp.return_value = (0, str(test_file))
-            mock_download.return_value = None
+        def write_video(_url, path, _callback=None):
+            video_path = path.with_suffix('.mp4')
+            video_path.write_bytes(b"x" * 2048)
+            return video_path
+        mock_download.side_effect = write_video
+
+        final_path, content_type = download_background_asset(
+            "https://youtube.com/watch?v=dQw4w9WgXcQ",
+            library_path=self.test_file_path,
+            force_overwrite=True
+        )
             
-            final_path, content_type = download_background_asset(
-                "https://youtube.com/watch?v=dQw4w9WgXcQ",
-                library_path=self.test_file_path,
-                force_overwrite=True
-            )
-            
-            assert final_path.exists()
-            assert final_path.suffix in ALLOWED_EXTENSIONS
+        assert final_path.exists()
+        assert final_path.suffix in bg_downloader.ALLOWED_EXTENSIONS
 
     def test_file_exists_without_overwrite(self):
         """Test that existing files without overwrite permission raise error."""
         # Create existing file
+        self.test_file_path.mkdir(parents=True, exist_ok=True)
         existing_file = Path(self.test_file_path) / "existing_file.mp4"
         existing_file.write_bytes(b"existing content")
-        
-        with pytest.raises(FileExistsError, match="already exists"):
-            download_background_asset(
-                "https://example.com/video.mp4",
-                library_path=self.test_file_path,
-                force_overwrite=False
-            )
+
+        with patch('utils.background_downloader.validate_background_url', return_value=(True, "Valid", "video/mp4")), \
+                patch('utils.background_downloader.derive_filename', return_value="existing_file.mp4"):
+            with pytest.raises(FileExistsError, match="already exists"):
+                download_background_asset(
+                    "https://example.com/video.mp4",
+                    library_path=self.test_file_path,
+                    force_overwrite=False
+                )
 
     def test_url_validation_failure(self):
         """Test that URL validation failures are properly handled."""
-        with patch('validate_background_url') as mock_validate:
+        with patch('utils.background_downloader.validate_background_url') as mock_validate:
             mock_validate.side_effect = InvalidURLError("Invalid URL")
             
-            with pytest.raises(InvalidURLError, match="URL validation failed"):
+            with pytest.raises(InvalidURLError, match="Invalid URL"):
                 download_background_asset("invalid://url")
 
     def test_temp_file_cleanup_on_failure(self):
@@ -239,8 +238,9 @@ class TestDownloadBackgroundAsset:
         
         with patch('tempfile.mkstemp') as mock_mkstemp:
             mock_mkstemp.return_value = (0, str(temp_file))
-            
-            with patch('utils.background_downloader.validate_background_url') as mock_validate:
+
+            with patch('utils.background_downloader.os.close'), \
+                    patch('utils.background_downloader.validate_background_url') as mock_validate:
                 mock_validate.return_value = (True, "Valid", "video/mp4")
                 
                 with patch('utils.background_downloader._download_direct_file') as mock_download:
@@ -257,18 +257,20 @@ class TestDownloadBackgroundAsset:
         with patch('utils.background_downloader._download_direct_file') as mock_download:
             # Create a temp file that's too large
             temp_file = Path(self.temp_dir) / "large_file.mp4"
-            temp_file.write_bytes(b"x" * (bg_downloader.MAX_FILE_SIZE + 1))
+            temp_file.write_bytes(b"x" * 2048)
             
             with patch('tempfile.mkstemp') as mock_mkstemp:
                 mock_mkstemp.return_value = (0, str(temp_file))
                 mock_download.return_value = None
                 
                 # Need to mock validation too since it runs before we reach file size check
-                with patch('utils.background_downloader.validate_background_url') as mock_validate:
+                with patch('utils.background_downloader.os.close'), \
+                        patch('utils.background_downloader.validate_background_url') as mock_validate:
                     mock_validate.return_value = (True, "Valid", "video/mp4")
                     
-                    with pytest.raises(ValidationError, match="too large"):
-                        download_background_asset("https://example.com/large.mp4")
+                    with patch.object(bg_downloader, 'MAX_FILE_SIZE', 1024):
+                        with pytest.raises(ValidationError, match="too large"):
+                            download_background_asset("https://example.com/large.mp4")
 
     def test_file_too_small(self):
         """Test handling of files that are too small."""
@@ -282,11 +284,52 @@ class TestDownloadBackgroundAsset:
                 mock_download.return_value = None
                 
                 # Need to mock validation too since it runs before we reach file size check
-                with patch('utils.background_downloader.validate_background_url') as mock_validate:
+                with patch('utils.background_downloader.os.close'), \
+                        patch('utils.background_downloader.validate_background_url') as mock_validate:
                     mock_validate.return_value = (True, "Valid", "video/mp4")
                     
                     with pytest.raises(ValidationError, match="too small"):
                         download_background_asset("https://example.com/small.mp4")
+
+
+class TestDownloadYoutubeAudio:
+    """Tests for real MP3 extraction from a YouTube source."""
+
+    def test_rejects_non_youtube_urls(self, tmp_path):
+        with pytest.raises(InvalidURLError, match="valid YouTube URL"):
+            bg_downloader.download_youtube_audio(
+                "https://example.com/watch?v=123",
+                str(tmp_path / "track.mp3"),
+            )
+
+    @patch("utils.background_downloader.yt_dlp.YoutubeDL")
+    def test_extracts_mp3_to_requested_path(self, youtube_dl, tmp_path):
+        class FakeDownloader:
+            def __init__(self, options):
+                self.options = options
+
+            def __enter__(self):
+                return self
+
+            def __exit__(self, *_args):
+                return False
+
+            def download(self, _urls):
+                output = Path(self.options["outtmpl"].replace("%(ext)s", "mp3"))
+                output.write_bytes(b"x" * 2048)
+
+        youtube_dl.side_effect = FakeDownloader
+        destination = tmp_path / "music" / "track.mp3"
+
+        result = bg_downloader.download_youtube_audio(
+            "https://www.youtube.com/watch?v=dQw4w9WgXcQ",
+            str(destination),
+        )
+
+        assert result == destination
+        assert destination.read_bytes() == b"x" * 2048
+        assert youtube_dl.call_args.args[0]["format"] == "bestaudio/best"
+        assert youtube_dl.call_args.args[0]["postprocessors"][0]["preferredcodec"] == "mp3"
 
 
 class TestDirectFileDownload:
@@ -302,25 +345,21 @@ class TestDirectFileDownload:
         import shutil
         shutil.rmtree(self.temp_dir, ignore_errors=True)
 
-    @patch('requests.get')
+    @patch('utils.background_downloader.requests.get')
     def test_successful_stream_download(self, mock_get):
         """Test successful streaming download."""
         # Mock response
         mock_response = Mock()
+        chunks = [b'x' * 512, b'y' * 512]
         mock_response.headers = {'content-length': '1024'}
-        mock_response.iter_content.return_value = [b'chunk1', b'chunk2', b'chunk3']
-        mock_get.return_value.__enter__.return_value = mock_response
-        
-        # Mock file descriptor
-        with patch('os.close'):
-            with patch('tempfile.mkstemp') as mock_mkstemp:
-                mock_mkstemp.return_value = (99, str(self.temp_file))
-                
-                from utils.background_downloader import _download_direct_file
-                _download_direct_file("https://example.com/video.mp4", self.temp_file, {})
-                
-                assert self.temp_file.exists()
-                # Content would be chunk1+chunk2+chunk3
+        mock_response.iter_content.return_value = chunks
+        mock_response.raise_for_status.return_value = None
+        mock_get.return_value = mock_response
+
+        from utils.background_downloader import _download_direct_file
+        _download_direct_file("https://example.com/video.mp4", self.temp_file, {})
+
+        assert self.temp_file.read_bytes() == b''.join(chunks)
 
     @patch('utils.background_downloader.requests.get')
     def test_file_too_large_during_download(self, mock_get):
@@ -329,18 +368,14 @@ class TestDirectFileDownload:
         mock_response = Mock()
         mock_response.headers = {'content-length': str(bg_downloader.MAX_FILE_SIZE + 1)}
         mock_response.raise_for_status.return_value = None
-        mock_get.return_value.__enter__.return_value = mock_response
-        
-        with patch('os.close'):
-            with patch('tempfile.mkstemp') as mock_mkstemp:
-                mock_mkstemp.return_value = (99, str(self.temp_file))
-                
-                from utils.background_downloader import _download_direct_file
-                
-                with pytest.raises(FileTooLargeError, match="exceeds maximum"):
-                    _download_direct_file("https://example.com/large.mp4", self.temp_file, {})
+        mock_get.return_value = mock_response
 
-    @patch('requests.get')
+        from utils.background_downloader import _download_direct_file
+
+        with pytest.raises(FileTooLargeError, match="exceeds maximum"):
+            _download_direct_file("https://example.com/large.mp4", self.temp_file, {})
+
+    @patch('utils.background_downloader.requests.get')
     def test_http_request_failure(self, mock_get):
         """Test handling of HTTP request failures."""
         mock_get.side_effect = requests.exceptions.RequestException("Network error")

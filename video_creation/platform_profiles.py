@@ -10,7 +10,7 @@ from typing import Dict, List, Optional, Tuple
 from enum import Enum
 
 
-class AspectRatio(Enum):
+class AspectRatio(str, Enum):
     """Standard aspect ratios for video platforms."""
     LANDSCAPE_16_9 = "16:9"
     VERTICAL_9_16 = "9:16"

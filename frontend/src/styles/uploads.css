@@ -1,0 +1,99 @@
+.upload-queue {
+  margin-top: var(--spacing-xl);
+}
+
+.queue-header,
+.queue-actions,
+.queue-summary,
+.platform-selector,
+.platform-selector-options,
+.ready-video-actions {
+  display: flex;
+  align-items: center;
+  gap: var(--spacing-sm);
+  flex-wrap: wrap;
+}
+
+.queue-header {
+  align-items: flex-start;
+}
+
+.queue-summary {
+  margin-top: var(--spacing-sm);
+  color: var(--text-secondary);
+  font-size: 0.875rem;
+}
+
+.queue-table-wrap,
+.ready-video-table-wrap {
+  overflow-x: auto;
+}
+
+.queue-video-title {
+  max-width: 28rem;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-weight: 600;
+}
+
+.queue-progress {
+  width: 10rem;
+  height: 6px;
+  overflow: hidden;
+  border-radius: 999px;
+  background: var(--border-color);
+}
+
+.queue-progress span {
+  display: block;
+  height: 100%;
+  background: var(--accent-color);
+  transition: width 200ms ease;
+}
+
+.queue-cancel {
+  padding: 6px 10px;
+}
+
+.queue-empty {
+  padding: var(--spacing-xl);
+  color: var(--text-secondary);
+  text-align: center;
+}
+
+.platform-selector {
+  justify-content: space-between;
+}
+
+.platform-selector-options label {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  text-transform: capitalize;
+}
+
+.ready-videos {
+  margin-top: var(--spacing-xl);
+}
+
+.ready-video-name {
+  max-width: 28rem;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-weight: 600;
+}
+
+@media (max-width: 720px) {
+  .queue-header,
+  .platform-selector {
+    flex-direction: column;
+    align-items: stretch;
+  }
+
+  .queue-actions .btn,
+  .ready-video-actions .btn {
+    flex: 1;
+  }
+}

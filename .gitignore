@@ -29,6 +29,7 @@ MANIFEST
 # PyInstaller
 #  Usually these files are written by a python script from a template
 #  before PyInstaller builds the exe, so as to inject date/other infos into it.
+build_info.json
 *.manifest
 *.spec
 !pyinstaller_config.spec
@@ -592,3 +593,38 @@ piper/models/zh_CN-huayan-medium.onnx
 piper/models/zh_CN-huayan-medium.onnx.json
 piper/models/zh_CN-huayan-x_low.onnx
 piper/models/zh_CN-huayan-x_low.onnx.json
+# Local runtime configuration and credentials
+config.toml
+/True
+/backend/static/
+.env
+.env.*
+!.env.example
+secrets/
+
+# Dependency and generated output directories
+node_modules/
+frontend/node_modules/
+frontend/build/
+backend/static/static/js/main.*
+backend/static/static/css/main.*
+results/
+temp/
+Logs/
+Debuglogs/
+diagnostics/
+data/*.sqlite3
+data/*.sqlite3-*
+data/cache/
+dist/
+build/
+
+# Local tools, caches, and downloaded models
+.pytest_cache/
+**/__pycache__/
+*.py[cod]
+.kilo/
+.kilocode/
+.qwen/
+Kilo/
+piper/models/

@@ -3,7 +3,6 @@ Instagram Graph API upload adapter.
 """
 
 import time
-from pathlib import Path
 from typing import Dict, Any, Optional
 
 import requests
@@ -24,8 +23,9 @@ class InstagramAdapter(BaseUploadAdapter):
     """
     
     # Instagram Graph API endpoints
-    GRAPH_API_VERSION = "v18.0"
+    GRAPH_API_VERSION = "v23.0"
     BASE_URL = f"https://graph.facebook.com/{GRAPH_API_VERSION}"
+    RESUMABLE_BASE_URL = f"https://rupload.facebook.com/ig-api-upload/{GRAPH_API_VERSION}"
     
     # File size limits (Instagram Reels)
     MAX_FILE_SIZE = 1 * 1024 * 1024 * 1024  # 1 GB
@@ -59,9 +59,13 @@ class InstagramAdapter(BaseUploadAdapter):
             AuthenticationError: If authentication fails
         """
         try:
-            # Read access token from file
+            # Prefer write-only account credentials; retain legacy token files.
             token_path = self.config.get("auth_token_path", "secrets/instagram_auth_token.txt")
-            access_token = self._read_token_file(token_path)
+            access_token = (
+                self.config.get("access_token")
+                or self.config.get("auth_token")
+                or self._read_token_file(token_path)
+            )
             
             if not access_token:
                 raise AuthenticationError(
@@ -71,9 +75,12 @@ class InstagramAdapter(BaseUploadAdapter):
             
             self._auth_token = access_token
             
-            # Get user ID
+            configured_user_id = self.config.get("business_account_id") or self.config.get("user_id")
+            identity_path = str(configured_user_id).strip() if configured_user_id else "me"
+
+            # Verify the exact professional account that will receive the Reel.
             response = requests.get(
-                f"{self.BASE_URL}/me",
+                f"{self.BASE_URL}/{identity_path}",
                 params={"access_token": access_token, "fields": "id,username"},
                 timeout=10
             )
@@ -81,7 +88,7 @@ class InstagramAdapter(BaseUploadAdapter):
             response.raise_for_status()
             data = response.json()
             
-            self.user_id = data.get("id")
+            self.user_id = str(data.get("id") or configured_user_id or "").strip()
             if not self.user_id:
                 raise AuthenticationError(
                     "Failed to get Instagram user ID",
@@ -219,11 +226,6 @@ class InstagramAdapter(BaseUploadAdapter):
         
         # Phase 1: Create media container
         try:
-            # First, upload video to accessible URL
-            # In production, this would upload to a hosting service
-            # For now, we'll assume video is already accessible via URL
-            # or use Instagram's resumable upload endpoint
-            
             job.status = UploadStatus.UPLOADING
             self._emit_event("upload_start", job, {"file_size": file_size})
             
@@ -233,8 +235,7 @@ class InstagramAdapter(BaseUploadAdapter):
                 "media_type": "REELS",
                 "caption": metadata["caption"],
                 "share_to_feed": metadata["share_to_feed"],
-                # In production, video_url would point to uploaded video
-                # "video_url": uploaded_video_url
+                "upload_type": "resumable",
             }
             
             response = requests.post(
@@ -252,6 +253,29 @@ class InstagramAdapter(BaseUploadAdapter):
                     "Failed to create Instagram media container",
                     platform="instagram"
                 )
+
+            # Transfer the local video directly to Meta's resumable upload host.
+            with open(job.video_path, "rb") as video_file:
+                upload_response = requests.post(
+                    f"{self.RESUMABLE_BASE_URL}/{container_id}",
+                    headers={
+                        "Authorization": f"OAuth {self._auth_token}",
+                        "offset": "0",
+                        "file_size": str(file_size),
+                        "Content-Type": "application/octet-stream",
+                    },
+                    data=video_file,
+                    timeout=300,
+                )
+            upload_response.raise_for_status()
+            upload_data = upload_response.json() or {}
+            if upload_data.get("success") is False:
+                raise PlatformError(
+                    f"Instagram rejected the video transfer: {upload_data.get('message', 'unknown error')}",
+                    platform="instagram",
+                )
+            job.update_progress(file_size, file_size, "Video transferred; Instagram is processing it")
+            self._emit_event("progress", job, {"percentage": 100})
             
             # Phase 2: Poll container status and publish when ready
             job.status = UploadStatus.PROCESSING

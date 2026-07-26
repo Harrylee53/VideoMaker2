@@ -39,12 +39,10 @@ export function removeToast(id) {
 
 export function useToast() {
   const context = useContext(ToastContext);
-  if (!context) {
-    return useCallback((message, type = 'info', options = {}) => {
-      showToast(message, type, options);
-    }, []);
-  }
-  return context.showToast;
+  const fallbackShowToast = useCallback((message, type = 'info', options = {}) => {
+    showToast(message, type, options);
+  }, []);
+  return context?.showToast || fallbackShowToast;
 }
 
 function ToastItem({ toast, onDismiss }) {
@@ -113,7 +111,7 @@ export function Toast({ title, message, type, onClose }) {
   return <ToastItem toast={toast} onDismiss={onClose} />;
 }
 
-export function ToastContainer() {
+export function ToastContainer({ children }) {
   const [toasts, setToasts] = useState([]);
   const toastsRef = useRef([]);
 
@@ -151,6 +149,7 @@ export function ToastContainer() {
   return (
     <ToastContext.Provider value={{ showToast: showToastFn }}>
       <div className="toast-container">
+        {children}
         {toasts.map((toast) => (
           <ToastItem key={toast.id} toast={toast} onDismiss={dismissToast} />
         ))}

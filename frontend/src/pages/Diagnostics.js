@@ -3,7 +3,7 @@ import { runDiagnostics, getSystemInfo, runTests, runFullDiagnostics } from '../
 import { useWebSocket } from '../hooks/useWebSocket';
 import Loading from '../components/Loading';
 import Error from '../components/Error';
-import { Toast, ToastContainer } from '../components/Toast';
+import { showToast as notify, ToastContainer } from '../components/Toast';
 
 const MAX_TEST_LOGS = 1000;
 
@@ -17,7 +17,6 @@ const Diagnostics = () => {
   const [runningTests, setRunningTests] = useState(false);
   const [lastRun, setLastRun] = useState(null);
   const [expandedComponents, setExpandedComponents] = useState({});
-  const [toasts, setToasts] = useState([]);
   const [testResults, setTestResults] = useState(null);
   const [testLogs, setTestLogs] = useState([]);
   const [activeTab, setActiveTab] = useState('diagnostics'); // 'diagnostics' or 'tests'
@@ -64,12 +63,7 @@ const Diagnostics = () => {
   }, [testLogs]);
 
   const showToast = (title, message, type = 'info') => {
-    const id = Date.now();
-    setToasts((prev) => [...prev, { id, title, message, type }]);
-  };
-
-  const removeToast = (id) => {
-    setToasts((prev) => prev.filter((t) => t.id !== id));
+    notify(message, type, { title });
   };
 
   const fetchSystemInfo = async () => {
@@ -896,17 +890,7 @@ const Diagnostics = () => {
         </>
       )}
 
-      <ToastContainer>
-        {toasts.map((toast) => (
-          <Toast
-            key={toast.id}
-            title={toast.title}
-            message={toast.message}
-            type={toast.type}
-            onClose={() => removeToast(toast.id)}
-          />
-        ))}
-      </ToastContainer>
+      <ToastContainer />
     </div>
   );
 };

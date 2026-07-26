@@ -6,12 +6,12 @@ import tempfile
 import textwrap
 import threading
 import time
+from functools import lru_cache
 from os.path import exists  # Needs to be imported specifically
 from pathlib import Path
 from typing import Dict, Final, Tuple, Optional, List
 
 import ffmpeg
-import translators
 from PIL import Image, ImageDraw, ImageFont
 
 from utils import settings
@@ -22,6 +22,25 @@ from utils.thumbnail import create_thumbnail
 from utils.videos import save_data
 from .platform_profiles import get_master_profile
 from .platform_renderer import render_platform_videos
+
+
+DEFAULT_VIDEO_BITRATE: Final[str] = "8M"
+
+ENCODING_PROFILES: Final[Dict[str, Dict[str, str]]] = {
+    "fast": {"bitrate": "4M", "x264_preset": "veryfast", "nvenc_preset": "p2", "amf_quality": "speed"},
+    "balanced": {"bitrate": "6M", "x264_preset": "fast", "nvenc_preset": "p4", "amf_quality": "balanced"},
+    "quality": {"bitrate": DEFAULT_VIDEO_BITRATE, "x264_preset": "medium", "nvenc_preset": "p5", "amf_quality": "quality"},
+}
+
+
+def get_ffmpeg_threads() -> int:
+    """Return the per-render CPU budget supplied by the generation manager."""
+    cpu_count = max(1, multiprocessing.cpu_count())
+    try:
+        requested = int(os.getenv("VIDEOMAKER2_FFMPEG_THREADS", str(cpu_count)))
+    except (TypeError, ValueError):
+        requested = cpu_count
+    return max(1, min(cpu_count, requested))
 
 
 def _wait_for_file_ready(filepath: str, max_wait: int = 30) -> bool:
@@ -187,19 +206,17 @@ def name_normalize(name: str) -> str:
 
     if lang:
         print_substep(f"Translating filename to {lang}...")
+        import translators
         translated_name = translators.translate_text(name, translator="google", to_language=lang)
         return translated_name
     else:
         return name
 
-# Helper function to get the video encoder based on settings
-def get_video_encoder():
-    encoder_setting = settings.config.get("settings", {}).get("gpu", {}).get("encoder", "cpu")
-    
-    # Check which encoders are available
+@lru_cache(maxsize=1)
+def _available_video_encoders() -> Tuple[str, ...]:
+    """Detect encoders once per generation process instead of before every render step."""
     available_encoders = []
     try:
-        import subprocess
         result = subprocess.run(
             ["ffmpeg", "-hide_banner", "-encoders"],
             capture_output=True,
@@ -214,15 +231,120 @@ def get_video_encoder():
     except Exception:
         # If we can't check, assume CPU is available
         available_encoders = ["cpu"]
-    
-    if encoder_setting == "nvidia" and "nvidia" in available_encoders:
+
+    return tuple(available_encoders)
+
+
+@lru_cache(maxsize=4)
+def _encoder_is_usable(encoder: str) -> bool:
+    """Run a tiny in-memory encode so compiled-but-unavailable GPU drivers are rejected."""
+    if encoder == "libx264":
+        return True
+    try:
+        result = subprocess.run(
+            [
+                "ffmpeg",
+                "-hide_banner",
+                "-loglevel",
+                "error",
+                "-f",
+                "lavfi",
+                "-i",
+                "color=size=64x64:rate=1",
+                "-frames:v",
+                "1",
+                "-c:v",
+                encoder,
+                "-f",
+                "null",
+                "-",
+            ],
+            capture_output=True,
+            timeout=12,
+        )
+        return result.returncode == 0
+    except (OSError, subprocess.SubprocessError):
+        return False
+
+
+# Helper function to get the video encoder based on settings
+def get_video_encoder():
+    encoder_setting = os.getenv("VIDEOMAKER2_GPU_ENCODER", "").strip().lower() or settings.config.get("settings", {}).get("gpu", {}).get("encoder", "auto")
+    available_encoders = _available_video_encoders()
+
+    if (
+        encoder_setting in {"auto", "nvidia"}
+        and "nvidia" in available_encoders
+        and _encoder_is_usable("h264_nvenc")
+    ):
         return "h264_nvenc"
-    elif encoder_setting == "amd" and "amd" in available_encoders:
+    elif (
+        encoder_setting in {"auto", "amd"}
+        and "amd" in available_encoders
+        and _encoder_is_usable("h264_amf")
+    ):
         return "h264_amf"
     else:
         # Default to CPU/libx264 if GPU encoder not available or setting is invalid
         print(f"[INFO] Using CPU encoder (libx264). Available encoders: {available_encoders}")
         return "libx264"
+
+
+def get_encoding_options(encoder: str) -> Tuple[str, Dict[str, str]]:
+    """Return the selected profile name and encoder-specific FFmpeg options."""
+    profile_name = os.getenv("VIDEOMAKER2_ENCODING_PROFILE", "balanced").strip().lower()
+    if profile_name not in ENCODING_PROFILES:
+        profile_name = "balanced"
+    profile = ENCODING_PROFILES[profile_name]
+    options = {"b:v": profile["bitrate"]}
+    if encoder == "h264_nvenc":
+        options["preset"] = profile["nvenc_preset"]
+    elif encoder == "h264_amf":
+        options["quality"] = profile["amf_quality"]
+    else:
+        options["preset"] = profile["x264_preset"]
+    return profile_name, options
+
+
+def prepared_background_stream(reddit_id: str, width: int, height: int):
+    """Scale/pad the chopped background inside the final encode.
+
+    The old path rendered ``background_noaudio.mp4`` first and then encoded it
+    again with overlays. Keeping the transform in one FFmpeg graph removes an
+    entire full-length encode and its validation/probe cycle.
+    """
+    input_path = f"assets/temp/{reddit_id}/background.mp4"
+    if not os.path.exists(input_path):
+        raise FileNotFoundError(f"Background video file not found: {input_path}")
+
+    probe = ffmpeg.probe(input_path)
+    video_info = next(
+        (stream for stream in probe.get("streams", []) if stream.get("codec_type") == "video"),
+        None,
+    )
+    if not video_info:
+        raise RuntimeError(f"No video stream found in background: {input_path}")
+
+    input_width = int(video_info["width"])
+    input_height = int(video_info["height"])
+    source = ffmpeg.input(input_path)["v"]
+    if input_width == width and input_height == height:
+        print("[PERF] Background already matches output; using single-pass input")
+        return source
+
+    input_aspect = input_width / input_height
+    target_aspect = width / height
+    scale_width, scale_height = (width, -1) if input_aspect > target_aspect else (-1, height)
+    print(
+        f"[PERF] Background {input_width}x{input_height} will be scaled and padded "
+        f"to {width}x{height} during the final encode"
+    )
+    return (
+        source
+        .filter("scale", scale_width, scale_height)
+        .filter("pad", width, height, "(ow-iw)/2", "(oh-ih)/2")
+    )
+
 
 def prepare_background(reddit_id: str, W: int, H: int) -> str:
     """Prepare background video by cropping and removing audio"""
@@ -287,9 +409,9 @@ def prepare_background(reddit_id: str, W: int, H: int) -> str:
                         an=None,
                         **{
                             'c:v': get_video_encoder(),
-                            'b:v': '20M',
+                            'b:v': DEFAULT_VIDEO_BITRATE,
                             'b:a': '192k',
-                            'threads': multiprocessing.cpu_count(),
+                            'threads': get_ffmpeg_threads(),
                         },
                     )
                     .overwrite_output()
@@ -579,7 +701,7 @@ def _create_master_timeline(reddit_id: str, background_config: Dict[str, Tuple],
     opacity = app_settings.get("opacity", 0.8)
     
     # Prepare background at master resolution
-    background_clip = ffmpeg.input(prepare_background(reddit_id, W=W, H=H))
+    background_clip = prepared_background_stream(reddit_id, W, H)
     
     # Use existing audio
     audio = ffmpeg.input(f"assets/temp/{reddit_id}/audio.mp3")
@@ -669,7 +791,7 @@ def _create_master_timeline(reddit_id: str, background_config: Dict[str, Tuple],
                 "b:a": master_profile.audio_bitrate,
                 "preset": master_profile.preset,
                 "crf": str(master_profile.crf),
-                "threads": multiprocessing.cpu_count(),
+                "threads": get_ffmpeg_threads(),
                 "pix_fmt": master_profile.pixel_format,
             }
         ).overwrite_output().run(quiet=True)
@@ -698,6 +820,12 @@ def make_final_video(
     app_settings = settings.get_app_settings()
     background_settings = settings.get_background_settings()
     reddit_settings = settings.get_reddit_settings()
+    video_quality_settings = settings.get_video_quality_settings()
+    output_quality = video_quality_settings.get("output", {})
+    try:
+        target_fps = max(24, min(60, int(output_quality.get("fps", 30))))
+    except (TypeError, ValueError):
+        target_fps = 30
     
     W: Final[int] = int(app_settings.get("resolution_w", 1080))
     H: Final[int] = int(app_settings.get("resolution_h", 1920))
@@ -716,7 +844,7 @@ def make_final_video(
 
     print_step("Creating the final video 🎥")
 
-    background_clip = ffmpeg.input(prepare_background(reddit_id, W=W, H=H))
+    background_clip = prepared_background_stream(reddit_id, W, H)
 
     # Gather all audio clips
     audio_clips = list()
@@ -989,7 +1117,7 @@ def make_final_video(
     render_duration = None
     
     # --- NEW: Verify required files exist before rendering ---
-    background_video_path = f"assets/temp/{reddit_id}/background_noaudio.mp4"
+    background_video_path = f"assets/temp/{reddit_id}/background.mp4"
     final_audio_path = f"assets/temp/{reddit_id}/audio.mp3"
     
     if not os.path.exists(background_video_path):
@@ -1015,7 +1143,9 @@ def make_final_video(
         print(f"[WARNING] Disabling background audio since file is missing")
         background_audio_volume = 0
     
-    # Get durations for debugging
+    # Probe each input once; reuse the result for duration and stream diagnostics.
+    bg_video_info = {}
+    audio_info = {}
     try:
         bg_video_info = ffmpeg.probe(background_video_path)
         bg_video_duration = float(bg_video_info.get('format', {}).get('duration', 0))
@@ -1044,8 +1174,14 @@ def make_final_video(
     
     # Log encoder being used
     encoder = get_video_encoder()
+    encoding_profile, encoding_options = get_encoding_options(encoder)
     print(f"[DEBUG] Using video encoder: {encoder}")
-    print(f"[DEBUG] Using {multiprocessing.cpu_count()} CPU threads")
+    print(
+        f"[PERF] Encoding profile: {encoding_profile} "
+        f"({encoding_options.get('preset') or encoding_options.get('quality')}, "
+        f"{encoding_options['b:v']})"
+    )
+    print(f"[DEBUG] Using {get_ffmpeg_threads()} FFmpeg CPU threads")
     
     # Debug: Log types of streams being passed to ffmpeg.output
     print(f"[DEBUG] background_clip type: {type(background_clip)}")
@@ -1059,25 +1195,15 @@ def make_final_video(
         raise FileNotFoundError(f"Required font file not found: {font_path}")
     print(f"[DEBUG] Font file exists: {font_path}")
     
-    # Probe background video to get detailed stream info
-    try:
-        bg_probe = ffmpeg.probe(background_video_path)
-        bg_streams = bg_probe.get('streams', [])
-        print(f"[DEBUG] Background video streams count: {len(bg_streams)}")
-        for i, stream in enumerate(bg_streams):
-            print(f"[DEBUG] Stream {i}: codec_type={stream.get('codec_type')}, codec_name={stream.get('codec_name')}")
-    except ffmpeg.Error as e:
-        print(f"[ERROR] Failed to probe background video: {e.stderr.decode('utf8') if e.stderr else str(e)}")
-    
-    # Probe final audio to get detailed stream info
-    try:
-        audio_probe = ffmpeg.probe(final_audio_path)
-        audio_streams = audio_probe.get('streams', [])
-        print(f"[DEBUG] Final audio streams count: {len(audio_streams)}")
-        for i, stream in enumerate(audio_streams):
-            print(f"[DEBUG] Stream {i}: codec_type={stream.get('codec_type')}, codec_name={stream.get('codec_name')}")
-    except ffmpeg.Error as e:
-        print(f"[ERROR] Failed to probe final audio: {e.stderr.decode('utf8') if e.stderr else str(e)}")
+    bg_streams = bg_video_info.get("streams", [])
+    print(f"[DEBUG] Background video streams count: {len(bg_streams)}")
+    for i, stream in enumerate(bg_streams):
+        print(f"[DEBUG] Stream {i}: codec_type={stream.get('codec_type')}, codec_name={stream.get('codec_name')}")
+
+    audio_streams = audio_info.get("streams", [])
+    print(f"[DEBUG] Final audio streams count: {len(audio_streams)}")
+    for i, stream in enumerate(audio_streams):
+        print(f"[DEBUG] Stream {i}: codec_type={stream.get('codec_type')}, codec_name={stream.get('codec_name')}")
     # --- END NEW ---
     
     try:
@@ -1119,11 +1245,17 @@ def make_final_video(
                 path,
                 f="mp4",
                 **{  # Fixed: Use ** for keyword argument unpacking
-                    "c:v": get_video_encoder(),
-                    "b:v": "20M",
+                    "c:v": encoder,
+                    **encoding_options,
                     "b:a": "192k",
-                    "threads": multiprocessing.cpu_count(),
-                    "shortest": True,  # Ensure output ends when shortest input ends
+                    # Honor the configured social output FPS instead of
+                    # inheriting a potentially 60 fps background source.
+                    "r": target_fps,
+                    "threads": get_ffmpeg_threads(),
+                    # ffmpeg-python represents flag-only options with ``None``.
+                    # Passing True emits a literal "True" output filename and
+                    # accidentally starts a second encoder.
+                    "shortest": None,
                 },
             ).overwrite_output().global_args("-nostdin", "-progress", progress.output_file.name)
             
@@ -1138,7 +1270,7 @@ def make_final_video(
             # --- DEBUG: Validate inputs before running ---
             sys.stderr.write(f"[DEBUG] Video input type: {type(video_input)}, Audio input type: {type(audio_input)}\n")
             sys.stderr.write(f"[DEBUG] Output path: {path}\n")
-            sys.stderr.write(f"[DEBUG] Encoder: {get_video_encoder()}, threads: {multiprocessing.cpu_count()}\n")
+            sys.stderr.write(f"[DEBUG] Encoder: {encoder}, threads: {get_ffmpeg_threads()}\n")
             
             sys.stderr.write(f"[DEBUG] FFmpeg command prepared\n")
             
@@ -1187,7 +1319,7 @@ def make_final_video(
                 acodec='aac',
                 bitrate='2000k',
                 audio_bitrate='128k',
-                **{'threads': multiprocessing.cpu_count()},
+                **{'threads': get_ffmpeg_threads()},
             ).overwrite_output()
             
             try:
@@ -1251,10 +1383,10 @@ def make_final_video(
                     f="mp4",
                     **{
                         "c:v": get_video_encoder(), # Changed from "h264" to use the helper function
-                        "b:v": "20M",
+                        "b:v": DEFAULT_VIDEO_BITRATE,
                         "b:a": "192k",
-                        "threads": multiprocessing.cpu_count(),
-                        "shortest": True,  # Ensure output ends when shortest input ends
+                        "threads": get_ffmpeg_threads(),
+                        "shortest": None,  # Emit the flag without a bogus value/output.
                     },
                 ).overwrite_output().global_args("-nostdin", "-progress", progress.output_file.name).run(
                     quiet=False,  # Changed to False to capture full ffmpeg output for debugging

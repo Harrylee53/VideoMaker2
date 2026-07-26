@@ -71,6 +71,8 @@ export const NotificationProvider = ({ children }) => {
   
   // Store callbacks for background download completion
   const backgroundDownloadCallbacks = useRef([]);
+  const backgroundProgressCallbacks = useRef([]);
+  const audioDownloadCallbacks = useRef([]);
 
   // Connect to WebSocket and listen for background:download:completed events
   useEffect(() => {
@@ -114,6 +116,36 @@ export const NotificationProvider = ({ children }) => {
       });
     });
 
+    const notifyBackgroundProgress = (data) => {
+      const payload = data.data || data;
+      backgroundProgressCallbacks.current.forEach((callback) => {
+        try {
+          callback(payload);
+        } catch (error) {
+          console.error('Error in background progress callback:', error);
+        }
+      });
+    };
+    const unsubscribeBackgroundStarted = wsManager.on('background:download:started', notifyBackgroundProgress);
+    const unsubscribeBackgroundProgress = wsManager.on('background:download:progress', notifyBackgroundProgress);
+
+    const unsubscribeAudio = wsManager.on('audio:download:completed', (data) => {
+      const payload = data.data || data;
+      const { success, filename, key, error } = payload;
+      dispatch({
+        type: 'ADD_NOTIFICATION',
+        payload: {
+          title: success ? 'Music Import Complete' : 'Music Import Failed',
+          message: success ? `${filename} is ready to use` : (error || 'Audio extraction failed'),
+          type: success ? 'success' : 'error',
+          success,
+          filename,
+          key,
+        },
+      });
+      audioDownloadCallbacks.current.forEach((callback) => callback(payload));
+    });
+
     // Also listen to connection changes
     const unsubscribeConnection = wsManager.onConnectionChange((isConnected) => {
       setWsConnected(isConnected);
@@ -121,6 +153,9 @@ export const NotificationProvider = ({ children }) => {
 
     return () => {
       unsubscribe();
+      unsubscribeBackgroundStarted();
+      unsubscribeBackgroundProgress();
+      unsubscribeAudio();
       unsubscribeConnection();
       wsManager.close();
     };
@@ -135,6 +170,22 @@ export const NotificationProvider = ({ children }) => {
       backgroundDownloadCallbacks.current = backgroundDownloadCallbacks.current.filter(
         (cb) => cb !== callback
       );
+    };
+  }, []);
+
+  const onBackgroundDownloadProgress = useCallback((callback) => {
+    backgroundProgressCallbacks.current.push(callback);
+    return () => {
+      backgroundProgressCallbacks.current = backgroundProgressCallbacks.current.filter(
+        (cb) => cb !== callback
+      );
+    };
+  }, []);
+
+  const onAudioDownloadComplete = useCallback((callback) => {
+    audioDownloadCallbacks.current.push(callback);
+    return () => {
+      audioDownloadCallbacks.current = audioDownloadCallbacks.current.filter((cb) => cb !== callback);
     };
   }, []);
 
@@ -168,6 +219,8 @@ export const NotificationProvider = ({ children }) => {
     removeNotification,
     clearAll,
     onBackgroundDownloadComplete,
+    onBackgroundDownloadProgress,
+    onAudioDownloadComplete,
   };
 
   return (

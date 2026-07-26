@@ -116,7 +116,7 @@ class TestUploadValidation:
         """Test that credential storage paths have proper defaults."""
         assert upload_checks["youtube.api_key_path"]["default"] == "secrets/youtube_api_key.txt"
         assert upload_checks["youtube.refresh_token_path"]["default"] == "secrets/youtube_refresh_token.txt"
-        assert upload_checks["tiktok.session_id_path"]["default"] == "secrets/tiktok_session.txt"
+        assert upload_checks["tiktok.access_token_path"]["default"] == "secrets/tiktok_access_token.txt"
         assert upload_checks["instagram.auth_token_path"]["default"] == "secrets/instagram_auth_token.txt"
         assert upload_checks["facebook.access_token_path"]["default"] == "secrets/facebook_access_token.txt"
         assert upload_checks["facebook.user_access_token_path"]["default"] == "secrets/facebook_user_access_token.txt"

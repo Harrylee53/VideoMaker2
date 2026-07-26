@@ -5,7 +5,8 @@
 
 export const PLATFORM_TUTORIALS = {
   youtube: {
-    title: 'YouTube OAuth2 Automation',
+    title: 'YouTube',
+    shortLabel: 'YT',
     description: 'Connect your YouTube channel for automated video uploads',
     icon: '▶️',
     color: '#FF0000',
@@ -49,7 +50,7 @@ export const PLATFORM_TUTORIALS = {
     credentials: [
       { key: 'client_id', label: 'Client ID', type: 'text', required: true },
       { key: 'client_secret', label: 'Client Secret', type: 'password', required: true },
-      { key: 'refresh_token_path', label: 'Refresh Token Path', type: 'text', required: false, default: 'secrets/youtube_refresh_token.txt' },
+      { key: 'refresh_token', label: 'OAuth Refresh Token', type: 'password', required: true },
     ],
     notes: [
       'Tokens are automatically refreshed when they expire',
@@ -59,48 +60,48 @@ export const PLATFORM_TUTORIALS = {
   },
 
   tiktok: {
-    title: 'TikTok Session Automation',
-    description: 'Connect your TikTok account using browser session authentication',
+    title: 'TikTok',
+    shortLabel: 'TT',
+    description: 'Prepare uploads in TikTok Studio using a remembered browser login',
     icon: '🎵',
     color: '#000000',
-    authType: 'session',
+    authType: 'browser',
     requirements: [
-      'Valid TikTok account credentials',
-      'Playwright browser automation installed',
-      'Browser for initial authentication',
+      'Microsoft Edge or the bundled Playwright Chromium browser',
+      'A TikTok account you can sign into normally',
+      'Your final review and click on TikTok\'s Post button',
     ],
     steps: [
       {
-        title: 'Start TikTok Login',
-        content: 'Click "Connect" to launch the browser-based login flow.',
+        title: 'Name the browser profile',
+        content: 'Add an account below. Its profile name keeps each TikTok login separate.',
       },
       {
-        title: 'Authenticate',
-        content: 'Log in to your TikTok account in the browser window.',
+        title: 'Queue a TikTok video',
+        content: 'The publishing worker opens a visible TikTok Studio browser and selects the video automatically.',
       },
       {
-        title: 'Session Extraction',
-        content: 'The browser will automatically extract session cookies.',
+        title: 'Sign in once',
+        content: 'Log in normally when asked. The dedicated local browser profile remembers the session.',
       },
       {
-        title: 'Session Saved',
-        content: 'Session data is saved for future uploads.',
+        title: 'Review and post',
+        content: 'Check TikTok\'s caption, privacy and disclosure settings, then click Post yourself.',
       },
     ],
     credentials: [
-      { key: 'session_id_path', label: 'Session ID Path', type: 'text', required: false, default: 'secrets/tiktok_session.txt' },
-      { key: 'username', label: 'TikTok Username', type: 'text', required: false },
-      { key: 'password', label: 'TikTok Password', type: 'password', required: false },
+      { key: 'browser_profile', label: 'Browser profile name', type: 'text', required: true, default: 'main' },
     ],
     notes: [
-      'Sessions may expire and require re-authentication',
-      'The session-based auth uses the sessionid cookie',
-      'Keep your session active by connecting periodically',
+      'No TikTok developer app or OAuth publishing token is required',
+      'The browser remains open until you click Post or close it',
+      'Official API mode remains available through upload_mode = official_api',
     ],
   },
 
   instagram: {
-    title: 'Instagram Graph API Automation',
+    title: 'Instagram',
+    shortLabel: 'IG',
     description: 'Connect Instagram using Facebook\'s Graph API',
     icon: '📸',
     color: '#E4405F',
@@ -113,7 +114,7 @@ export const PLATFORM_TUTORIALS = {
     ],
     requirements: [
       'Facebook Developer account',
-      'Instagram Basic Display API app',
+      'Instagram Graph API app with content publishing permission',
       'Valid Instagram business account linked to Facebook',
     ],
     steps: [
@@ -141,17 +142,18 @@ export const PLATFORM_TUTORIALS = {
     credentials: [
       { key: 'business_account_id', label: 'Business Account ID', type: 'text', required: true },
       { key: 'username', label: 'Instagram Username', type: 'text', required: false },
-      { key: 'auth_token_path', label: 'Auth Token Path', type: 'text', required: false, default: 'secrets/instagram_auth_token.txt' },
+      { key: 'access_token', label: 'Long-lived Access Token', type: 'password', required: true },
     ],
     notes: [
-      'Instagram requires Facebook credentials to be configured first',
+      'The app transfers the local video directly with Meta\'s resumable upload flow',
       'Tokens expire and require periodic renewal',
       'Your Instagram account must be a business account',
     ],
   },
 
   facebook: {
-    title: 'Facebook Graph API Automation',
+    title: 'Facebook',
+    shortLabel: 'FB',
     description: 'Connect Facebook using Graph API with page access tokens',
     icon: '👥',
     color: '#1877F2',
@@ -195,7 +197,7 @@ export const PLATFORM_TUTORIALS = {
       { key: 'app_id', label: 'App ID', type: 'text', required: true },
       { key: 'app_secret', label: 'App Secret', type: 'password', required: true },
       { key: 'page_id', label: 'Page ID', type: 'text', required: true },
-      { key: 'access_token_path', label: 'Access Token Path', type: 'text', required: false, default: 'secrets/facebook_access_token.txt' },
+      { key: 'access_token', label: 'Page Access Token', type: 'password', required: true },
     ],
     notes: [
       'Page tokens have specific expiration policies',
@@ -230,7 +232,7 @@ export const getAllPlatforms = () => {
  */
 export const getPlatformPrerequisites = (platform) => {
   const tutorial = getPlatformTutorial(platform);
-  return tutorial?.prerequisites || null;
+  return tutorial?.prerequisites?.[0] || null;
 };
 
 export default PLATFORM_TUTORIALS;

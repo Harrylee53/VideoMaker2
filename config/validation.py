@@ -172,9 +172,9 @@ background_checks = {
 tts_checks = {
     "settings.tts.voice_choice": {
         "optional": False,
-        "default": "tiktok",
-        "options": ["elevenlabs", "streamlabspolly", "tiktok", "googletranslate", "awspolly", "pyttsx", "piper"],
-        "example": "tiktok",
+        "default": "edge-tts",
+        "options": ["edge-tts", "supertonic", "elevenlabs", "streamlabspolly", "tiktok", "googletranslate", "awspolly", "pyttsx", "piper", "pipertts"],
+        "example": "edge-tts",
         "explanation": "The voice platform used for TTS generation.",
     },
     "settings.tts.parallel_synthesis": {
@@ -488,23 +488,11 @@ upload_checks = {
         "options": [True, False],
         "explanation": "Enable TikTok uploads",
     },
-    "tiktok.session_id_path": {
+    "tiktok.access_token_path": {
         "optional": True,
-        "default": "secrets/tiktok_session.txt",
-        "example": "secrets/tiktok_session.txt",
-        "explanation": "Path to TikTok session ID file",
-    },
-    "tiktok.username": {
-        "optional": True,
-        "default": "",
-        "example": "",
-        "explanation": "TikTok username",
-    },
-    "tiktok.password": {
-        "optional": True,
-        "default": "",
-        "example": "",
-        "explanation": "TikTok password",
+        "default": "secrets/tiktok_access_token.txt",
+        "example": "secrets/tiktok_access_token.txt",
+        "explanation": "Path to TikTok OAuth user access token file",
     },
     "tiktok.output_profile": {
         "optional": True,

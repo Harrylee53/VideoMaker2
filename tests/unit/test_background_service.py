@@ -30,4 +30,4 @@ async def test_create_background():
             mock_save.assert_called_once()
             raw_data = mock_save.call_args[0][0]
             assert "test_bg" in raw_data
-            assert raw_data["test_bg"][0] == "https://youtube.com/watch?v=123"
+            assert raw_data["test_bg"]["url"] == "https://youtube.com/watch?v=123"

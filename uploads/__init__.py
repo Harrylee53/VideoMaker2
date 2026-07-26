@@ -26,24 +26,37 @@ from uploads.tiktok import TikTokAdapter
 from uploads.instagram import InstagramAdapter
 from uploads.facebook import FacebookAdapter
 
-# Credential automation
-from uploads.credential_automation import (
-    CredentialAutomationManager,
-    CredentialFlow,
-    CredentialFlowStatus,
-    CredentialFlowResult,
-    CredentialFlowEvent,
-    get_automation_manager,
-    atomic_write_file,
-    persist_config_updates
-)
-from uploads.credential_flows import (
-    YouTubeOAuthFlow,
-    TikTokCredentialFlow,
-    TikTokManualCredentialFlow,
-    FacebookCredentialFlow,
-    InstagramCredentialFlow
-)
+_AUTOMATION_EXPORTS = {
+    "CredentialAutomationManager",
+    "CredentialFlow",
+    "CredentialFlowStatus",
+    "CredentialFlowResult",
+    "CredentialFlowEvent",
+    "get_automation_manager",
+    "atomic_write_file",
+    "persist_config_updates",
+}
+
+_FLOW_EXPORTS = {
+    "YouTubeOAuthFlow",
+    "TikTokCredentialFlow",
+    "TikTokManualCredentialFlow",
+    "FacebookCredentialFlow",
+    "InstagramCredentialFlow",
+}
+
+
+def __getattr__(name):
+    """Load optional browser automation only when explicitly requested."""
+    if name in _AUTOMATION_EXPORTS:
+        from uploads import credential_automation
+
+        return getattr(credential_automation, name)
+    if name in _FLOW_EXPORTS:
+        from uploads import credential_flows
+
+        return getattr(credential_flows, name)
+    raise AttributeError(name)
 
 __all__ = [
     # Manager

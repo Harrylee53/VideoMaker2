@@ -1,0 +1,49 @@
+# Copy this file to config.toml for local use. Never commit config.toml.
+
+[settings]
+allow_nsfw = false
+theme = "dark"
+times_to_run = 1
+max_parallel = 1
+
+[settings.tts]
+voice_choice = "edge-tts"
+
+[settings.background]
+background_video = ""
+background_audio = ""
+
+[reddit.thread]
+subreddit = "AskReddit"
+post_id = ""
+
+[reddit.creds]
+client_id = ""
+client_secret = ""
+username = ""
+password = ""
+user_agent = "RedditVideoMakerBot/0.4"
+
+[uploads.youtube]
+enabled = false
+refresh_token_path = "secrets/youtube_refresh_token.txt"
+visibility = "private"
+
+[uploads.tiktok]
+enabled = false
+upload_mode = "browser_assisted"
+profile_dir = "profiles/tiktok"
+browser_channel = "msedge"
+# Optional; only used when upload_mode = "official_api".
+access_token_path = "secrets/tiktok_access_token.txt"
+visibility = "private"
+
+[uploads.instagram]
+enabled = false
+auth_token_path = "secrets/instagram_auth_token.txt"
+
+[uploads.facebook]
+enabled = false
+app_secret_path = "secrets/facebook_app_secret.txt"
+access_token_path = "secrets/facebook_access_token.txt"
+user_access_token_path = "secrets/facebook_user_access_token.txt"

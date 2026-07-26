@@ -1,14 +1,15 @@
-import React, { useState, useRef, useEffect } from 'react';
+import React, { useState, useRef, useEffect, useMemo } from 'react';
 import { useNavigate } from 'react-router-dom';
 import { PLATFORMS, CAPTION_MODES } from '../utils/constants';
-import { formatFileSize, formatDateTime } from '../utils/formatters';
+import { formatFileSize } from '../utils/formatters';
 import { validateVideoFile } from '../utils/validators';
-import { getConfig, getCredentialStatus } from '../api/config';
-import { createVideoFromUpload, getVideos } from '../api/videos';
-import { startUploads, queueUpload } from '../api/uploads';
+import { getConfig, getCredentialStatus, getPlatformAccounts } from '../api/config';
+import { getVideos, importVideoFile } from '../api/videos';
+import { queueUploads, startWorkers as startUploads } from '../api/uploads';
 import { Toast, ToastContainer } from '../components/Toast';
 import PlatformPreview from '../components/PlatformPreview';
 import Loading from '../components/Loading';
+import { useWorkflow } from '../context/WorkflowContext';
 
 const parseHashtags = (hashtagString) => {
   return hashtagString
@@ -38,28 +39,30 @@ const RECURRING_OPTIONS = [
 
 const Upload = () => {
   const navigate = useNavigate();
+  const { workflow, setWorkflow, clearWorkflow } = useWorkflow();
   const fileInputRef = useRef(null);
 
   const [activeTab, setActiveTab] = useState('upload');
   const [files, setFiles] = useState([]);
   const [platforms, setPlatforms] = useState({
-    [PLATFORMS.YOUTUBE]: true,
-    [PLATFORMS.FACEBOOK]: false,
-    [PLATFORMS.INSTAGRAM]: false,
-    [PLATFORMS.TIKTOK]: false,
+    [PLATFORMS.YOUTUBE]: workflow.platforms.length ? workflow.platforms.includes(PLATFORMS.YOUTUBE) : true,
+    [PLATFORMS.FACEBOOK]: workflow.platforms.includes(PLATFORMS.FACEBOOK),
+    [PLATFORMS.INSTAGRAM]: workflow.platforms.includes(PLATFORMS.INSTAGRAM),
+    [PLATFORMS.TIKTOK]: workflow.platforms.includes(PLATFORMS.TIKTOK),
   });
   const [platformStatus, setPlatformStatus] = useState({});
   const [platformAccounts, setPlatformAccounts] = useState({});
+  const [selectedAccountIds, setSelectedAccountIds] = useState(workflow.accountIds || {});
   const [captionMode, setCaptionMode] = useState(CAPTION_MODES[0].value);
   
-  const [scheduledTime, setScheduledTime] = useState('');
+  const [scheduledTime, setScheduledTime] = useState(workflow.metadata.scheduledTime || '');
   const [recurringType, setRecurringType] = useState('none');
   const [recurringTime, setRecurringTime] = useState('09:00');
   
   const [sourceFolder, setSourceFolder] = useState('');
-  const [title, setTitle] = useState('');
-  const [description, setDescription] = useState('');
-  const [hashtags, setHashtags] = useState('');
+  const [title, setTitle] = useState(workflow.metadata.title || '');
+  const [description, setDescription] = useState(workflow.metadata.description || '');
+  const [hashtags, setHashtags] = useState(workflow.metadata.tags || '');
   const [loading, setLoading] = useState(false);
   const [toasts, setToasts] = useState([]);
   const [availableFolders, setAvailableFolders] = useState([]);
@@ -67,9 +70,18 @@ const Upload = () => {
   
   const [libraryVideos, setLibraryVideos] = useState([]);
   const [libraryLoading, setLibraryLoading] = useState(false);
-  const [selectedLibraryVideos, setSelectedLibraryVideos] = useState([]);
+  const [selectedLibraryVideos, setSelectedLibraryVideos] = useState(workflow.selectedVideoIds || []);
 
-  const platformList = Object.keys(platforms).filter((p) => platforms[p]);
+  const platformList = useMemo(() => Object.keys(platforms).filter((platform) => platforms[platform]), [platforms]);
+
+  useEffect(() => {
+    setWorkflow({
+      selectedVideoIds: selectedLibraryVideos,
+      platforms: platformList,
+      accountIds: selectedAccountIds,
+      metadata: { title, description, tags: hashtags, scheduledTime },
+    });
+  }, [description, hashtags, platformList, scheduledTime, selectedAccountIds, selectedLibraryVideos, setWorkflow, title]);
 
   const showToast = (title, message, type = 'info') => {
     const id = Date.now();
@@ -80,33 +92,56 @@ const Upload = () => {
     setToasts((prev) => prev.filter((t) => t.id !== id));
   };
 
+  const scheduledTimeForIndex = (index) => {
+    if (recurringType === 'none') return scheduledTime ? new Date(scheduledTime).toISOString() : null;
+    const [hours, minutes] = recurringTime.split(':').map(Number);
+    const date = scheduledTime ? new Date(scheduledTime) : new Date();
+    date.setHours(hours || 0, minutes || 0, 0, 0);
+    if (!scheduledTime && date <= new Date()) date.setDate(date.getDate() + 1);
+    let produced = 0;
+    while (produced < index) {
+      date.setDate(date.getDate() + (recurringType === 'weekly' ? 7 : 1));
+      if (recurringType === 'weekdays' && [0, 6].includes(date.getDay())) continue;
+      if (recurringType === 'weekends' && ![0, 6].includes(date.getDay())) continue;
+      produced += 1;
+    }
+    while (recurringType === 'weekdays' && [0, 6].includes(date.getDay())) date.setDate(date.getDate() + 1);
+    while (recurringType === 'weekends' && ![0, 6].includes(date.getDay())) date.setDate(date.getDate() + 1);
+    return date.toISOString();
+  };
+
   const loadConfig = async () => {
     try {
-      const [configRes, statusRes] = await Promise.all([
+      const [configRes, statusRes, accountsRes] = await Promise.all([
         getConfig(),
-        getCredentialStatus()
+        getCredentialStatus(),
+        typeof getPlatformAccounts === 'function'
+          ? getPlatformAccounts()
+          : Promise.resolve({ data: { accounts: {} } }),
       ]);
       
       const settings = configRes.data.settings || {};
       const uploadSettings = settings.upload || {};
       
-      setPlatformStatus(statusRes.data.credentials_configured || {});
-      
-      const accounts = {};
-      const uploadConfigs = settings.upload || {};
-      if (uploadConfigs.youtube?.channel_title) {
-        accounts[PLATFORMS.YOUTUBE] = { name: uploadConfigs.youtube.channel_title, channelId: uploadConfigs.youtube.channel_id };
-      }
-      if (uploadConfigs.tiktok?.username) {
-        accounts[PLATFORMS.TIKTOK] = { name: uploadConfigs.tiktok.username };
-      }
-      if (uploadConfigs.instagram?.username) {
-        accounts[PLATFORMS.INSTAGRAM] = { name: uploadConfigs.instagram.username };
-      }
-      if (uploadConfigs.facebook?.page_name) {
-        accounts[PLATFORMS.FACEBOOK] = { name: uploadConfigs.facebook.page_name };
-      }
-      setPlatformAccounts(accounts);
+      const credentialFlags = statusRes.data.credentials_configured || {};
+      // The account endpoint was added after the original publishing screen.
+      // Treat an unavailable response as an empty catalogue so credential
+      // readiness still disables publishing instead of leaving stale defaults.
+      const accountCatalog = accountsRes?.data?.accounts || {};
+      setPlatformStatus(credentialFlags);
+      setPlatformAccounts(accountCatalog);
+      setSelectedAccountIds((current) => {
+        const next = { ...current };
+        Object.entries(accountCatalog).forEach(([platform, accounts]) => {
+          if (!accounts.some((account) => account.id === next[platform] && account.configured)) {
+            next[platform] = accounts.find((account) => account.is_default && account.configured)?.id || '';
+          }
+        });
+        return next;
+      });
+      setPlatforms((current) => Object.fromEntries(
+        Object.entries(current).map(([platform, selected]) => [platform, Boolean(selected && credentialFlags[platform])])
+      ));
       
       const folders = [];
       if (uploadSettings.source_folder) {
@@ -183,20 +218,25 @@ const Upload = () => {
       showToast('No Platforms Selected', 'Please select at least one platform', 'warning');
       return;
     }
+    if (platformList.some((platform) => !platformStatus[platform])) {
+      showToast('Platform Not Ready', 'Connect every selected platform before queueing', 'warning');
+      return;
+    }
 
     try {
       setLoading(true);
       const videoIds = [...selectedLibraryVideos];
 
-      for (const videoId of videoIds) {
+      for (const [index, videoId] of videoIds.entries()) {
         const video = libraryVideos.find(v => v.id === videoId);
-        await queueUpload({
-          video_id: videoId,
+        await queueUploads({
+          video_ids: [videoId],
           platforms: platformList,
+          accounts: selectedAccountIds,
           title: title || video?.filename || 'Video',
           description,
           tags: parseHashtags(hashtags),
-          scheduled_time: scheduledTime || null
+          scheduled_time: scheduledTimeForIndex(index)
         });
       }
 
@@ -204,7 +244,8 @@ const Upload = () => {
         await startUploads();
         showToast('Success', `${videoIds.length} video(s) added to queue`, 'success');
         setSelectedLibraryVideos([]);
-        setTimeout(() => navigate('/queue'), 1500);
+        clearWorkflow();
+        setTimeout(() => navigate('/publish?tab=queue'), 1500);
       }
     } catch (err) {
       showToast('Upload Failed', err.response?.data?.message || err.message || 'Failed to upload videos', 'error');
@@ -225,35 +266,32 @@ const Upload = () => {
       showToast('No Platforms Selected', 'Please select at least one platform', 'warning');
       return;
     }
+    if (platformList.some((platform) => !platformStatus[platform])) {
+      showToast('Platform Not Ready', 'Connect every selected platform before queueing', 'warning');
+      return;
+    }
 
     try {
       setLoading(true);
       const videoIds = [];
 
-      for (const file of files) {
+      for (const [index, file] of files.entries()) {
         const parsedTags = parseHashtags(hashtags);
         const normalizedTitle = title ? normalizeTitle(title) : '';
 
-        const createResponse = await createVideoFromUpload({
-          filename: file.name,
-          platforms: platformList,
-          captionMode,
-          scheduledTime: scheduledTime || null,
-          sourceFolder: sourceFolder || '',
-          title: normalizedTitle,
-          description,
-          tags: parsedTags,
-        });
+        const createResponse = await importVideoFile(file, { sourceFolder: sourceFolder || 'Imported' });
 
         const videoId = createResponse.data?.id;
         if (videoId) {
-          await queueUpload({
-            video_id: videoId,
+          await queueUploads({
+            video_ids: [videoId],
             platforms: platformList,
+            accounts: selectedAccountIds,
             title: normalizedTitle || file.name,
             description,
             tags: parsedTags,
-            scheduled_time: scheduledTime || null
+            scheduled_time: scheduledTimeForIndex(index),
+            metadata: { caption_mode: captionMode },
           });
           videoIds.push(videoId);
         }
@@ -271,7 +309,7 @@ const Upload = () => {
         setHashtags('');
 
         setTimeout(() => {
-          navigate('/queue');
+          navigate('/publish?tab=queue');
         }, 1500);
       } else {
         showToast('Error', 'Failed to create video entries', 'error');
@@ -369,7 +407,8 @@ const Upload = () => {
           const config = PLATFORM_CONFIG[p];
           const isConnected = platformStatus[p];
           const isSelected = platforms[p];
-          const account = platformAccounts[p];
+          const accountOptions = (platformAccounts[p] || []).filter((account) => account.configured);
+          const account = accountOptions.find((item) => item.id === selectedAccountIds[p]) || accountOptions.find((item) => item.is_default);
 
           return (
             <label
@@ -391,6 +430,7 @@ const Upload = () => {
               <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between' }}>
                 <div style={{ display: 'flex', alignItems: 'center', gap: '8px' }}>
                   <input
+                    aria-label={`Publish to ${config.label}`}
                     type="checkbox"
                     checked={platforms[p]}
                     onChange={(e) => {
@@ -439,12 +479,25 @@ const Upload = () => {
                 </div>
               )}
 
+              {isConnected && accountOptions.length > 1 && (
+                <select
+                  className="form-control"
+                  aria-label={`${config.label} account`}
+                  value={account?.id || ''}
+                  onChange={(event) => setSelectedAccountIds((current) => ({ ...current, [p]: event.target.value }))}
+                >
+                  {accountOptions.map((option) => (
+                    <option key={option.id} value={option.id}>{option.name}{option.is_default ? ' (default)' : ''}</option>
+                  ))}
+                </select>
+              )}
+
               {!isConnected && (
                 <button
                   type="button"
                   className="btn btn-secondary"
                   style={{ fontSize: '0.8rem', padding: '6px 10px' }}
-                  onClick={() => navigate('/platforms')}
+                  onClick={() => navigate('/publish?tab=platforms')}
                 >
                   Connect
                 </button>
@@ -460,7 +513,7 @@ const Upload = () => {
           <button
             type="button"
             className="btn-link"
-            onClick={() => navigate('/platforms')}
+            onClick={() => navigate('/publish?tab=platforms')}
             style={{ color: 'var(--primary-color)', textDecoration: 'underline' }}
           >
             Connect platforms
@@ -472,10 +525,6 @@ const Upload = () => {
 
   const renderContentPreview = () => {
     const parsedHashtags = parseHashtags(hashtags);
-    const fullDescription = description 
-      ? `${description}\n\n${parsedHashtags.map(t => `#${t}`).join(' ')}`
-      : parsedHashtags.map(t => `#${t}`).join(' ');
-
     return (
       <div className="card" style={{ marginBottom: '16px' }}>
         <div className="card-header">
@@ -635,7 +684,7 @@ const Upload = () => {
           <button
             type="button"
             className="btn btn-secondary"
-            onClick={() => navigate('/queue')}
+            onClick={() => navigate('/publish?tab=queue')}
             disabled={loading}
           >
             View Queue
@@ -678,11 +727,11 @@ const Upload = () => {
       <div className="card" style={{ marginBottom: '16px' }}>
         <div className="card-header">
           <h3 className="card-title" style={{ display: 'flex', alignItems: 'center', gap: '8px' }}>
-            <span>📂</span> Source
+            <span>📂</span> Library import
           </h3>
         </div>
         <div className="form-group">
-          <label className="form-label">Source Folder</label>
+          <label className="form-label">Library folder</label>
           {availableFolders.length > 0 ? (
             <select
               className="select"
@@ -690,7 +739,7 @@ const Upload = () => {
               onChange={(e) => setSourceFolder(e.target.value)}
               disabled={loading}
             >
-              <option value="">Default folder</option>
+              <option value="">Imported</option>
               {availableFolders.map((folder, idx) => (
                 <option key={idx} value={folder}>{folder}</option>
               ))}
@@ -699,7 +748,7 @@ const Upload = () => {
             <input
               className="input"
               type="text"
-              placeholder="e.g., /path/to/source"
+              placeholder="Imported"
               value={sourceFolder}
               onChange={(e) => setSourceFolder(e.target.value)}
               disabled={loading}
@@ -732,7 +781,7 @@ const Upload = () => {
         <button
           className="btn btn-secondary"
           type="button"
-          onClick={() => navigate('/queue')}
+          onClick={() => navigate('/publish?tab=queue')}
           disabled={loading}
         >
           View Queue
@@ -754,7 +803,7 @@ const Upload = () => {
           <button
             type="button"
             className="btn btn-secondary"
-            onClick={() => navigate('/video-library')}
+            onClick={() => navigate('/library')}
           >
             Open Full Library
           </button>
@@ -843,7 +892,11 @@ const Upload = () => {
             <button
               className="btn btn-primary"
               onClick={handleLibraryUpload}
-              disabled={loading || platformList.length === 0}
+              disabled={
+                loading
+                || platformList.length === 0
+                || platformList.some((platform) => !platformStatus[platform] || !selectedAccountIds[platform])
+              }
             >
               {loading ? 'Adding...' : `Add ${selectedLibraryVideos.length} Video${selectedLibraryVideos.length !== 1 ? 's' : ''} to Queue`}
             </button>

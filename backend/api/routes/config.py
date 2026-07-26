@@ -1,11 +1,12 @@
 """Configuration endpoints."""
 
+import asyncio
 import logging
-from fastapi import APIRouter, Request
+from fastapi import APIRouter, HTTPException, Request
 from pydantic import BaseModel
 from typing import Optional
 
-from backend.api.models.config import ConfigResponse, ConfigUpdateRequest, CredentialSetRequest
+from backend.api.models.config import AccountSetRequest, ConfigResponse, ConfigUpdateRequest, CredentialSetRequest
 from backend.services.api_test_service import APITestService
 
 router = APIRouter(prefix="/config", tags=["config"])
@@ -48,14 +49,14 @@ async def list_config_sections(request: Request):
     return list(settings.keys())
 
 
-@router.get("/{section}")
+@router.get("/sections/{section}")
 async def get_config_section(section: str, request: Request):
     logger.info(f"[API] [INFO] GET /config/{section} - Fetching section")
     service = request.app.state.config_service
     return await service.get_config_section(section)
 
 
-@router.post("/{section}")
+@router.post("/sections/{section}")
 async def update_config_section(section: str, data: dict, request: Request):
     logger.info(f"[API] [INFO] POST /config/{section} - Updating section")
     service = request.app.state.config_service
@@ -121,6 +122,7 @@ async def import_config(request: Request):
 
 @router.get("/credentials")
 async def get_credentials_status(request: Request):
+    """Get credentials status."""
     service = request.app.state.config_service
     config = await service.get_config()
     return {"credentials_configured": config.get("credentials_configured", {})}
@@ -130,6 +132,79 @@ async def get_credentials_status(request: Request):
 async def set_platform_credentials(platform: str, payload: CredentialSetRequest, request: Request):
     service = request.app.state.config_service
     return await service.set_credentials(platform, payload.credentials)
+
+
+@router.get("/accounts", response_model=dict)
+async def list_platform_accounts(request: Request):
+    """List redacted named accounts for every supported source/publish platform."""
+    service = request.app.state.config_service
+    return {"accounts": service.credential_store.list_accounts()}
+
+
+@router.post("/accounts/{platform}", response_model=dict)
+async def create_platform_account(platform: str, payload: AccountSetRequest, request: Request):
+    """Create a named account; credential fields are write-only."""
+    service = request.app.state.config_service
+    return await service.save_account(platform, payload.name, payload.credentials, make_default=payload.make_default)
+
+
+@router.put("/accounts/{platform}/{account_id}", response_model=dict)
+async def update_platform_account(platform: str, account_id: str, payload: AccountSetRequest, request: Request):
+    """Rename an account and optionally replace submitted credential fields."""
+    service = request.app.state.config_service
+    return await service.save_account(platform, payload.name, payload.credentials, account_id=account_id, make_default=payload.make_default)
+
+
+@router.post("/accounts/{platform}/{account_id}/default", response_model=dict)
+async def set_default_platform_account(platform: str, account_id: str, request: Request):
+    """Set the default account used when a publishing draft has no override."""
+    service = request.app.state.config_service
+    return await service.set_default_account(platform, account_id)
+
+
+@router.post("/accounts/{platform}/{account_id}/validate", response_model=dict)
+async def validate_platform_account(platform: str, account_id: str, request: Request):
+    """Verify stored credentials without returning or logging any secret values."""
+    from uploads.facebook import FacebookAdapter
+    from uploads.instagram import InstagramAdapter
+    from uploads.tiktok import TikTokAdapter
+    from uploads.youtube import YouTubeAdapter
+
+    adapters = {
+        "youtube": YouTubeAdapter,
+        "tiktok": TikTokAdapter,
+        "instagram": InstagramAdapter,
+        "facebook": FacebookAdapter,
+    }
+    normalized = platform.lower().strip()
+    if normalized not in adapters:
+        raise HTTPException(status_code=404, detail="Unsupported publishing platform")
+
+    service = request.app.state.config_service
+    try:
+        credentials = service.credential_store.load_account(normalized, account_id)
+        adapter = adapters[normalized](credentials)
+        await asyncio.to_thread(adapter.authenticate)
+        return {
+            "ready": True,
+            "platform": normalized,
+            "message": f"{normalized.title()} account verified and ready to publish",
+        }
+    except ValueError as exc:
+        raise HTTPException(status_code=404, detail="Configured account not found") from exc
+    except Exception as exc:
+        logger.warning("Publishing account validation failed for %s: %s", normalized, type(exc).__name__)
+        raise HTTPException(
+            status_code=422,
+            detail=f"{normalized.title()} could not be verified. Check the token, account ID, and required permissions.",
+        ) from exc
+
+
+@router.delete("/accounts/{platform}/{account_id}", response_model=dict)
+async def delete_platform_account(platform: str, account_id: str, request: Request):
+    """Delete one named account and its credential file."""
+    service = request.app.state.config_service
+    return await service.delete_account(platform, account_id)
 
 
 @router.post("/test/edge-tts")

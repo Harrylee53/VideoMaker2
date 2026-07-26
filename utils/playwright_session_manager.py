@@ -8,11 +8,13 @@ resource usage.
 from __future__ import annotations
 
 import atexit
+import os
 from typing import Optional, Tuple
 
 from playwright.sync_api import Browser, BrowserContext, Page, ViewportSize, sync_playwright
 
 from utils import settings
+from utils.browser_runtime import launch_compatible_chromium
 from utils.console import print_substep
 
 USER_AGENT = (
@@ -68,15 +70,13 @@ class PlaywrightSessionManager:
         if self._browser is None or not self._browser.is_connected():
             print_substep("Launching persistent Chromium browser instance...")
             timeout = self._get_launch_timeout()
+            launch_options = {"headless": True}
             if timeout > 0:
-                self._browser = self._playwright.chromium.launch(
-                    headless=True,
-                    timeout=timeout,
-                )
-            else:
-                self._browser = self._playwright.chromium.launch(
-                    headless=True,
-                )
+                launch_options["timeout"] = timeout
+            self._browser = launch_compatible_chromium(
+                self._playwright.chromium,
+                **launch_options,
+            )
 
     def _ensure_context(self, width: int, height: int, device_scale_factor: float, lang: str) -> None:
         signature = (width, height, device_scale_factor, lang)
@@ -127,7 +127,11 @@ class PlaywrightSessionManager:
         page.set_viewport_size(ViewportSize(width=1920, height=1080))
         page.wait_for_load_state()
 
-        creds = settings.config.get("reddit", {}).get("creds", {})
+        creds = dict(settings.config.get("reddit", {}).get("creds", {}))
+        for key in ("username", "password"):
+            override = os.getenv(f"VIDEOMAKER2_REDDIT_{key.upper()}")
+            if override:
+                creds[key] = override
         page.locator('input[name="username"]').fill(creds.get("username", ""))
         page.locator('input[name="password"]').fill(creds.get("password", ""))
         page.get_by_role("button", name="Log In").click()

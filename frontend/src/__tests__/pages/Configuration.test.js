@@ -36,18 +36,9 @@ describe('Configuration Page', () => {
     }
   };
 
-  const mockCreds = {
-    data: {
-      credentials_configured: {
-        tiktok: true,
-        elevenlabs: false
-      }
-    }
-  };
-
   beforeEach(() => {
     configApi.getConfig.mockResolvedValue(mockConfig);
-    configApi.getCredentialStatus.mockResolvedValue(mockCreds);
+    configApi.getCredentialStatus.mockResolvedValue({ data: { credentials_configured: {} } });
     configApi.getProfiles.mockResolvedValue({ data: ['profile1', 'profile2'] });
   });
 
@@ -61,8 +52,8 @@ describe('Configuration Page', () => {
     });
     
     expect(screen.getByLabelText(/Times to Run/i)).toHaveValue(5);
-    expect(screen.getByText(/TikTok: Connected/i)).toBeInTheDocument();
-    expect(screen.getByText(/ElevenLabs: Not Connected/i)).toBeInTheDocument();
+    expect(screen.getAllByRole('button', { name: /App Settings/i }).length).toBeGreaterThan(0);
+    expect(screen.getByRole('button', { name: /TTS Settings/i })).toBeInTheDocument();
   });
 
   test('handles field changes', async () => {
@@ -76,7 +67,7 @@ describe('Configuration Page', () => {
     fireEvent.change(input, { target: { value: '10' } });
     
     expect(input.value).toBe('10');
-    expect(screen.getByText(/Save Config/i)).not.toBeDisabled();
+    expect(screen.getByRole('button', { name: /Save All$/i })).not.toBeDisabled();
   });
 
   test('saves configuration section', async () => {
@@ -91,24 +82,22 @@ describe('Configuration Page', () => {
     const input = screen.getByLabelText(/Times to Run/i);
     fireEvent.change(input, { target: { value: '10' } });
     
-    const saveSectionBtn = screen.getAllByText(/Save Section/i)[0];
+    const saveSectionBtn = screen.getByRole('button', { name: /Save APP SETTINGS/i });
     fireEvent.click(saveSectionBtn);
+    fireEvent.click(screen.getByRole('button', { name: /Confirm/i }));
     
     await waitFor(() => {
       expect(configApi.updateConfigSection).toHaveBeenCalledWith('app', expect.objectContaining({ times_to_run: 10 }));
     });
   });
 
-  test('opens save profile modal', async () => {
+  test('keeps profile actions out of the basic settings editor', async () => {
     render(<Configuration />);
     
     await waitFor(() => {
-      expect(screen.getByText(/Save Profile/i)).toBeInTheDocument();
+      expect(screen.getByLabelText(/Times to Run/i)).toBeInTheDocument();
     });
-    
-    fireEvent.click(screen.getByText(/Save Profile/i));
-    
-    expect(screen.getByTestId('modal')).toBeInTheDocument();
-    expect(screen.getByText(/Save Profile/i)).toBeInTheDocument();
+
+    expect(screen.queryByRole('button', { name: /^Save Profile$/i })).not.toBeInTheDocument();
   });
 });

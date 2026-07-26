@@ -3784,10 +3784,8 @@ class OptimizedRedditVideoMakerGUI:
                 {"key": "api_key_path", "label": "API key file", "type": "file"},
             ],
             "tiktok": [
-                {"key": "session_id_path", "label": "Session ID file", "type": "file"},
-                {"key": "username", "label": "Username", "type": "text"},
-                {"key": "password", "label": "Password", "type": "text", "show": "*"},
                 {"key": "profile_dir", "label": "Profile directory", "type": "directory"},
+                {"key": "browser_channel", "label": "Browser channel", "type": "text"},
             ],
             "instagram": [
                 {"key": "username", "label": "Username", "type": "text"},
@@ -3911,8 +3909,13 @@ class OptimizedRedditVideoMakerGUI:
         if platform == "tiktok":
             ttk.Button(
                 button_frame,
-                text="Start TikTok Login",
-                command=self._start_tiktok_login
+                text="How Browser-Assisted Upload Works",
+                command=lambda: messagebox.showinfo(
+                    "TikTok Browser-Assisted Upload",
+                    "Queue a TikTok video normally. A dedicated browser opens TikTok Studio.\n\n"
+                    "Sign in the first time, review the prepared post, then click Post. "
+                    "The local browser profile remembers your login."
+                )
             ).grid(row=0, column=0, sticky="ew", pady=2)
             
         elif platform == "youtube":
@@ -4160,25 +4163,19 @@ Steps:
 
 Note: You can also generate tokens manually using the command-line uploader.""",
             
-            "tiktok": """TikTok Session Automation
+            "tiktok": """TikTok Browser-Assisted Upload
 
-The automated login will help you:
-• Create and maintain browser sessions
-• Handle session persistence and recovery
-• Manage rate limiting and retry logic
-
-Requirements:
-• Playwright browser automation installed
-• Valid TikTok account credentials
-• Browser for initial authentication
+This mode avoids TikTok developer-app approval and copied session cookies.
 
 Steps:
-1. Click 'Start TikTok Login' to open browser
-2. Log in normally to your TikTok account
-3. Browser will handle session extraction
-4. Session data saved for future uploads
+1. Queue a TikTok video from the Uploads tab
+2. A dedicated Microsoft Edge browser opens TikTok Studio
+3. Log in normally the first time
+4. Review the video, caption, privacy, and disclosure settings
+5. Click TikTok's Post button yourself
 
-Note: Sessions may expire and require re-authentication.""",
+The local browser profile remembers the login for future uploads. The official
+Content Posting API remains available by setting upload_mode to official_api.""",
             
             "instagram": """Instagram Graph API Automation
 
@@ -4529,6 +4526,13 @@ Note: Page tokens have specific expiration policies."""
         Returns:
             Tuple of (success flag, message)
         """
+        if str(settings.get("upload_mode", "browser_assisted")).lower() == "browser_assisted":
+            try:
+                from uploads.tiktok import TikTokAdapter
+                TikTokAdapter(settings).authenticate()
+                return True, "TikTok browser-assisted upload is ready. Login happens in TikTok Studio."
+            except Exception as exc:
+                return False, f"TikTok browser profile could not be prepared: {exc}"
         try:
             session_id = None
             session_path = settings.get("session_id_path")

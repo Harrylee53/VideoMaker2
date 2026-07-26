@@ -1,4 +1,4 @@
-import React, { useCallback, useEffect, useState } from 'react';
+import React, { useCallback, useEffect, useRef, useState } from 'react';
 import { Link } from 'react-router-dom';
 import logger from '../utils/logger';
 import GeneratorControls from '../components/GeneratorControls';
@@ -9,7 +9,6 @@ import Error from '../components/Error';
 import { Toast, ToastContainer } from '../components/Toast';
 import { useVideoGeneration } from '../hooks/useVideoGeneration';
 import { useOptimalParallelCount } from '../hooks/useOptimalParallelCount';
-import { useSystemInfo } from '../hooks/useSystemInfo';
 import { useWebSocketProgress } from '../hooks/useWebSocketProgress';
 import '../styles/videoGenerator.css';
 
@@ -35,9 +34,11 @@ const VideoGenerator = () => {
      setVideoCount,
      maxParallel,
      setMaxParallel,
+     encodingProfile,
+     setEncodingProfile,
    } = useVideoGeneration();
-   const { optimalCount } = useOptimalParallelCount();
-   const { systemInfo, loading: systemInfoLoading, error: systemInfoError } = useSystemInfo();
+  const { optimalCount } = useOptimalParallelCount();
+  const parallelChoiceTouched = useRef(false);
 
   const [toasts, setToasts] = useState([]);
 
@@ -89,6 +90,27 @@ const VideoGenerator = () => {
     return () => clearInterval(interval);
   }, [generationState.isRunning, loadHistory, wsConnected]);
 
+  useEffect(() => {
+    if (
+      generationState.isRunning
+      || parallelChoiceTouched.current
+      || videoCount <= 1
+      || optimalCount <= 1
+    ) return;
+
+    setMaxParallel(Math.min(videoCount, optimalCount));
+  }, [generationState.isRunning, optimalCount, setMaxParallel, videoCount]);
+
+  const handleVideoCountChange = (count) => {
+    setVideoCount(count);
+    if (maxParallel > count) setMaxParallel(count);
+  };
+
+  const handleMaxParallelChange = (count) => {
+    parallelChoiceTouched.current = true;
+    setMaxParallel(Math.min(count, videoCount));
+  };
+
   const handleGenerate = async () => {
     try {
       const data = await startGeneration(videoCount, maxParallel);
@@ -110,10 +132,19 @@ const VideoGenerator = () => {
     try {
       const resultsDir = await openResultsFolder();
       if (resultsDir) {
-        showToast('Results Folder', `Path copied to clipboard: ${resultsDir}`, 'info');
+        showToast('Results Folder Opened', `Opened: ${resultsDir}`, 'success');
+
+        // Copying is a convenience only. Some embedded browsers leave the
+        // clipboard permission promise pending, so never hold up the visible
+        // success response or make the button appear unresponsive.
+        navigator.clipboard?.writeText?.(resultsDir).catch(() => {});
       }
     } catch (err) {
-      showToast('Open Failed', err.message || 'Failed to open results folder', 'error');
+      showToast(
+        'Open Failed',
+        err.response?.data?.detail || err.message || 'Failed to open results folder',
+        'error',
+      );
     }
   };
 
@@ -166,8 +197,8 @@ const VideoGenerator = () => {
             ))}
           </ul>
           <div style={{ marginTop: '12px' }}>
-            <Link className="btn btn-secondary" to="/config">
-              Go to Configuration
+            <Link className="btn btn-secondary" to="/setup">
+              Finish Setup
             </Link>
           </div>
         </div>
@@ -185,10 +216,12 @@ const VideoGenerator = () => {
           onStop={handleStop}
           onOpenResults={handleOpenResults}
           videoCount={videoCount}
-          onVideoCountChange={setVideoCount}
+          onVideoCountChange={handleVideoCountChange}
           maxParallel={maxParallel}
-          onMaxParallelChange={setMaxParallel}
+          onMaxParallelChange={handleMaxParallelChange}
           suggestedParallel={optimalCount}
+          encodingProfile={encodingProfile}
+          onEncodingProfileChange={setEncodingProfile}
         />
 
         {history.length > 0 && (
@@ -225,6 +258,8 @@ const VideoGenerator = () => {
         completedCount={generationState.completedCount}
         elapsedMs={generationState.elapsedMs}
         etaMs={generationState.etaMs}
+        maxParallel={maxParallel}
+        isRunning={generationState.isRunning}
       />
 
       <GenerationHistory

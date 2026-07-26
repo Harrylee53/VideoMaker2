@@ -8,6 +8,10 @@ import sys
 import time
 from unittest.mock import Mock, MagicMock
 
+import pytest
+
+pytestmark = pytest.mark.integration
+
 sys.path.insert(0, '/home/engine/project')
 
 from uploads.credential_flows import TikTokSessionCredentialFlow

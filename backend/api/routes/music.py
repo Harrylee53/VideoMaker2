@@ -1,5 +1,5 @@
 from typing import List
-from fastapi import APIRouter, HTTPException, BackgroundTasks, Depends
+from fastapi import APIRouter, HTTPException, BackgroundTasks, Depends, Request
 from backend.api.models.music import (
     BackgroundAudio, 
     BackgroundAudioCreate, 
@@ -11,10 +11,8 @@ from backend.services.music_service import MusicService
 
 router = APIRouter(prefix="/background-audio", tags=["background-audio"])
 
-def get_service() -> MusicService:
-    if not hasattr(get_service, "_instance"):
-        get_service._instance = MusicService()
-    return get_service._instance
+def get_service(request: Request) -> MusicService:
+    return request.app.state.music_service
 
 @router.get("/list", response_model=List[BackgroundAudio])
 async def list_background_audio(service: MusicService = Depends(get_service)):

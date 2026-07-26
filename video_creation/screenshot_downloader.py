@@ -3,13 +3,13 @@ import re
 from pathlib import Path
 from typing import Final, Optional, Tuple
 
-import translators
 from playwright.sync_api import Error, Page, TimeoutError, ViewportSize, sync_playwright
 
 from utils import settings
 from utils.console import thread_safe_track as track, print_step, print_substep
 from utils.imagenarator import imagemaker
 from utils.playwright import clear_cookie_by_name
+from utils.browser_runtime import launch_compatible_chromium
 from utils.playwright_session_manager import USER_AGENT, get_session_manager
 from utils.videos import save_data
 
@@ -128,6 +128,7 @@ def _capture_post_content(
 
     if lang:
         print_substep("Translating post...")
+        import translators
         texts_in_tl = translators.translate_text(
             reddit_object["thread_title"],
             to_language=lang,
@@ -192,6 +193,7 @@ def _capture_post_content(
             page.goto(f"{COMMENT_BASE_URL}{comment['comment_url']}")
 
             if settings.config["reddit"]["thread"]["post_lang"]:
+                import translators
                 comment_tl = translators.translate_text(
                     comment["comment_body"],
                     translator="google",
@@ -359,10 +361,10 @@ def _capture_with_cold_start(
 ) -> int:
     with sync_playwright() as playwright:
         print_substep("Launching Headless Browser...")
+        launch_options = {"headless": True}
         if launch_timeout > 0:
-            browser = playwright.chromium.launch(headless=True, timeout=launch_timeout)
-        else:
-            browser = playwright.chromium.launch(headless=True)
+            launch_options["timeout"] = launch_timeout
+        browser = launch_compatible_chromium(playwright.chromium, **launch_options)
         context = browser.new_context(
             locale=locale,
             color_scheme="dark",

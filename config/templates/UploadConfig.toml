@@ -26,10 +26,15 @@ category = "Entertainment"
 [tiktok]
 # TikTok upload settings
 enabled = false
-# Credential storage (populated by TikTok credential automation)
-session_id_path = "secrets/tiktok_session.txt"
-username = ""
-password = ""  # Optional; cleared automatically after login
+# Default: prepare the video in a persistent TikTok Studio browser, then wait
+# for the user to review the settings and click Post.
+upload_mode = "browser_assisted"
+browser_channel = "msedge"
+browser_login_timeout_seconds = 600
+browser_review_timeout_seconds = 1800
+# OAuth user token from TikTok's Content Posting API authorization flow.
+# Only required when upload_mode = "official_api".
+access_token_path = "secrets/tiktok_access_token.txt"
 # Output and visibility settings
 profile_dir = "profiles/tiktok"
 output_profile = "tiktok_1080x1920"
@@ -43,6 +48,7 @@ default_hashtags = ["reddit", "redditstories", "fyp"]
 auto_captions = true
 duet_enabled = false
 stitch_enabled = false
+is_aigc = true
 
 [instagram]
 # Instagram upload settings

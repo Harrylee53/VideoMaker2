@@ -134,7 +134,7 @@ def validate_background_url(url: str) -> Tuple[bool, str, str]:
                 
         return True, "Valid URL", content_type
         
-    except InvalidURLError:
+    except BackgroundDownloadError:
         raise
     except Exception as e:
         raise InvalidURLError(f"URL validation failed: {str(e)}")
@@ -271,6 +271,8 @@ def _download_direct_file(url: str, temp_file: Path, headers: Dict[str, str], pr
             
     except requests.exceptions.RequestException as e:
         raise DownloadFailedError(f"HTTP request failed: {str(e)}")
+    except BackgroundDownloadError:
+        raise
     except Exception as e:
         raise DownloadFailedError(f"Download failed: {str(e)}")
 
@@ -322,6 +324,13 @@ def _download_youtube_video(url: str, temp_file: Path, progress_callback: Option
             if progress_callback:
                 progress_callback(downloaded, total)
 
+    # Prefer 720p when it fits, falling back to 480p for long videos so the
+    # combined download remains inside the app's 500 MB asset limit.
+    video_format = (
+        'bestvideo*[height<=720][filesize_approx<=450M]+bestaudio/'
+        'bestvideo*[height<=480]+bestaudio/best[height<=720]/best'
+    )
+
     # Strategy 1: Try with yt-dlp's native cookie jar (most reliable without browser)
     # This approach lets yt-dlp handle cookies internally
     print_substep("Attempting YouTube download with native cookie handling...")
@@ -329,30 +338,18 @@ def _download_youtube_video(url: str, temp_file: Path, progress_callback: Option
     # Different player client combinations to try in order of preference
     # REVERSED: Strategy 5 (android only) works best, so try it first
     player_client_strategies = [
-        # Strategy 1: Just android (most reliable - works with HTTP 403 on other clients)
+        {},  # Let current yt-dlp choose the best supported client first.
+        {'youtube': {'player_client': ['android_vr']}},
         {'youtube': {'player_client': ['android']}},
-        # Strategy 2: Web creator client
-        {'youtube': {'player_client': ['web_creator', 'android', 'web']}},
-        # Strategy 3: Include mweb (mobile web)
-        {'youtube': {'player_client': ['mweb', 'android', 'web']}},
-        # Strategy 4: Mobile + web mix
-        {'youtube': {'player_client': ['android', 'web', 'ios']}},
-        # Strategy 5: TV clients (often less restricted)
-        {'youtube': {'player_client': ['tv', 'android', 'web']}},
-        # Strategy 6: Use 'default' client as fallback
-        {'youtube': {'player_client': ['default', 'android', 'web']}},
+        {'youtube': {'player_client': ['web']}},
+        {'youtube': {'player_client': ['tv']}},
     ]
     
     # Additional extractor args to bypass YouTube restrictions
     # These help avoid 403 errors by skipping problematic checks
-    bypass_extractor_args = {
-        'youtube': {
-            # Skip age limit and subscription checks that can trigger 403s
-            'skip': ['webpage', 'configs'],
-            # Don't download manifests separately - can trigger bot detection
-            'player_skip': ['js', 'configs'],
-        }
-    }
+    # Avoid stale "skip webpage/config" workarounds. They hide formats from
+    # modern yt-dlp and caused valid videos to report no available format.
+    bypass_extractor_args = {}
     
     # HTTP headers that mimic a real browser
     http_headers = {
@@ -376,7 +373,7 @@ def _download_youtube_video(url: str, temp_file: Path, progress_callback: Option
     # Use temp file stem without extension to avoid double extensions
     base_ydl_opts = {
         'outtmpl': str(temp_file.with_suffix('')) + '.%(ext)s',
-        'format': 'bestvideo[ext=mp4]+bestaudio[ext=m4a]/best[ext=mp4]/best',
+        'format': video_format,
         'noplaylist': True,
         'quiet': True,
         'no_warnings': True,
@@ -417,9 +414,10 @@ def _download_youtube_video(url: str, temp_file: Path, progress_callback: Option
             
             ydl_opts['extractor_args'] = merged_extractor_args
             
-            # Use simpler format to avoid triggering YouTube's detection
-            # Prioritize single file format that doesn't require manifest parsing
-            ydl_opts['format'] = 'best[ext=mp4]/best[ext=webm]/best'
+            # Let yt-dlp select any playable video/audio combination. Some
+            # videos no longer expose a pre-merged "best" stream.
+            ydl_opts['format'] = video_format
+            ydl_opts['merge_output_format'] = 'mp4'
             
             # Add referer to mimic browser behavior
             ydl_opts['http_headers']['Referer'] = 'https://www.youtube.com/'
@@ -443,6 +441,9 @@ def _download_youtube_video(url: str, temp_file: Path, progress_callback: Option
                 continue
             elif 'failed to extract' in error_str.lower():
                 # Try next strategy
+                continue
+            elif 'requested format is not available' in error_str.lower():
+                # Different YouTube clients expose different format lists.
                 continue
             else:
                 # Non-recoverable error, raise immediately
@@ -478,7 +479,8 @@ def _download_youtube_video(url: str, temp_file: Path, progress_callback: Option
                         merged_extractor_args[extractor] = args.copy()
                 
                 ydl_opts['extractor_args'] = merged_extractor_args
-                ydl_opts['format'] = 'best[ext=mp4]/best[ext=webm]/best'
+                ydl_opts['format'] = video_format
+                ydl_opts['merge_output_format'] = 'mp4'
                 ydl_opts['http_headers']['Referer'] = 'https://www.youtube.com/'
                 ydl_opts['cookiesfrombrowser'] = browser
                 
@@ -506,7 +508,8 @@ def _download_youtube_video(url: str, temp_file: Path, progress_callback: Option
             # Try with minimal options - just get whatever format works
             ydl_opts = {
                 'outtmpl': str(temp_file.with_suffix('')) + '.%(ext)s',
-                'format': 'worst',  # Start with smallest format to avoid detection
+                'format': video_format,
+                'merge_output_format': 'mp4',
                 'noplaylist': True,
                 'quiet': True,
                 'no_warnings': True,
@@ -633,7 +636,9 @@ def download_background_asset(url: str,
         raise FileExistsError(f"File '{filename}' already exists. Use force_overwrite=True to replace it.")
         
     # Create temporary file
-    temp_fd, temp_path_str = tempfile.mkstemp(suffix='.tmp', prefix='background_')
+    # Preserve the intended media suffix so MIME validation and downstream
+    # players do not see a generic .tmp file after a direct download.
+    temp_fd, temp_path_str = tempfile.mkstemp(suffix=final_path.suffix, prefix='background_')
     temp_file = Path(temp_path_str)
     os.close(temp_fd)  # Close the file descriptor
     
@@ -684,6 +689,83 @@ def download_background_asset(url: str,
                 temp_file.unlink()
             except Exception:
                 pass  # Ignore cleanup errors
+
+
+def download_youtube_audio(
+    url: str,
+    output_path: str,
+    progress_callback: Optional[Callable[[int, int], None]] = None,
+    ffmpeg_location: Optional[str] = None,
+) -> Path:
+    """Download one YouTube video's audio and encode it as a real MP3 file."""
+    parsed = urlparse(url)
+    hostname = (parsed.hostname or "").lower()
+    is_youtube = hostname == "youtu.be" or hostname == "youtube.com" or hostname.endswith(".youtube.com")
+    if parsed.scheme not in ("http", "https") or not is_youtube:
+        raise InvalidURLError("Audio imports require a valid YouTube URL")
+
+    destination = Path(output_path)
+    if destination.suffix.lower() != ".mp3":
+        destination = destination.with_suffix(".mp3")
+    destination.parent.mkdir(parents=True, exist_ok=True)
+
+    temp_dir = Path(tempfile.mkdtemp(prefix="youtube_audio_", dir=str(destination.parent)))
+
+    def progress_hook(data):
+        if data.get("status") != "downloading" or not progress_callback:
+            return
+        downloaded = data.get("downloaded_bytes", 0)
+        total = data.get("total_bytes") or data.get("total_bytes_estimate", 0)
+        progress_callback(downloaded, total)
+
+    options = {
+        "format": "bestaudio/best",
+        "outtmpl": str(temp_dir / "audio.%(ext)s"),
+        "noplaylist": True,
+        "quiet": True,
+        "no_warnings": True,
+        "progress_hooks": [progress_hook],
+        "postprocessors": [{
+            "key": "FFmpegExtractAudio",
+            "preferredcodec": "mp3",
+            "preferredquality": "192",
+        }],
+        "socket_timeout": 60,
+        "retries": 5,
+        "fragment_retries": 5,
+    }
+    if ffmpeg_location:
+        options["ffmpeg_location"] = ffmpeg_location
+
+    try:
+        with _download_lock:
+            with yt_dlp.YoutubeDL(options) as downloader:
+                downloader.download([url])
+
+            extracted_path = temp_dir / "audio.mp3"
+            if not extracted_path.exists():
+                matches = list(temp_dir.glob("*.mp3"))
+                if not matches:
+                    raise DownloadFailedError(
+                        "YouTube audio was downloaded but MP3 extraction failed. "
+                        "Check that FFmpeg is installed."
+                    )
+                extracted_path = matches[0]
+
+            file_size = extracted_path.stat().st_size
+            if file_size < MIN_FILE_SIZE:
+                raise ValidationError(f"Extracted audio is too small: {file_size} bytes")
+            if file_size > MAX_FILE_SIZE:
+                raise ValidationError(f"Extracted audio is too large: {file_size} bytes")
+
+            os.replace(extracted_path, destination)
+            return destination
+    except BackgroundDownloadError:
+        raise
+    except Exception as exc:
+        raise DownloadFailedError(f"YouTube audio extraction failed: {exc}") from exc
+    finally:
+        shutil.rmtree(temp_dir, ignore_errors=True)
 
 
 def get_download_stats(final_path: Path) -> Dict[str, any]:

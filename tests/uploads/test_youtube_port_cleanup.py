@@ -9,6 +9,10 @@ import time
 import threading
 from unittest.mock import Mock, patch
 
+import pytest
+
+pytestmark = pytest.mark.integration
+
 from uploads.credential_flows import YouTubeOAuthFlow, YouTubeCallbackHandler
 
 

@@ -1,14 +1,12 @@
 from typing import List
-from fastapi import APIRouter, HTTPException, BackgroundTasks, Depends
+from fastapi import APIRouter, HTTPException, BackgroundTasks, Depends, Request
 from backend.api.models.background import Background, BackgroundCreate, BackgroundUpdate
 from backend.services.background_service import BackgroundService
 
 router = APIRouter(prefix="/backgrounds", tags=["backgrounds"])
 
-def get_service() -> BackgroundService:
-    if not hasattr(get_service, "_instance"):
-        get_service._instance = BackgroundService()
-    return get_service._instance
+def get_service(request: Request) -> BackgroundService:
+    return request.app.state.background_service
 
 @router.get("", response_model=List[Background])
 async def list_backgrounds(service: BackgroundService = Depends(get_service)):

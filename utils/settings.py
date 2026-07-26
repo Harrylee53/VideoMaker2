@@ -71,6 +71,16 @@ def get_playwright_settings() -> Dict:
     return config.get("settings", {}).get("playwright", {})
 
 
+def get_video_quality_settings() -> Dict:
+    """Get output quality settings, including the configured frame rate."""
+    if config_manager and config_manager.unified_config:
+        module = config_manager.get_module("video_quality") or {}
+        if module:
+            return module
+        return config_manager.get_section("settings.video_quality") or {}
+    return config.get("settings", {}).get("video_quality", {})
+
+
 def get_ai_settings() -> Dict:
     """Get AI configuration section."""
     if config_manager and config_manager.unified_config:

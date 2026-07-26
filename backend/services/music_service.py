@@ -9,8 +9,8 @@ from pathlib import Path
 from backend.services.base_service import BaseService
 from backend.api.models.music import BackgroundAudio, BackgroundAudioCreate, BackgroundAudioUpdate
 from backend.utils.audio_utils import get_audio_duration, format_duration
-from backend.utils.runtime import app_root
-from utils.background_downloader import download_background_asset
+from backend.utils.runtime import app_root, resolve_bundled_ffmpeg
+from utils.background_downloader import download_youtube_audio
 
 class MusicService(BaseService):
     def __init__(self, config_service: Optional[Any] = None):
@@ -214,7 +214,9 @@ class MusicService(BaseService):
 
     async def create_audio(self, audio_in: BackgroundAudioCreate) -> BackgroundAudio:
         raw = await asyncio.to_thread(self._load_audios_raw)
-        filename = audio_in.filename or f"{audio_in.key}.mp3"
+        filename = Path(audio_in.filename or f"{audio_in.key}.mp3").name
+        if Path(filename).suffix.lower() != ".mp3":
+            filename = f"{Path(filename).stem}.mp3"
         raw[audio_in.key] = [audio_in.youtube_url, filename, audio_in.credit]
         
         if not self._save_audios_raw(raw):
@@ -241,7 +243,8 @@ class MusicService(BaseService):
         if audio_in.youtube_url is not None:
             current[0] = audio_in.youtube_url
         if audio_in.filename is not None:
-            current[1] = audio_in.filename
+            requested_filename = Path(audio_in.filename).name
+            current[1] = f"{Path(requested_filename).stem}.mp3"
         if audio_in.credit is not None:
             current[2] = audio_in.credit
         
@@ -309,24 +312,22 @@ class MusicService(BaseService):
             )
 
         try:
-            # download_background_asset is synchronous, run in thread
+            # yt-dlp and FFmpeg are synchronous, so run the extraction in a thread.
             def do_download():
-                return download_background_asset(
-                    url, 
-                    library_path=str(self.assets_dir), 
-                    force_overwrite=True,
-                    progress_callback=progress_callback
+                bundled_ffmpeg = resolve_bundled_ffmpeg()
+                return download_youtube_audio(
+                    url,
+                    output_path=str(self.assets_dir / filename),
+                    progress_callback=progress_callback,
+                    ffmpeg_location=str(bundled_ffmpeg) if bundled_ffmpeg else None,
                 )
             
             loop = asyncio.get_event_loop()
-            final_path, content_type = await loop.run_in_executor(None, do_download)
-            
-            # Rename to the expected filename if it's different
+            final_path = await loop.run_in_executor(None, do_download)
+
             expected_path = self.assets_dir / filename
             if final_path != expected_path:
-                if expected_path.exists():
-                    expected_path.unlink()
-                final_path.rename(expected_path)
+                raise RuntimeError(f"Audio extractor returned unexpected path: {final_path}")
             
             # Get duration after download with error handling
             duration_str = None

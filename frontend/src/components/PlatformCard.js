@@ -9,6 +9,7 @@ const PlatformCard = ({
   platform, 
   isConnected, 
   isLoading, 
+  queueStats,
   onConnect, 
   onDisconnect, 
   onShowTutorial 
@@ -120,7 +121,7 @@ const PlatformCard = ({
               {isLoading ? 'Connecting...' : 'Connect'}
             </button>
           )}
-          
+
           <button 
             className="btn btn-secondary"
             onClick={handleShowTutorial}
@@ -128,6 +129,12 @@ const PlatformCard = ({
           >
             📖 Tutorial
           </button>
+
+          {queueStats && (
+            <span className="badge badge-info">
+              {queueStats.queued || 0} queued
+            </span>
+          )}
         </div>
       </div>
     </div>
@@ -138,6 +145,10 @@ PlatformCard.propTypes = {
   platform: PropTypes.string.isRequired,
   isConnected: PropTypes.bool,
   isLoading: PropTypes.bool,
+  queueStats: PropTypes.shape({
+    queued: PropTypes.number,
+    uploading: PropTypes.number,
+  }),
   onConnect: PropTypes.func,
   onDisconnect: PropTypes.func,
   onShowTutorial: PropTypes.func,
@@ -146,6 +157,7 @@ PlatformCard.propTypes = {
 PlatformCard.defaultProps = {
   isConnected: false,
   isLoading: false,
+  queueStats: undefined,
   onConnect: undefined,
   onDisconnect: undefined,
   onShowTutorial: undefined,

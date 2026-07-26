@@ -1,5 +1,6 @@
 import getpass
 import logging
+import os
 import re
 import threading
 
@@ -10,9 +11,7 @@ from praw.models import MoreComments
 from prawcore.exceptions import ResponseException
 
 from utils import settings
-from utils.ai_methods import sort_by_similarity
 from utils.console import print_step, print_substep
-from utils.posttextparser import posttextparser
 from utils.subreddit import get_subreddit_undone
 from utils.videos import check_done
 from utils.voice import sanitize_text
@@ -30,7 +29,11 @@ def get_subreddit_threads(POST_ID: str):
 
     content = {}
     reddit_config = settings.get_reddit_settings()
-    reddit_creds = reddit_config.get("creds", {})
+    reddit_creds = dict(reddit_config.get("creds", {}))
+    for key in ("client_id", "client_secret", "username", "password"):
+        override = os.getenv(f"VIDEOMAKER2_REDDIT_{key.upper()}")
+        if override:
+            reddit_creds[key] = override
     reddit_thread = reddit_config.get("thread", {})
     ai_config = settings.get_ai_settings()
     app_settings = settings.get_app_settings()
@@ -65,7 +68,12 @@ def get_subreddit_threads(POST_ID: str):
     # Ask user for subreddit input
     print_step("Getting subreddit threads...")
     similarity_score = 0
-    if not reddit_thread.get("subreddit"):
+    subreddit_override = os.getenv("VIDEOMAKER2_SUBREDDIT_OVERRIDE", "").strip()
+    if subreddit_override:
+        subreddit_choice = re.sub(r"^r/", "", subreddit_override, flags=re.IGNORECASE)
+        print_substep(f"Using campaign subreddit: r/{subreddit_choice}")
+        subreddit = reddit.subreddit(subreddit_choice)
+    elif not reddit_thread.get("subreddit"):
         # note to user. you can have multiple subreddits via reddit.subreddit("redditdev+learnpython")
         try:
             subreddit = reddit.subreddit(
@@ -92,16 +100,24 @@ def get_subreddit_threads(POST_ID: str):
     ):
         submission = reddit.submission(id=reddit_thread.get("post_id"))
     elif ai_config.get("ai_similarity_enabled"):  # ai sorting based on comparison
-        threads = subreddit.hot(limit=50)
-        keywords = ai_config.get("ai_similarity_keywords", "").split(",")
-        keywords = [keyword.strip() for keyword in keywords]
-        # Reformat the keywords for printing
-        keywords_print = ", ".join(keywords)
-        print(f"Sorting threads by similarity to the given keywords: {keywords_print}")
-        threads, similarity_scores = sort_by_similarity(threads, keywords)
-        submission, similarity_score = get_subreddit_undone(
-            threads, subreddit, similarity_scores=similarity_scores
-        )
+        try:
+            from utils.ai_methods import sort_by_similarity
+
+            threads = subreddit.hot(limit=50)
+            keywords = ai_config.get("ai_similarity_keywords", "").split(",")
+            keywords = [keyword.strip() for keyword in keywords]
+            keywords_print = ", ".join(keywords)
+            print(f"Sorting threads by similarity to the given keywords: {keywords_print}")
+            threads, similarity_scores = sort_by_similarity(threads, keywords)
+            submission, similarity_score = get_subreddit_undone(
+                threads, subreddit, similarity_scores=similarity_scores
+            )
+        except ImportError:
+            logger.warning(
+                "AI similarity dependencies are unavailable; using Reddit hot ranking instead."
+            )
+            threads = subreddit.hot(limit=50)
+            submission = get_subreddit_undone(threads, subreddit)
     else:
         threads = subreddit.hot(limit=50)
         submission = get_subreddit_undone(threads, subreddit)
@@ -138,6 +154,8 @@ def get_subreddit_threads(POST_ID: str):
     content["comments"] = []
     if app_settings.get("storymode"):
         if app_settings.get("storymodemethod") == 1:
+            from utils.posttextparser import posttextparser
+
             content["thread_post"] = posttextparser(submission.selftext)
         else:
             content["thread_post"] = submission.selftext

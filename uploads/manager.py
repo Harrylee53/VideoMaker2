@@ -4,16 +4,17 @@ Upload manager for coordinating multi-platform video uploads.
 
 import json
 import logging
+import tempfile
 import traceback
 import uuid
 import threading
-from datetime import datetime
+from datetime import datetime, timezone
 from pathlib import Path
 from typing import Dict, List, Optional, Callable, Any
 from queue import Queue, Empty
 from threading import Thread, Lock, RLock
 
-from uploads.models import UploadJob, UploadStatus, UploadEvent, ErrorCategory
+from uploads.models import UploadJob, UploadProgress, UploadStatus, UploadEvent, ErrorCategory
 from uploads.exceptions import UploadException
 from uploads.youtube import YouTubeAdapter
 from uploads.tiktok import TikTokAdapter
@@ -24,8 +25,8 @@ from uploads.facebook import FacebookAdapter
 class UploadManager:
     """Manages video uploads across multiple platforms.
 
-    This manager keeps the *current upload session* in memory only (jobs dict + queue).
-    Completed/failed uploads are appended to a persistent history file.
+    Active jobs and completed/failed history are persisted atomically so an
+    interrupted queue can be resumed after a backend restart.
 
     Features:
     - Queue-based job management
@@ -41,25 +42,40 @@ class UploadManager:
         "facebook": FacebookAdapter,
     }
 
-    def __init__(self, config: Dict[str, Any], storage_path: str = "upload_history.json"):
+    def __init__(
+        self,
+        config: Dict[str, Any],
+        storage_path: Optional[str] = None,
+        credential_resolver: Optional[Callable[[str, Optional[str]], Dict[str, str]]] = None,
+    ):
         """Initialize upload manager.
 
         Args:
             config: Upload configuration (from UploadConfig)
-            storage_path: Path to store persistent upload history entries
+            storage_path: Path to persistent upload state. When omitted, use
+                isolated temporary storage suitable for one-off/CLI operation.
         """
+        from backend.utils.websocket_manager import manager as ws_manager
+        self.ws_manager = ws_manager
+
         self.config = config
+        self.credential_resolver = credential_resolver
+        self._temporary_storage = None
+        if storage_path is None:
+            self._temporary_storage = tempfile.TemporaryDirectory(prefix="upload-manager-")
+            storage_path = str(Path(self._temporary_storage.name) / "upload_history.json")
         self.storage_path = Path(storage_path)
         if self.storage_path.parent:
             self.storage_path.parent.mkdir(parents=True, exist_ok=True)
 
         self.history_lock = RLock()  # Use RLock to allow reentrant access
 
-        # Job management (session-only)
+        # Job management
         self.jobs: Dict[str, UploadJob] = {}
         self.job_queue: Queue = Queue()
         self.lock = Lock()
         self.cancelled_jobs: set[str] = set()
+        self._scheduled_timers: Dict[str, threading.Timer] = {}
 
         # Event callbacks
         self.event_callbacks: List[Callable] = []
@@ -74,26 +90,32 @@ class UploadManager:
         self.logger.info(f"Initial jobs dict: {len(self.jobs)} jobs")
         self.logger.info(f"Initial queue size: {self.job_queue.qsize()}")
 
-        # History is separate from the session queue; do not load jobs from disk.
         self._ensure_history_file()
-    
-    def add_event_callback(self, callback: Callable[[UploadEvent], None]):
+        self._load_active_jobs()
+
+    def add_event_callback(self, callback: Callable) -> None:
         """
         Add event callback for upload events.
-        
+
         Args:
             callback: Function to call on events
         """
         self.event_callbacks.append(callback)
-    
-    def _emit_event(self, event: UploadEvent):
+
+    def _emit_event(self, event):
         """Emit event to all registered callbacks."""
-        for callback in self.event_callbacks:
+        for callback in self.event_callbacks[:]:  # Copy to avoid modification during iteration
             try:
                 callback(event)
             except Exception:
-                pass  # Don't let callback errors break the manager
-    
+                self.logger.debug("Callback failed", exc_info=True)
+
+        # Broadcast to WebSocket clients
+        try:
+            self.ws_manager.publish_upload_event(event.to_dict())
+        except Exception as e:
+            self.logger.debug(f"WS broadcast failed for event {event.event_type}: {e}")
+
     def create_job(self, platform: str, video_path: str, title: str, 
                   description: str, tags: Optional[List[str]] = None,
                   visibility: Optional[str] = None, 
@@ -165,6 +187,7 @@ class UploadManager:
             self.logger.info(f"Added job {job_id} to jobs dict - new size: {len(self.jobs)} jobs")
             self.logger.info(f"Job status after creation: {job.status.value}")
         
+        self.save_state()
         return job
     
     def queue_job(self, job: UploadJob):
@@ -180,7 +203,7 @@ class UploadManager:
         self.logger.info(f"  Current job status: {job.status.value}")
         self.logger.info(f"  Queue size before queuing: {self.job_queue.qsize()}")
         
-        self.job_queue.put(job.job_id)
+        self._enqueue_when_due(job)
         
         self.logger.info(f"Queue size after queuing: {self.job_queue.qsize()}")
         self.logger.info(f"Jobs dict size: {len(self.jobs)} jobs")
@@ -192,6 +215,51 @@ class UploadManager:
             platform=job.platform,
             data={"position": self.job_queue.qsize()}
         ))
+        self.save_state()
+
+    @staticmethod
+    def _seconds_until(schedule_time: Optional[datetime]) -> float:
+        if schedule_time is None:
+            return 0.0
+        target = schedule_time
+        if target.tzinfo is None:
+            target = target.replace(tzinfo=timezone.utc)
+        return (target.astimezone(timezone.utc) - datetime.now(timezone.utc)).total_seconds()
+
+    def _enqueue_when_due(self, job: UploadJob) -> None:
+        """Dispatch immediately or retain locally until a future schedule.
+
+        YouTube supports a remote ``publishAt`` value, so a scheduled video is
+        uploaded early as private and YouTube owns the release timer. Other
+        adapters remain local until their scheduled time.
+        """
+        delay = self._seconds_until(job.schedule_time)
+        previous = self._scheduled_timers.pop(job.job_id, None)
+        if previous:
+            previous.cancel()
+        # YouTube accepts status.publishAt during upload. Upload it now as
+        # private so a stopped desktop process cannot miss the release time.
+        if delay <= 0 or (job.platform == "youtube" and job.schedule_time is not None):
+            self.job_queue.put(job.job_id)
+            return
+
+        def enqueue() -> None:
+            self._scheduled_timers.pop(job.job_id, None)
+            with self.lock:
+                current = self.jobs.get(job.job_id)
+                cancelled = job.job_id in self.cancelled_jobs
+            if current and not cancelled and current.status == UploadStatus.PENDING:
+                self.job_queue.put(job.job_id)
+                self._emit_event(UploadEvent(
+                    event_type="job_due",
+                    job_id=job.job_id,
+                    platform=job.platform,
+                ))
+
+        timer = threading.Timer(delay, enqueue)
+        timer.daemon = True
+        self._scheduled_timers[job.job_id] = timer
+        timer.start()
     
     def cancel_job(self, job_id: str) -> bool:
         """Cancel a queued job and emit a cancellation event."""
@@ -214,6 +282,9 @@ class UploadManager:
             
             job.status = UploadStatus.CANCELLED
             self.cancelled_jobs.add(job_id)
+            timer = self._scheduled_timers.pop(job_id, None)
+            if timer:
+                timer.cancel()
             
             self.logger.info(f"Job {job_id} status changed to CANCELLED")
             self.logger.info(f"Cancelled jobs set size after: {len(self.cancelled_jobs)} jobs")
@@ -224,6 +295,7 @@ class UploadManager:
             job_id=job_id,
             platform=job.platform,
         ))
+        self.save_state()
 
         self.logger.info(f"Cancellation complete for job {job_id}")
         return True
@@ -244,6 +316,10 @@ class UploadManager:
         if not job_id:
             return False
 
+        timer = self._scheduled_timers.pop(job_id, None)
+        if timer:
+            timer.cancel()
+
         with self.lock:
             job = self.jobs.get(job_id)
             if job:
@@ -260,6 +336,7 @@ class UploadManager:
                 removed_from_jobs = True
 
         if removed_from_jobs or removed_from_queue:
+            self.save_state()
             self.logger.info(f"Removed job {job_id} from session (queue_removed={removed_from_queue})")
             return True
         return False
@@ -302,18 +379,26 @@ class UploadManager:
             self.cancelled_jobs.discard(job_id)
 
     def clear_history(self):
-        """Clear the persistent upload history file.
-
-        This does *not* affect the current in-memory session queue.
-        """
+        """Clear persisted history and the current in-memory queue."""
         self.logger.info("=== CLEAR HISTORY DEBUG ===")
         self.logger.info("Clearing persistent upload history")
+
+        for timer in self._scheduled_timers.values():
+            timer.cancel()
+        self._scheduled_timers.clear()
+        with self.lock:
+            self.jobs.clear()
+            self.cancelled_jobs.clear()
+            with self.job_queue.mutex:
+                self.job_queue.queue.clear()
+                self.job_queue.unfinished_tasks = 0
+                self.job_queue.all_tasks_done.notify_all()
+                self.job_queue.not_full.notify_all()
 
         with self.history_lock:
             try:
                 if self.storage_path.exists():
                     self.storage_path.unlink()
-                self._ensure_history_file()
             except Exception as exc:  # pylint: disable=broad-except
                 self.logger.warning(f"Failed to clear history file {self.storage_path}: {exc}")
 
@@ -672,10 +757,28 @@ class UploadManager:
                 return
             
             # Get platform configuration
-            platform_config = self.config.get(job.platform, {})
+            platform_config = dict(self.config.get(job.platform, {}))
+            if self.credential_resolver is not None:
+                account_id = job.metadata.get("account_id")
+                account_credentials = self.credential_resolver(job.platform, account_id)
+                if not account_credentials:
+                    raise ValueError(f"No credentials available for {job.platform} account")
+                platform_config.update(account_credentials)
             
             # Create adapter with stop check callback
-            adapter_class = self.ADAPTERS[job.platform]
+            # Resolve from the platform module at execution time. Besides
+            # making adapters replaceable in tests, this avoids stale class
+            # references when an integration reloads an adapter.
+            if job.platform == "youtube":
+                from uploads.youtube import YouTubeAdapter as adapter_class
+            elif job.platform == "tiktok":
+                from uploads.tiktok import TikTokAdapter as adapter_class
+            elif job.platform == "instagram":
+                from uploads.instagram import InstagramAdapter as adapter_class
+            elif job.platform == "facebook":
+                from uploads.facebook import FacebookAdapter as adapter_class
+            else:
+                raise ValueError(f"Unsupported platform: {job.platform}")
             adapter = adapter_class(
                 config=platform_config,
                 event_callback=self._emit_event
@@ -806,7 +909,12 @@ class UploadManager:
     
     def upload_sync(self, job: UploadJob) -> bool:
         """Upload synchronously without using the worker queue."""
-        self._process_job(job)
+        was_running = self.running
+        self.running = True
+        try:
+            self._process_job(job)
+        finally:
+            self.running = was_running
         return job.status == UploadStatus.COMPLETED
 
     def _ensure_history_file(self):
@@ -815,18 +923,20 @@ class UploadManager:
             if self.storage_path.exists():
                 return
             payload = {
-                "version": 1,
+                "version": 2,
                 "last_updated": datetime.now().isoformat(),
                 "entries": [],
+                "jobs": [],
             }
             self._write_history_payload(payload)
 
     def _read_history_payload(self) -> Dict[str, Any]:
         """Read the history JSON file, returning a normalized payload."""
         payload = {
-            "version": 1,
+            "version": 2,
             "last_updated": datetime.now().isoformat(),
             "entries": [],
+            "jobs": [],
         }
 
         if not self.storage_path.exists():
@@ -836,9 +946,17 @@ class UploadManager:
             with open(self.storage_path, "r", encoding="utf-8") as handle:
                 data = json.load(handle)
             if isinstance(data, dict):
-                payload.update({k: v for k, v in data.items() if k in {"version", "last_updated", "entries"}})
+                payload.update(
+                    {
+                        key: value
+                        for key, value in data.items()
+                        if key in {"version", "last_updated", "entries", "jobs"}
+                    }
+                )
             if not isinstance(payload.get("entries"), list):
                 payload["entries"] = []
+            if not isinstance(payload.get("jobs"), list):
+                payload["jobs"] = []
         except Exception:
             return payload
 
@@ -853,6 +971,7 @@ class UploadManager:
         payload.setdefault("version", 1)
         payload["last_updated"] = datetime.now().isoformat()
         payload.setdefault("entries", [])
+        payload.setdefault("jobs", [])
 
         try:
             if self.storage_path.exists():
@@ -869,6 +988,93 @@ class UploadManager:
                     tmp_path.unlink()
             except Exception:
                 pass
+
+    @staticmethod
+    def _parse_datetime(value: Optional[str]) -> Optional[datetime]:
+        """Parse a persisted ISO datetime value."""
+        if not value:
+            return None
+        try:
+            return datetime.fromisoformat(value)
+        except (TypeError, ValueError):
+            return None
+
+    def _deserialize_job(self, data: Dict[str, Any]) -> Optional[UploadJob]:
+        """Restore one validated upload job from the state file."""
+        try:
+            status = UploadStatus(data.get("status", UploadStatus.PENDING.value))
+            if status in {
+                UploadStatus.AUTHENTICATING,
+                UploadStatus.PREPARING,
+                UploadStatus.UPLOADING,
+                UploadStatus.PROCESSING,
+                UploadStatus.RETRYING,
+            }:
+                status = UploadStatus.PENDING
+            error_category = data.get("error_category")
+            progress_data = data.get("progress") or {}
+            return UploadJob(
+                job_id=str(data["job_id"]),
+                platform=str(data["platform"]),
+                video_path=str(data["video_path"]),
+                title=str(data.get("title", "")),
+                description=str(data.get("description", "")),
+                tags=list(data.get("tags") or []),
+                visibility=str(data.get("visibility", "private")),
+                schedule_time=self._parse_datetime(data.get("schedule_time")),
+                metadata=dict(data.get("metadata") or {}),
+                status=status,
+                progress=UploadProgress(
+                    bytes_uploaded=int(progress_data.get("bytes_uploaded", 0)),
+                    bytes_total=int(progress_data.get("bytes_total", 0)),
+                    percentage=float(progress_data.get("percentage", 0.0)),
+                    status_message=str(progress_data.get("status_message", "")),
+                ),
+                error_message=data.get("error_message"),
+                error_category=ErrorCategory(error_category) if error_category else None,
+                retry_count=int(data.get("retry_count", 0)),
+                max_retries=int(data.get("max_retries", 3)),
+                created_at=self._parse_datetime(data.get("created_at")) or datetime.now(),
+                updated_at=self._parse_datetime(data.get("updated_at")) or datetime.now(),
+                completed_at=self._parse_datetime(data.get("completed_at")),
+                platform_id=data.get("platform_id"),
+                platform_url=data.get("platform_url"),
+            )
+        except (KeyError, TypeError, ValueError):
+            self.logger.warning("Ignoring an invalid persisted upload job", exc_info=True)
+            return None
+
+    def _load_active_jobs(self) -> None:
+        """Load active and cancelled jobs, re-queueing interrupted work."""
+        payload = self._read_history_payload()
+        for raw_job in payload.get("jobs", []):
+            if not isinstance(raw_job, dict):
+                continue
+            job = self._deserialize_job(raw_job)
+            if job is None:
+                continue
+            self.jobs[job.job_id] = job
+            if job.status in {UploadStatus.COMPLETED, UploadStatus.FAILED}:
+                continue
+            if job.status == UploadStatus.CANCELLED:
+                self.cancelled_jobs.add(job.job_id)
+            else:
+                job.status = UploadStatus.PENDING
+                self._enqueue_when_due(job)
+
+    def save_state(self) -> None:
+        """Persist current jobs alongside upload history using an atomic replace."""
+        with self.lock:
+            jobs = [job.to_dict() for job in self.jobs.values()]
+        with self.history_lock:
+            payload = self._read_history_payload()
+            payload["version"] = 2
+            payload["jobs"] = jobs
+            self._write_history_payload(payload)
+
+    def _save_history(self) -> None:
+        """Backward-compatible alias for persisting the complete job state."""
+        self.save_state()
 
     def get_history_entries(self, limit: Optional[int] = None) -> List[Dict[str, Any]]:
         """Return persisted upload history entries."""

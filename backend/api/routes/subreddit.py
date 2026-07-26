@@ -1,13 +1,11 @@
 from typing import List, Any
-from fastapi import APIRouter, Body, Depends
+from fastapi import APIRouter, Body, Depends, Request
 from backend.services.subreddit_service import SubredditService
 
 router = APIRouter(prefix="/subreddits", tags=["subreddits"])
 
-def get_service() -> SubredditService:
-    if not hasattr(get_service, "_instance"):
-        get_service._instance = SubredditService()
-    return get_service._instance
+def get_service(request: Request) -> SubredditService:
+    return request.app.state.subreddit_service
 
 @router.get("/favorites", response_model=List[str])
 async def list_favorites(service: SubredditService = Depends(get_service)):

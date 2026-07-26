@@ -2,6 +2,32 @@ import React from 'react';
 import ConfigSection from './ConfigSection';
 import ConfigInputField from './ConfigInputField';
 
+const AssetPoolDropdown = ({ label, options, selected, onChange }) => {
+  const selectedValues = Array.isArray(selected) ? selected : [];
+  const toggle = (value) => onChange(selectedValues.includes(value)
+    ? selectedValues.filter((item) => item !== value)
+    : [...selectedValues, value]);
+
+  return (
+    <div className="asset-pool-field">
+      <label>{label}</label>
+      <details className="asset-pool-dropdown">
+        <summary>{selectedValues.length ? `${selectedValues.length} selected` : 'Choose items for this pool'}</summary>
+        <div className="asset-pool-menu">
+          <div className="asset-pool-actions"><button type="button" onClick={() => onChange(options.map((item) => item.key))}>Select all</button><button type="button" onClick={() => onChange([])}>Clear</button></div>
+          {options.length ? options.map((item) => (
+            <label key={item.key}>
+              <input type="checkbox" checked={selectedValues.includes(item.key)} onChange={() => toggle(item.key)} />
+              <span><strong>{item.label || item.key}</strong><small>{item.filename || item.key}{item.downloaded ? ' · Ready' : ' · Downloads when first used'}</small></span>
+            </label>
+          )) : <p>No assets are configured. Add them in the Assets section first.</p>}
+        </div>
+      </details>
+      <small>The generator shuffles this pool and avoids repeats until every selected item has been used.</small>
+    </div>
+  );
+};
+
 // Comprehensive tooltip dictionary for ConfigForm settings
 const TOOLTIPS = {
   // APP SETTINGS
@@ -183,8 +209,10 @@ const TOOLTIPS = {
   }
 };
 
-const ConfigForm = ({ config, updateField, saveConfig, modified, isValid }) => {
+const ConfigForm = ({ config, updateField, saveConfig, modified, isValid, activeSection, assetOptions = { videos: [], audios: [] } }) => {
   const ttsProviders = [
+    { value: 'edge-tts', label: 'Edge Neural (recommended, free online)' },
+    { value: 'supertonic', label: 'Supertonic 3 (human-like, local)' },
     { value: 'googletranslate', label: 'Google Translate' },
     { value: 'tiktok', label: 'TikTok' },
     { value: 'elevenlabs', label: 'ElevenLabs' },
@@ -230,9 +258,22 @@ const ConfigForm = ({ config, updateField, saveConfig, modified, isValid }) => {
     { value: 3, label: 'Method 3' },
   ];
 
+  const sectionVisibility = {
+    app: !activeSection || activeSection === 'app',
+    tts: !activeSection || activeSection === 'tts',
+    background: !activeSection || activeSection === 'background',
+    paths: !activeSection || activeSection === 'paths',
+    compilations: !activeSection || activeSection === 'compilations',
+    reddit: !activeSection || activeSection === 'reddit',
+    upload: !activeSection || activeSection === 'upload',
+    playwright: !activeSection || activeSection === 'playwright',
+    gpu: !activeSection || activeSection === 'gpu',
+  };
+
   return (
     <div className="config-form" style={{ maxHeight: 'calc(100vh - 250px)', overflowY: 'auto', paddingRight: '10px' }}>
       {/* APP SETTINGS */}
+      {sectionVisibility.app && (
       <ConfigSection 
         title="APP SETTINGS" 
         onSave={() => saveConfig('app')}
@@ -344,9 +385,11 @@ const ConfigForm = ({ config, updateField, saveConfig, modified, isValid }) => {
           tooltipText={TOOLTIPS['app.allow_nsfw']?.text}
           tooltipRecommended={TOOLTIPS['app.allow_nsfw']?.recommended}
         />
-      </ConfigSection>
+       </ConfigSection>
+      )}
 
       {/* TTS SETTINGS */}
+      {sectionVisibility.tts && (
       <ConfigSection 
         title="TTS SETTINGS" 
         onSave={() => saveConfig('tts')}
@@ -364,6 +407,31 @@ const ConfigForm = ({ config, updateField, saveConfig, modified, isValid }) => {
         />
         
         {/* Provider Specific Fields */}
+        {config.tts?.voice_choice === 'edge-tts' && (
+          <ConfigInputField
+            label="Edge Neural Voice"
+            type="text"
+            value={config.tts?.edge_voice || 'en-US-AriaNeural'}
+            onChange={(v) => updateField('tts', 'edge_voice', v)}
+          />
+        )}
+        {config.tts?.voice_choice === 'supertonic' && (
+          <>
+            <ConfigInputField
+              label="Supertonic Voice (M1-M5, F1-F5)"
+              type="text"
+              value={config.tts?.supertonic_voice || 'F3'}
+              onChange={(v) => updateField('tts', 'supertonic_voice', v)}
+            />
+            <ConfigInputField
+              label="Supertonic Quality Steps"
+              type="number"
+              value={config.tts?.supertonic_steps || 8}
+              min={2} max={12} step={1}
+              onChange={(v) => updateField('tts', 'supertonic_steps', parseInt(v, 10))}
+            />
+          </>
+        )}
         {config.tts?.voice_choice === 'elevenlabs' && (
           <ConfigInputField 
             label="ElevenLabs Voice Name" 
@@ -462,32 +530,63 @@ const ConfigForm = ({ config, updateField, saveConfig, modified, isValid }) => {
             />
           </div>
         </div>
-      </ConfigSection>
+       </ConfigSection>
+      )}
 
       {/* BACKGROUND SETTINGS */}
+      {sectionVisibility.background && (
       <ConfigSection 
         title="BACKGROUND SETTINGS" 
         onSave={() => saveConfig('background')}
         isModified={modified['background']}
         isValid={isValid('background')}
       >
-        <ConfigInputField 
-          label="Background Video" 
-          type="text" 
-          value={config.background?.background_video}
-          onChange={(v) => updateField('background', 'background_video', v)}
-          helpText="e.g. minecraft, gta, fortnite"
-          tooltipText={TOOLTIPS['background.background_video']?.text}
-          tooltipRecommended={TOOLTIPS['background.background_video']?.recommended}
-        />
-        <ConfigInputField 
-          label="Background Audio" 
-          type="text" 
-          value={config.background?.background_audio}
-          onChange={(v) => updateField('background', 'background_audio', v)}
-          tooltipText={TOOLTIPS['background.background_audio']?.text}
-          tooltipRecommended={TOOLTIPS['background.background_audio']?.recommended}
-        />
+        <div className="background-pool-grid">
+          <div className="background-pool-card">
+            <h6>Background video</h6>
+            <ConfigInputField
+              label="Selection mode"
+              type="select"
+              options={[{ value: 'single', label: 'Use one selected video' }, { value: 'random_pool', label: 'Random from a selected pool' }]}
+              value={config.background?.background_video_mode || 'single'}
+              onChange={(v) => updateField('background', 'background_video_mode', v)}
+            />
+            {(config.background?.background_video_mode || 'single') === 'single' ? (
+              <ConfigInputField
+                label="Video"
+                type="select"
+                options={assetOptions.videos.map((item) => ({ value: item.key, label: `${item.label || item.key}${item.downloaded ? '' : ' (downloads when used)'}` }))}
+                value={config.background?.background_video}
+                onChange={(v) => updateField('background', 'background_video', v)}
+                tooltipText={TOOLTIPS['background.background_video']?.text}
+              />
+            ) : (
+              <AssetPoolDropdown label="Video pool" options={assetOptions.videos} selected={config.background?.background_video_pool} onChange={(v) => updateField('background', 'background_video_pool', v)} />
+            )}
+          </div>
+          <div className="background-pool-card">
+            <h6>Background audio</h6>
+            <ConfigInputField
+              label="Selection mode"
+              type="select"
+              options={[{ value: 'single', label: 'Use one selected track' }, { value: 'random_pool', label: 'Random from a selected pool' }]}
+              value={config.background?.background_audio_mode || 'single'}
+              onChange={(v) => updateField('background', 'background_audio_mode', v)}
+            />
+            {(config.background?.background_audio_mode || 'single') === 'single' ? (
+              <ConfigInputField
+                label="Audio track"
+                type="select"
+                options={assetOptions.audios.map((item) => ({ value: item.key, label: `${item.label || item.key}${item.downloaded ? '' : ' (downloads when used)'}` }))}
+                value={config.background?.background_audio}
+                onChange={(v) => updateField('background', 'background_audio', v)}
+                tooltipText={TOOLTIPS['background.background_audio']?.text}
+              />
+            ) : (
+              <AssetPoolDropdown label="Audio pool" options={assetOptions.audios} selected={config.background?.background_audio_pool} onChange={(v) => updateField('background', 'background_audio_pool', v)} />
+            )}
+          </div>
+        </div>
         <ConfigInputField 
           label="Background Audio Volume" 
           type="number" 
@@ -541,9 +640,11 @@ const ConfigForm = ({ config, updateField, saveConfig, modified, isValid }) => {
           tooltipText={TOOLTIPS['background.background_thumbnail_font_color']?.text}
           tooltipRecommended={TOOLTIPS['background.background_thumbnail_font_color']?.recommended}
         />
-      </ConfigSection>
+       </ConfigSection>
+      )}
 
       {/* PATHS SETTINGS */}
+      {sectionVisibility.paths && (
       <ConfigSection 
         title="PATHS" 
         onSave={() => saveConfig('paths')}
@@ -577,9 +678,11 @@ const ConfigForm = ({ config, updateField, saveConfig, modified, isValid }) => {
           tooltipRecommended={TOOLTIPS['paths.compilations_output_dir']?.recommended}
           showBrowse={true}
         />
-      </ConfigSection>
+       </ConfigSection>
+      )}
 
       {/* COMPILATIONS SETTINGS */}
+      {sectionVisibility.compilations && (
       <ConfigSection 
         title="COMPILATIONS" 
         onSave={() => saveConfig('compilations')}
@@ -630,9 +733,11 @@ const ConfigForm = ({ config, updateField, saveConfig, modified, isValid }) => {
           tooltipText={TOOLTIPS['compilations.encoder_preset']?.text}
           tooltipRecommended={TOOLTIPS['compilations.encoder_preset']?.recommended}
         />
-      </ConfigSection>
+       </ConfigSection>
+      )}
 
       {/* CREDENTIALS Section */}
+      {sectionVisibility.reddit && (
       <ConfigSection 
         title="REDDIT CREDENTIALS" 
         onSave={() => saveConfig('reddit')}
@@ -671,9 +776,11 @@ const ConfigForm = ({ config, updateField, saveConfig, modified, isValid }) => {
           tooltipText={TOOLTIPS['reddit.creds.password']?.text}
           tooltipRecommended={TOOLTIPS['reddit.creds.password']?.recommended}
         />
-      </ConfigSection>
+       </ConfigSection>
+      )}
 
       {/* UPLOADS Section */}
+      {sectionVisibility.upload && (
       <ConfigSection 
         title="UPLOAD PLATFORMS" 
         onSave={() => saveConfig('upload')}
@@ -697,7 +804,8 @@ const ConfigForm = ({ config, updateField, saveConfig, modified, isValid }) => {
                 />
             </div>
         ))}
-      </ConfigSection>
+       </ConfigSection>
+      )}
     </div>
   );
 };

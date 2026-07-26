@@ -8,6 +8,7 @@ const BackgroundVideos = () => {
   const [loading, setLoading] = useState(false);
   const [toasts, setToasts] = useState([]);
   const [showForm, setShowForm] = useState(false);
+  const [downloadStates, setDownloadStates] = useState({});
   const [formData, setFormData] = useState({
     key: '',
     youtube_url: '',
@@ -17,7 +18,7 @@ const BackgroundVideos = () => {
   });
   
   // Get notification context for background download callbacks
-  const { onBackgroundDownloadComplete } = useNotifications();
+  const { onBackgroundDownloadComplete, onBackgroundDownloadProgress } = useNotifications();
 
   const showToast = (title, message, type = 'info') => {
     const id = Date.now();
@@ -52,7 +53,13 @@ const BackgroundVideos = () => {
   useEffect(() => {
     if (!onBackgroundDownloadComplete) return;
     
-    const unsubscribe = onBackgroundDownloadComplete(({ success, key }) => {
+    const unsubscribe = onBackgroundDownloadComplete(({ success, key, data }) => {
+      setDownloadStates((previous) => ({
+        ...previous,
+        [key]: success
+          ? { status: 'complete', progress: 100 }
+          : { status: 'failed', progress: 0, error: data?.error || 'Download failed' },
+      }));
       if (success) {
         // Refresh the backgrounds list when a download completes successfully
         fetchBackgrounds();
@@ -64,6 +71,19 @@ const BackgroundVideos = () => {
       if (unsubscribe) unsubscribe();
     };
   }, [onBackgroundDownloadComplete, fetchBackgrounds]);
+
+  useEffect(() => {
+    if (!onBackgroundDownloadProgress) return undefined;
+    return onBackgroundDownloadProgress(({ key, progress }) => {
+      setDownloadStates((previous) => ({
+        ...previous,
+        [key]: {
+          status: 'downloading',
+          progress: Number.isFinite(progress) ? Math.round(progress) : previous[key]?.progress || 0,
+        },
+      }));
+    });
+  }, [onBackgroundDownloadProgress]);
 
   // Check if we're editing an existing background
   const isEditing = useMemo(() => 
@@ -87,9 +107,18 @@ const BackgroundVideos = () => {
         await client.put(`/backgrounds/${formData.key}`, data);
         showToast('Success', 'Background video updated successfully', 'success');
       } else {
-        // Create new background
-        await client.post('/backgrounds', data);
-        showToast('Success', 'Background video added successfully', 'success');
+        const createResponse = await client.post('/backgrounds', data);
+        setVideos((previous) => [
+          ...previous.filter((video) => video.key !== createResponse.data.key),
+          createResponse.data,
+        ]);
+        setDownloadStates((previous) => ({
+          ...previous,
+          [formData.key]: { status: 'starting', progress: 0 },
+        }));
+        setShowForm(false);
+        await client.post(`/backgrounds/${formData.key}/download`);
+        showToast('Import Started', 'The YouTube video is downloading in the background', 'info');
       }
       
       // Refresh the list
@@ -123,10 +152,15 @@ const BackgroundVideos = () => {
   };
 
   const handleDownload = async (key) => {
+    setDownloadStates((previous) => ({ ...previous, [key]: { status: 'starting', progress: 0 } }));
     try {
       await client.post(`/backgrounds/${key}/download`);
       showToast('Download Started', `Download started for "${key}"`, 'info');
     } catch (error) {
+      setDownloadStates((previous) => ({
+        ...previous,
+        [key]: { status: 'failed', progress: 0, error: 'Could not start download' },
+      }));
       console.error('Failed to start download:', error);
       showToast('Error', 'Failed to start download', 'error');
     }
@@ -146,7 +180,7 @@ const BackgroundVideos = () => {
             className="btn btn-primary"
             onClick={() => setShowForm(!showForm)}
           >
-            {showForm ? 'Cancel' : 'Add New'}
+            {showForm ? 'Cancel' : 'Import from YouTube'}
           </button>
         </div>
 
@@ -170,7 +204,8 @@ const BackgroundVideos = () => {
                   <label className="form-label">YouTube URL</label>
                   <input
                     className="input"
-                    type="text"
+                    type="url"
+                    required
                     value={formData.youtube_url}
                     onChange={(e) => setFormData({ ...formData, youtube_url: e.target.value })}
                     placeholder="https://youtube.com/..."
@@ -208,7 +243,7 @@ const BackgroundVideos = () => {
               </div>
               <div style={{ marginTop: '16px' }}>
                 <button type="submit" className="btn btn-primary">
-                  Save Background Video
+                  {isEditing ? 'Save Changes' : 'Download Video'}
                 </button>
               </div>
             </form>
@@ -258,7 +293,21 @@ const BackgroundVideos = () => {
                     <td>{video.citation || '-'}</td>
                     <td>{video.position}</td>
                     <td>
-                      {video.downloaded ? (
+                      {downloadStates[video.key]?.status === 'starting' ? (
+                        <span style={{ color: 'var(--primary-color)' }}>Starting download...</span>
+                      ) : downloadStates[video.key]?.status === 'downloading' ? (
+                        <div style={{ minWidth: '150px' }}>
+                          <strong>Downloading {downloadStates[video.key].progress}%</strong>
+                          <div style={{ height: '6px', marginTop: '6px', borderRadius: '999px', background: 'var(--border-color)', overflow: 'hidden' }}>
+                            <div style={{ width: `${downloadStates[video.key].progress}%`, height: '100%', background: 'var(--primary-color)', transition: 'width 200ms ease' }} />
+                          </div>
+                        </div>
+                      ) : downloadStates[video.key]?.status === 'failed' ? (
+                        <div style={{ color: 'var(--danger-color)', maxWidth: '260px' }}>
+                          <strong>Download failed</strong>
+                          <div style={{ fontSize: '0.75rem', marginTop: '3px' }}>{downloadStates[video.key].error}</div>
+                        </div>
+                      ) : video.downloaded ? (
                         <span style={{ color: 'var(--success-color)', display: 'flex', alignItems: 'center', gap: '4px' }}>
                           <span>✓ Downloaded</span>
                           {video.file_size && <span className="text-secondary" style={{ fontSize: '0.75rem' }}>({(video.file_size / 1024 / 1024).toFixed(1)} MB)</span>}
@@ -268,14 +317,14 @@ const BackgroundVideos = () => {
                       )}
                     </td>
                     <td>
-                      {!video.downloaded && (
+                      {!video.downloaded && !['starting', 'downloading'].includes(downloadStates[video.key]?.status) && (
                         <button
                           className="btn btn-secondary"
                           style={{ padding: '4px 12px', fontSize: '0.875rem', marginRight: '4px' }}
                           onClick={() => handleDownload(video.key)}
                           title="Download from YouTube"
                         >
-                          Download
+                          {downloadStates[video.key]?.status === 'failed' ? 'Retry' : 'Download'}
                         </button>
                       )}
                       <button

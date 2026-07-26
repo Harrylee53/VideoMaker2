@@ -3,6 +3,18 @@
   <head>
     <meta charset="UTF-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <meta name="theme-color" content="#0d111b" media="(prefers-color-scheme: dark)" />
+    <meta name="theme-color" content="#f7f8fc" media="(prefers-color-scheme: light)" />
+    <script>
+      try {
+        const savedTheme = JSON.parse(localStorage.getItem('vm2-theme'));
+        if (savedTheme === 'dark' || savedTheme === 'light') {
+          document.documentElement.dataset.theme = savedTheme;
+        }
+      } catch {
+        // The React theme hook will safely apply the default.
+      }
+    </script>
     <title>Content Creator - Web Interface</title>
   </head>
   <body>

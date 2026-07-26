@@ -1,11 +1,11 @@
-import React, { useState, useEffect, useRef } from 'react';
+import React, { useState, useEffect, useRef, useCallback } from 'react';
 import { getLogs } from '../api/logs';
 import { useWebSocket } from '../hooks/useWebSocket';
 import { formatDateTime } from '../utils/formatters';
 import { LOG_LEVELS } from '../utils/constants';
 import Loading from '../components/Loading';
 import Error from '../components/Error';
-import { Toast, ToastContainer } from '../components/Toast';
+import { showToast as notify, ToastContainer } from '../components/Toast';
 
 const Logs = () => {
   const [loading, setLoading] = useState(true);
@@ -17,7 +17,6 @@ const Logs = () => {
   const [autoScroll, setAutoScroll] = useState(true);
   const [paused, setPaused] = useState(false);
   const [expandedLog, setExpandedLog] = useState(null);
-  const [toasts, setToasts] = useState([]);
 
   const logsEndRef = useRef(null);
   const logsContainerRef = useRef(null);
@@ -33,10 +32,6 @@ const Logs = () => {
   useEffect(() => { filterLevelRef.current = filterLevel; }, [filterLevel]);
   useEffect(() => { sourceFilterRef.current = sourceFilter; }, [sourceFilter]);
   useEffect(() => { pausedRef.current = paused; }, [paused]);
-
-  useEffect(() => {
-    fetchLogs();
-  }, [filterLevel, sourceFilter]);
 
   useEffect(() => {
     if (lastMessage && lastMessage.type === 'log_entry' && !paused) {
@@ -90,15 +85,10 @@ const Logs = () => {
   }, [logs, autoScroll, paused]);
 
   const showToast = (title, message, type = 'info') => {
-    const id = Date.now();
-    setToasts((prev) => [...prev, { id, title, message, type }]);
+    notify(message, type, { title });
   };
 
-  const removeToast = (id) => {
-    setToasts((prev) => prev.filter((t) => t.id !== id));
-  };
-
-  const fetchLogs = async () => {
+  const fetchLogs = useCallback(async () => {
     try {
       setLoading(true);
       setError(null);
@@ -113,7 +103,11 @@ const Logs = () => {
     } finally {
       setLoading(false);
     }
-  };
+  }, [filterLevel, sourceFilter]);
+
+  useEffect(() => {
+    fetchLogs();
+  }, [fetchLogs]);
 
   const getLogBadgeClass = (level) => {
     const levelMap = {
@@ -238,7 +232,7 @@ const Logs = () => {
 
       <div className="card" style={{ marginBottom: '16px' }}>
         <div className="card-header">
-          <h3 className="card-title">Controls</h3>
+          <h3 className="card-title">Log filters and exports</h3>
           <div style={{ display: 'flex', gap: '8px' }}>
             <button className="btn btn-secondary" onClick={fetchLogs}>
               Refresh
@@ -449,17 +443,7 @@ const Logs = () => {
         </div>
       </div>
 
-      <ToastContainer>
-        {toasts.map((toast) => (
-          <Toast
-            key={toast.id}
-            title={toast.title}
-            message={toast.message}
-            type={toast.type}
-            onClose={() => removeToast(toast.id)}
-          />
-        ))}
-      </ToastContainer>
+      <ToastContainer />
     </div>
   );
 };

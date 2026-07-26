@@ -39,6 +39,9 @@ class DiagnosticsService:
         self._progress_callback: Optional[Callable] = None
         self._total_tests: int = 0
         self._completed_tests: int = 0
+        self._system_info_cache: Optional[Dict[str, Any]] = None
+        self._system_info_cached_at = 0.0
+        self._system_info_lock = asyncio.Lock()
 
     def set_progress_callback(self, callback: Optional[Callable]):
         """Set callback for progress updates during test execution."""
@@ -589,42 +592,71 @@ class DiagnosticsService:
         return failures
 
     async def get_system_info(self) -> Dict[str, Any]:
-        """Get system information."""
-        # Get RAM information
-        ram_info = {}
+        """Get concurrently-probed system information with a 45-second cache."""
+        if self._system_info_cache and time.monotonic() - self._system_info_cached_at < 45:
+            return self._system_info_cache
+
+        async with self._system_info_lock:
+            if self._system_info_cache and time.monotonic() - self._system_info_cached_at < 45:
+                return self._system_info_cache
+            ram_info, cpu_info, gpu_info = await asyncio.gather(
+                asyncio.to_thread(self._probe_ram),
+                asyncio.to_thread(self._probe_cpu),
+                asyncio.to_thread(self._probe_gpu),
+            )
+            result = {
+                "python_version": sys.version,
+                "os": platform.system(),
+                "os_version": platform.version(),
+                "architecture": platform.architecture(),
+                "hostname": platform.node(),
+                "ram": ram_info,
+                "cpu": cpu_info,
+                "gpu": gpu_info,
+            }
+            self._system_info_cache = result
+            self._system_info_cached_at = time.monotonic()
+            return result
+
+    @staticmethod
+    def _probe_ram() -> Dict[str, Any]:
+        """Probe RAM without blocking the event loop."""
         try:
             import psutil
             memory = psutil.virtual_memory()
-            ram_info = {
+            return {
                 "total_gb": round(memory.total / (1024**3), 2),
                 "available_gb": round(memory.available / (1024**3), 2),
                 "used_gb": round(memory.used / (1024**3), 2),
-                "percentage": memory.percent
+                "percentage": memory.percent,
             }
         except ImportError:
-            ram_info = {"error": "psutil not available"}
-        
-        # Get CPU information
-        cpu_info = {}
+            return {"error": "psutil not available"}
+
+    @staticmethod
+    def _probe_cpu() -> Dict[str, Any]:
+        """Probe CPU without blocking the event loop."""
         try:
             import psutil
-            cpu_info = {
+            frequency = psutil.cpu_freq()
+            return {
                 "physical_cores": psutil.cpu_count(logical=False),
                 "total_cores": psutil.cpu_count(logical=True),
-                "max_frequency_mhz": psutil.cpu_freq().max if psutil.cpu_freq() else None,
-                "current_frequency_mhz": psutil.cpu_freq().current if psutil.cpu_freq() else None,
-                "usage_percentage": psutil.cpu_percent(interval=0.1)
+                "max_frequency_mhz": frequency.max if frequency else None,
+                "current_frequency_mhz": frequency.current if frequency else None,
+                "usage_percentage": psutil.cpu_percent(interval=0.1),
             }
         except ImportError:
-            cpu_info = {"error": "psutil not available"}
-        
-        # Get GPU information
-        gpu_info = {}
+            return {"error": "psutil not available"}
+
+    @staticmethod
+    def _probe_gpu() -> Dict[str, Any]:
+        """Probe GPUs without blocking the event loop."""
         try:
             import GPUtil
             gpus = GPUtil.getGPUs()
             if gpus:
-                gpu_info = {
+                return {
                     "count": len(gpus),
                     "gpus": [
                         {
@@ -640,19 +672,8 @@ class DiagnosticsService:
                     ]
                 }
             else:
-                gpu_info = {"count": 0, "gpus": []}
+                return {"count": 0, "gpus": []}
         except ImportError:
-            gpu_info = {"error": "GPUtil not available"}
+            return {"error": "GPUtil not available"}
         except Exception:
-            gpu_info = {"error": "GPU detection failed"}
-        
-        return {
-            "python_version": sys.version,
-            "os": platform.system(),
-            "os_version": platform.version(),
-            "architecture": platform.architecture(),
-            "hostname": platform.node(),
-            "ram": ram_info,
-            "cpu": cpu_info,
-            "gpu": gpu_info
-        }
+            return {"error": "GPU detection failed"}

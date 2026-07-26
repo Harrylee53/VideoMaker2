@@ -37,7 +37,7 @@ export const DEFAULT_VALUES = deepFreeze({
     background_thumbnail_font_color: '255,255,255'
   },
   tts: {
-    voice_choice: 'googletranslate',
+    voice_choice: 'edge-tts',
     random_voice: false,
     elevenlabs_voice_name: 'Adam',
     elevenlabs_api_key: '',
@@ -49,6 +49,13 @@ export const DEFAULT_VALUES = deepFreeze({
     py_voice_num: 2,
     piper_model: 'en_US-ryan-high.onnx',
     piper_executable: 'piper',
+    edge_voice: 'en-US-AriaNeural',
+    edge_rate: '+0%',
+    edge_pitch: '+0Hz',
+    edge_volume: '+0%',
+    supertonic_voice: 'F3',
+    supertonic_speed: 1.05,
+    supertonic_steps: 8,
     parallel_synthesis: false,
     max_workers: 4,
     retry_attempts: 3,
@@ -121,6 +128,6 @@ export const DEFAULT_VALUES = deepFreeze({
     results_dir: 'results',
     compilations_output_dir: 'compilations'
   }
-};
+});
 
 export default DEFAULT_VALUES;

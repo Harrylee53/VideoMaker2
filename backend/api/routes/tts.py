@@ -1,5 +1,5 @@
 from typing import List, Optional
-from fastapi import APIRouter, HTTPException, BackgroundTasks, Query
+from fastapi import APIRouter, HTTPException, BackgroundTasks, Depends, Query, Request
 from pydantic import BaseModel, Field
 
 from backend.api.models.tts import Voice, VoiceProgress
@@ -7,7 +7,11 @@ from backend.services.tts_service import TTSService
 from TTS.edge_tts import EdgeTTS, EDGE_VOICES, ENGLISH_VOICES
 
 router = APIRouter(prefix="/tts", tags=["tts"])
-service = TTSService()
+
+
+def get_service(request: Request) -> TTSService:
+    """Use the application-owned TTS service instance."""
+    return request.app.state.tts_service
 
 
 # Edge TTS Models
@@ -26,18 +30,19 @@ class EdgeTTSPreviewRequest(BaseModel):
 @router.get("/voices", response_model=List[Voice])
 async def list_voices(
     language: str = Query("", description="Filter by language"),
-    quality: str = Query("", description="Filter by quality")
+    quality: str = Query("", description="Filter by quality"),
+    service: TTSService = Depends(get_service),
 ):
     return await service.list_voices(language, quality)
 
 
 @router.get("/voices/installed", response_model=List[Voice])
-async def list_installed_voices():
+async def list_installed_voices(service: TTSService = Depends(get_service)):
     return await service.get_installed_voices()
 
 
 @router.get("/voices/{voice_id}", response_model=Voice)
-async def get_voice_details(voice_id: str):
+async def get_voice_details(voice_id: str, service: TTSService = Depends(get_service)):
     voice = await service.get_voice_details(voice_id)
     if not voice:
         raise HTTPException(status_code=404, detail="Voice not found")
@@ -45,7 +50,11 @@ async def get_voice_details(voice_id: str):
 
 
 @router.post("/voices/{voice_id}/download")
-async def download_voice(voice_id: str, background_tasks: BackgroundTasks):
+async def download_voice(
+    voice_id: str,
+    background_tasks: BackgroundTasks,
+    service: TTSService = Depends(get_service),
+):
     voice = await service.get_voice_details(voice_id)
     if not voice:
         raise HTTPException(status_code=404, detail="Voice not found")
@@ -55,7 +64,7 @@ async def download_voice(voice_id: str, background_tasks: BackgroundTasks):
 
 
 @router.delete("/voices/{voice_id}")
-async def delete_voice(voice_id: str):
+async def delete_voice(voice_id: str, service: TTSService = Depends(get_service)):
     success = await service.delete_voice(voice_id)
     if not success:
         raise HTTPException(status_code=404, detail="Voice not found")
@@ -63,7 +72,9 @@ async def delete_voice(voice_id: str):
 
 
 @router.post("/voices/{voice_id}/preview")
-async def preview_voice(voice_id: str, text: str):
+async def preview_voice(
+    voice_id: str, text: str, service: TTSService = Depends(get_service)
+):
     preview_url = await service.preview_voice(voice_id, text)
     if not preview_url:
         raise HTTPException(status_code=400, detail="Failed to generate preview")
@@ -71,7 +82,7 @@ async def preview_voice(voice_id: str, text: str):
 
 
 @router.get("/manifest/refresh")
-async def refresh_manifest():
+async def refresh_manifest(service: TTSService = Depends(get_service)):
     success = await service.refresh_manifest()
     if not success:
         raise HTTPException(status_code=500, detail="Failed to refresh manifest")
@@ -79,7 +90,7 @@ async def refresh_manifest():
 
 
 @router.get("/status")
-async def get_tts_status():
+async def get_tts_status(service: TTSService = Depends(get_service)):
     installed = await service.get_installed_voices()
     
     # Check Edge TTS availability
