@@ -8,10 +8,27 @@ from typing import List, Optional
 from fastapi import APIRouter, HTTPException, Depends
 from pydantic import BaseModel, Field
 
-from backend.services.llm_service import LLMService, LLMModel, ModelCapability, OPENROUTER_FREE_MODELS
+try:
+    from backend.services.llm_service import LLMService, LLMModel, ModelCapability, OPENROUTER_FREE_MODELS, AIOHTTP_AVAILABLE
+except ImportError as e:
+    # Handle case where aiohttp is not installed
+    LLMService = None
+    LLMModel = None
+    ModelCapability = None
+    OPENROUTER_FREE_MODELS = []
+    AIOHTTP_AVAILABLE = False
 
 router = APIRouter(prefix="/llm", tags=["llm"])
-service = LLMService()
+service = LLMService() if LLMService else None
+
+
+def check_service():
+    """Check if LLM service is available."""
+    if service is None:
+        raise HTTPException(
+            status_code=503,
+            detail="LLM service not available. Install aiohttp: pip install aiohttp"
+        )
 
 
 # Request/Response Models
@@ -65,6 +82,7 @@ class APIKeyRequest(BaseModel):
 @router.get("/models", response_model=List[ModelInfoResponse])
 async def list_models(free_only: bool = True):
     """List available LLM models."""
+    check_service()
     models = await service.list_models(free_only=free_only)
     return [
         ModelInfoResponse(
@@ -83,6 +101,7 @@ async def list_models(free_only: bool = True):
 @router.post("/apikey")
 async def set_api_key(request: APIKeyRequest):
     """Set the OpenRouter API key."""
+    check_service()
     service.set_api_key(request.api_key)
     return {"success": True, "message": "API key configured"}
 
@@ -90,6 +109,7 @@ async def set_api_key(request: APIKeyRequest):
 @router.post("/chat", response_model=ChatCompletionResponse)
 async def chat_completion(request: ChatCompletionRequest):
     """Send a chat completion request."""
+    check_service()
     try:
         messages = [{"role": m.role, "content": m.content} for m in request.messages]
         
@@ -121,6 +141,7 @@ async def chat_completion(request: ChatCompletionRequest):
 @router.post("/chat/stream")
 async def chat_completion_stream(request: ChatCompletionRequest):
     """Stream chat completion responses."""
+    check_service()
     from fastapi.responses import StreamingResponse
     
     async def generate():
@@ -149,6 +170,7 @@ async def chat_completion_stream(request: ChatCompletionRequest):
 @router.post("/generate-script")
 async def generate_video_script(request: GenerateScriptRequest):
     """Generate a video script for a topic."""
+    check_service()
     try:
         script = await service.generate_video_script(
             topic=request.topic,
@@ -168,6 +190,7 @@ async def generate_video_script(request: GenerateScriptRequest):
 @router.post("/enhance-post")
 async def enhance_reddit_post(request: EnhancePostRequest):
     """Enhance a Reddit post for video narration."""
+    check_service()
     try:
         enhanced = await service.enhance_reddit_post(
             post_title=request.post_title,
@@ -186,9 +209,18 @@ async def enhance_reddit_post(request: EnhancePostRequest):
 @router.get("/status")
 async def get_llm_status():
     """Get LLM service status."""
+    if service is None:
+        return {
+            "available": False,
+            "message": "LLM service not available. Install aiohttp: pip install aiohttp",
+            "aiohttp_installed": AIOHTTP_AVAILABLE
+        }
+    
     return {
+        "available": True,
         "configured": service.api_key is not None,
         "default_model": service.default_model,
         "available_free_models": len(OPENROUTER_FREE_MODELS),
-        "providers": list(set(m.provider for m in OPENROUTER_FREE_MODELS))
+        "providers": list(set(m.provider for m in OPENROUTER_FREE_MODELS)),
+        "aiohttp_installed": AIOHTTP_AVAILABLE
     }

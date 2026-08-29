@@ -21,10 +21,16 @@ Free Models Available:
 import asyncio
 import json
 import logging
-from typing import AsyncGenerator, Dict, List, Optional, Any
+from typing import AsyncGenerator, Dict, List, Optional, Any, TYPE_CHECKING
 from dataclasses import dataclass, field
 from enum import Enum
-import aiohttp
+
+try:
+    import aiohttp
+    AIOHTTP_AVAILABLE = True
+except ImportError:
+    AIOHTTP_AVAILABLE = False
+    aiohttp = None
 
 from backend.services.base_service import BaseService
 
@@ -253,6 +259,8 @@ class LLMService(BaseService):
     - Streaming support for real-time responses
     - JSON mode for structured outputs
     - Automatic fallback between models
+    
+    Note: Requires aiohttp to be installed: pip install aiohttp
     """
     
     OPENROUTER_API_URL = "https://openrouter.ai/api/v1"
@@ -261,10 +269,16 @@ class LLMService(BaseService):
         super().__init__(config_service=config_service)
         self.api_key: Optional[str] = None
         self.default_model: str = "google/gemini-2.0-flash-exp:free"
-        self.session: Optional[aiohttp.ClientSession] = None
+        self.session: Optional[Any] = None
         
-    async def _get_session(self) -> aiohttp.ClientSession:
+        if not AIOHTTP_AVAILABLE:
+            logger.warning("aiohttp not installed. LLM service will not function. Run: pip install aiohttp")
+        
+    async def _get_session(self) -> Any:
         """Get or create HTTP session."""
+        if not AIOHTTP_AVAILABLE:
+            raise ImportError("aiohttp is required for LLM service. Install with: pip install aiohttp")
+        
         if self.session is None or self.session.closed:
             self.session = aiohttp.ClientSession(
                 headers={

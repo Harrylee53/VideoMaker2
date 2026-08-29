@@ -8,12 +8,28 @@ from typing import List, Optional
 from fastapi import APIRouter, HTTPException, BackgroundTasks
 from pydantic import BaseModel, Field
 
-from backend.services.material_service import (
-    MaterialService, MediaItem, MediaType, Source
-)
+try:
+    from backend.services.material_service import (
+        MaterialService, MediaItem, MediaType, Source, AIOHTTP_AVAILABLE
+    )
+except ImportError:
+    MaterialService = None
+    MediaItem = None
+    MediaType = None
+    Source = None
+    AIOHTTP_AVAILABLE = False
 
 router = APIRouter(prefix="/materials", tags=["materials"])
-service = MaterialService()
+service = MaterialService() if MaterialService else None
+
+
+def check_service():
+    """Check if material service is available."""
+    if service is None:
+        raise HTTPException(
+            status_code=503,
+            detail="Material service not available. Install aiohttp: pip install aiohttp"
+        )
 
 
 # Request/Response Models
